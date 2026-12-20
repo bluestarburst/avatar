@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build && tsc -p tsconfig.json --noEmit",
+    "build": "vite build && tsc -p tsconfig.json --noEmit && node ../../../scripts/check-model-assets.mjs firebase/auth-broker",
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },

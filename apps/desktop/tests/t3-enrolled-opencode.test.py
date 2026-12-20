@@ -23,6 +23,11 @@ launcher = load_launcher()
 
 
 class EnrolledOpenCode(unittest.TestCase):
+    def test_hermes_uses_module_entrypoint(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ"), patch.object(sys, "argv", []), patch("runpy.run_module") as run:
+            launcher.main("hermes", Path(root), "", False)
+            run.assert_called_once_with("acp_adapter", run_name="__main__", alter_sys=True)
+
     def test_discovers_shared_models_and_rejects_offline_host(self):
         with tempfile.TemporaryDirectory() as root, patch("http.client.HTTPConnection") as http:
             home = Path(root) / "hermes/home"

@@ -8,7 +8,7 @@
     "build:workspace-deps": "pnpm --dir ../.. --filter '@assistant/mobile^...' run build",
     "prebuild": "pnpm build:workspace-deps",
     "build": "pnpm build:app",
-    "build:app": "vite build && tsc -p tsconfig.json",
+    "build:app": "vite build && tsc -p tsconfig.json && node ../../scripts/check-model-assets.mjs mobile",
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "dev": "vite --host 127.0.0.1",

@@ -6,6 +6,10 @@ Avatar runs a Hermes assistant on your desktop. Chat with a local model, connect
 
 Download an [official build](https://github.com/bluestarburst/openrtc-avatar-releases/releases). For local use, continue without signing in, select a [model](docs/local-models.md) and start a conversation. Hosted model providers can receive your prompts. Only enroll devices you trust.
 
+## Model downloads
+
+Model weights are downloaded when a model or voice is selected or set up. Use a local model you already have or choose a download from the catalog. Initial setup may require network access and several GB of storage. Direct downloads contact the upstream host. Review its model card, terms and access requirements. [Third-party notices](THIRD_PARTY_NOTICES.md) explain which runtimes the app ships.
+
 ## Build from source
 
 Install Node 22.13 or newer, pnpm 11.7.0, Rust and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/). Use a fresh checkout and close other Avatar desktop hosts before launching.

@@ -147,9 +147,11 @@ def main(agent, home, executable, setup):
     root = home.parent / "t3-acp"
     if agent == "hermes":
         os.environ["HERMES_HOME"] = str(home)
+        # Use Hermes' supported python -m acp_adapter launch surface.
+        import runpy
         sys.argv = ["hermes-acp"]
-        from acp_adapter.entry import main as serve
-        return serve()
+        runpy.run_module("acp_adapter", run_name="__main__", alter_sys=True)
+        return
     if agent == "opencode":
         if setup:
             return

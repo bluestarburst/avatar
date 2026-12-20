@@ -8,7 +8,7 @@
     "build:workspace-deps": "pnpm --dir ../.. -r --filter @assistant/core --filter @assistant/ui --filter @assistant/adapters --filter @assistant/agent --filter @assistant/beautiful-ui run build",
     "prebuild": "node ../../scripts/build-hermes-agent-resources.mjs --check && pnpm build:workspace-deps",
     "build": "pnpm build:app",
-    "build:app": "vite build && tsc -p tsconfig.json",
+    "build:app": "vite build && tsc -p tsconfig.json && node ../../scripts/check-model-assets.mjs desktop",
     "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.avatar.json --noEmit",
     "test": "vitest run",
     "dev": "vite --host 127.0.0.1",

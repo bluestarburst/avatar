@@ -58,6 +58,15 @@ coverage/
 .tmp/
 .pnpm-store/
 *.gguf
+*.safetensors
+*.onnx
+*.onnx_data
+*.ckpt
+*.pt
+*.pth
+*.tflite
+*.vrm
+*.npz
 
 # Verified llama.cpp mobile frameworks, fetched on demand.
 crates/tauri-plugin-local-llm/ios/Frameworks/

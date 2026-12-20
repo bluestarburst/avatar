@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "prebuild": "pnpm --dir ../.. --filter '@assistant/avatar-web^...' run build",
-    "build": "vite build && tsx scripts/prerender.tsx && node ../../scripts/check-avatar-web-runtime-bundle.mjs",
+    "build": "vite build && tsx scripts/prerender.tsx && node ../../scripts/check-avatar-web-runtime-bundle.mjs && node ../../scripts/check-model-assets.mjs avatar-web",
     "check": "tsc --noEmit",
     "dev": "vite --host 127.0.0.1",
     "test": "vitest run"

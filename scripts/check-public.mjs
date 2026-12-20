@@ -1,3 +1,4 @@
+import { assertAsset } from "./check-model-assets.mjs";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
@@ -22,6 +23,7 @@ assert.ok(defaults.VITE_ASSISTANT_FIREBASE_AUTH_DOMAIN === defaults.VITE_ASSISTA
 const paths = execFileSync("git", ["ls-files", "-z"], {encoding: "utf8"}).split("\0").filter(Boolean);
 for (const path of paths) {
   assert.ok(!/(^|\/)(\.env($|\.(?!example$))|\.firebaserc|firebase\.json|wrangler\.|service[-_]?account|.*\.(pem|p8|p12|pfx|jks|key|mobileprovision)$)|^apps\/firebase\/(?!auth-broker\/)/i.test(path), "Private path " + path);
+  assertAsset(path);
   const bytes = readFileSync(path);
   if (bytes.includes(0)) continue;
   const text = bytes.toString();

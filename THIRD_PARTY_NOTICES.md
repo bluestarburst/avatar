@@ -8,6 +8,10 @@ Retain original notices when redistributing source or binaries. The root MIT lic
 - Motion assets by Shiny / Mate Engine are separately supplied. [Provenance and permission record](experiments/avatar-feasibility/src/assets/mate/credits.json). Check applicable redistribution rights before reusing assets in forks.
 - Hermes, OpenRTC, Tauri, llama.cpp, uv, ripgrep, speech engines, fonts and other dependencies retain their upstream terms. Model weights, voices and user-imported avatars have individual terms. Check those terms before distribution.
 
+## On-demand downloads
+
+Avatar does not ship a default language model, speech weights or a character VRM. Model selection and speech setup fetch assets from upstream services such as Hugging Face or a configured model provider. Users can also supply their own files. Review each model card and any access conditions before downloading or using a model. Keep caches out of installers and release archives. Runtime libraries, native sidecars and motion assets are separate distribution items.
+
 ## Speech distribution review
 
 The Pocket TTS integration uses [pocket-tts-onnx](https://github.com/thewh1teagle/pocket-tts-onnx) by thewh1teagle (CC BY 4.0) and [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) by Kyutai. The dependency tree includes [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL-3.0-or-later). Review source availability, notices and license obligations for the exact distribution before shipping a combined binary. The MIT grant does not replace those terms.
