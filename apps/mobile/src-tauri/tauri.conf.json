@@ -25,6 +25,9 @@
     "active": true,
     "targets": "all",
     "resources": {
+      "../../../apps/avatar-web/public/licenses/openrtc.txt": "licenses/OPENRTC-LICENSE.txt",
+      "../../../THIRD_PARTY_NOTICES.md": "licenses/THIRD_PARTY_NOTICES.md",
+      "../../../LICENSE": "licenses/AVATAR-MIT.txt",
       "../../../packages/beautiful-ui/src/LICENSE": "licenses/BEAUTIFUL-UI-LICENSE",
       "../../../packages/ui/LICENSE.AI-ELEMENTS": "licenses/AI-ELEMENTS-LICENSE",
       "../../../packages/ui/LICENSE.T3-CODE": "licenses/T3-CODE-LICENSE",

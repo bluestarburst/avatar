@@ -11,3 +11,9 @@ Retain original notices when redistributing source or binaries. The root MIT lic
 ## Speech distribution review
 
 The Pocket TTS integration uses [pocket-tts-onnx](https://github.com/thewh1teagle/pocket-tts-onnx) by thewh1teagle (CC BY 4.0) and [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) by Kyutai. The dependency tree includes [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL-3.0-or-later). Review source availability, notices and license obligations for the exact distribution before shipping a combined binary. The MIT grant does not replace those terms.
+
+## OpenRTC 3.4.0
+
+Required Notice: Copyright (c) 2026 Bryant Hargreaves and OpenRTC contributors.
+
+The published OpenRTC runtime and Tauri SDK include the [PolyForm Shield License 1.0.0](apps/avatar-web/public/licenses/openrtc.txt). The file-transfer package refers to OpenRTC's repository license. These dependencies are separate from Avatar's MIT-licensed source. Review the terms for permitted uses and distribution.

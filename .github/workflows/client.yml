@@ -21,3 +21,6 @@ jobs:
       - run: pnpm --filter @assistant/ui exec vitest run tests/account-gate.test.tsx
       - run: pnpm --filter @assistant/desktop run build:app
       - run: pnpm --filter @assistant/avatar-web build
+      - run: pnpm --filter @assistant/mobile run build:app
+      - run: node scripts/check-native-bundle-resources.mjs
+      - run: cmp apps/avatar-web/public/licenses/openrtc.txt packages/core/node_modules/openrtc/LICENSE
