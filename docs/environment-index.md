@@ -1,6 +1,6 @@
 # Configuration index
 
-Static references include optional flags, test fixtures and SDK names. See [setup](environment.md).
+Static references include optional flags, test fixtures, SDK constants and names that are rejected in production. Restricted names mark sensitive inputs or references. Never put their values into client builds. Only reviewed public client defaults belong in source. See [setup](environment.md).
 
 | Name | Use | First reference |
 |---|---|---|
@@ -52,7 +52,7 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `ASSISTANT_CREDENTIAL_STORE` | restricted | apps/desktop/src-tauri/src/pairing_identity.rs |
 | `ASSISTANT_CTL_APPROVAL_TTL_SECS` | local review | apps/desktop/src-tauri/src/self_config_approval.rs |
 | `ASSISTANT_CTL_CALLER` | local review | ARCHITECTURE.md |
-| `ASSISTANT_CTL_SOCKET` | local review | apps/desktop/src-tauri/src/ctl_protocol.rs |
+| `ASSISTANT_CTL_SOCKET` | local review | CONTRIBUTING.md |
 | `ASSISTANT_CURIOSITY_SKILL` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `ASSISTANT_DESKTOP_ADMISSION_VERSION` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `ASSISTANT_DESKTOP_APP_DATA` | local review | scripts/hermes-small-model-e2e.mjs |
@@ -108,14 +108,14 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `ASSISTANT_LLVM_OBJCOPY` | local review | scripts/swift-ios-xcode27-shim.sh |
 | `ASSISTANT_LOCAL_LLM_H` | local review | crates/tauri-plugin-local-llm/ios/Sources/CLocalLlm/include/local_llm.h |
 | `ASSISTANT_LOCAL_MODEL_ENDPOINT` | local review | packages/agent/src/providers.ts |
-| `ASSISTANT_NATIVE_APP_E2E_AUTH_CACHE` | operator review | docs/testing-strategy.md |
+| `ASSISTANT_NATIVE_APP_E2E_AUTH_CACHE` | restricted | docs/testing-strategy.md |
 | `ASSISTANT_NATIVE_APP_E2E_BUILD_ID` | operator review | apps/desktop/src-tauri/build.rs |
 | `ASSISTANT_NATIVE_APP_E2E_CLIENT_DEVICE_ID` | operator review | apps/mobile/src-tauri/src/lib.rs |
 | `ASSISTANT_NATIVE_APP_E2E_CLIENT_DISPLAY_NAME` | operator review | apps/mobile/src-tauri/src/lib.rs |
 | `ASSISTANT_NATIVE_APP_E2E_CLIENT_PHASE` | operator review | apps/mobile/src-tauri/src/lib.rs |
 | `ASSISTANT_NATIVE_APP_E2E_CLIENT_ROLE` | operator review | apps/mobile/src-tauri/src/lib.rs |
 | `ASSISTANT_NATIVE_APP_E2E_LAUNCH_INSTANCE_ID` | operator review | apps/desktop/src-tauri/src/lib.rs |
-| `ASSISTANT_NATIVE_APP_E2E_OPENRTC_ASSERTION` | operator review | apps/desktop/src-tauri/src/lib.rs |
+| `ASSISTANT_NATIVE_APP_E2E_OPENRTC_ASSERTION` | restricted | apps/desktop/src-tauri/src/lib.rs |
 | `ASSISTANT_NATIVE_APP_E2E_OPENRTC_DATA_DIR` | operator review | apps/desktop/src-tauri/src/lib.rs |
 | `ASSISTANT_NATIVE_APP_E2E_OPENRTC_EXPIRES_AT_MS` | operator review | apps/desktop/src-tauri/src/lib.rs |
 | `ASSISTANT_NATIVE_APP_E2E_OPENRTC_PROVIDER_ID` | operator review | apps/desktop/src-tauri/src/lib.rs |
@@ -164,7 +164,7 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `ASSISTANT_TEST_HERMES_BIN` | local review | apps/desktop/src-tauri/src/hermes_bot_handoff_live_test.rs |
 | `ASSISTANT_TEST_HERMES_EXECUTABLE` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `ASSISTANT_TEST_HERMES_INSTALL_ROOT` | local review | apps/desktop/src-tauri/src/hermes_setup_live_test.rs |
-| `ASSISTANT_TEST_HERMES_KEY` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
+| `ASSISTANT_TEST_HERMES_KEY` | restricted | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `ASSISTANT_TEST_HERMES_MODEL` | local review | apps/desktop/src-tauri/src/hermes_live_update_test.rs |
 | `ASSISTANT_TEST_HERMES_OLD_ARCHIVE` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `ASSISTANT_TEST_HERMES_OLD_SOURCE` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
@@ -226,6 +226,7 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `COMPUTERNAME` | local review | apps/desktop/src-tauri/src/computer_name.rs |
 | `CONFIGURATION` | local review | scripts/ios-generated-project.mjs |
 | `CSS` | local review | apps/desktop/src/components/model-picker/ModelPicker.tsx |
+| `CUDA_CACHE_PATH` | local review | scripts/hermes-local-inference-qualification.py |
 | `CUDA_VISIBLE_DEVICES` | local review | scripts/hermes-avatar-qualification.py |
 | `DEFAULT_AGENT_ID` | local review | apps/desktop/src/conversationHostService.ts |
 | `DEFAULT_DEVICE_PORT` | local review | scripts/ios-device-debug.mjs |
@@ -260,10 +261,10 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `FIXTURE_DELEGATION` | local review | scripts/hermes-native-serve-e2e.py |
 | `FIXTURE_EXECUTE` | local review | scripts/hermes-native-serve-e2e.py |
 | `FIXTURE_FOREIGN_READY` | local review | scripts/hermes-native-serve-e2e.py |
-| `FIXTURE_FOREIGN_SESSION` | local review | scripts/hermes-native-serve-e2e.py |
+| `FIXTURE_FOREIGN_SESSION` | restricted | scripts/hermes-native-serve-e2e.py |
 | `FIXTURE_FOREIGN_SURFACE` | local review | scripts/hermes-native-serve-e2e.py |
 | `FIXTURE_GOAL` | local review | scripts/hermes-native-serve-e2e.py |
-| `FIXTURE_KEY` | local review | scripts/hermes-native-runs-e2e.py |
+| `FIXTURE_KEY` | restricted | scripts/hermes-native-runs-e2e.py |
 | `FIXTURE_MAILBOX_ARGUMENTS` | local review | scripts/hermes-native-serve-e2e.py |
 | `FIXTURE_MISSING_INPUT` | local review | scripts/hermes-native-serve-e2e.py |
 | `FIXTURE_MODEL` | local review | scripts/hermes-native-runs-e2e.py |
@@ -276,7 +277,7 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `FIXTURE_RUN_TOKEN` | restricted | scripts/hermes-native-runs-e2e.py |
 | `FIXTURE_RUN_URL` | local review | scripts/hermes-native-runs-e2e.py |
 | `FIXTURE_SCRIPT` | local review | scripts/hermes-native-serve-e2e.py |
-| `FIXTURE_STORED_SESSION` | local review | scripts/hermes-native-serve-e2e.py |
+| `FIXTURE_STORED_SESSION` | restricted | scripts/hermes-native-serve-e2e.py |
 | `FIXTURE_SWEEP` | local review | scripts/hermes-native-serve-e2e.py |
 | `FIXTURE_TASK_ID` | local review | scripts/hermes-native-serve-e2e.py |
 | `FIXTURE_TEAM_READY` | local review | scripts/hermes-native-serve-e2e.py |
@@ -300,7 +301,7 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `HERMES_AGENT_RESOURCES` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HERMES_AGENT_SHA256` | local review | scripts/hermes-local-inference-qualification.py |
 | `HERMES_AGENT_SPEC` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
-| `HERMES_API_KEY_ENV` | restricted | .env.example |
+| `HERMES_API_KEY_ENV` | local review | .env.example |
 | `HERMES_API_MODE` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HERMES_BASE_URL` | local review | .env.example |
 | `HERMES_BOT_CHAT_TITLE` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
@@ -344,7 +345,7 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `HERMES_MANAGED_REVISION` | local review | scripts/hermes-local-inference-qualification.py |
 | `HERMES_MANAGEMENT_SERVER` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HERMES_MAX_SPEECH_CHARS` | local review | apps/desktop/src-tauri/src/hermes_tts.py |
-| `HERMES_MAX_TOKENS` | restricted | apps/desktop/src-tauri/src/hermes_backend.rs |
+| `HERMES_MAX_TOKENS` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HERMES_MEMORY_BRIDGE_MAX_ERROR_BYTES` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HERMES_MEMORY_BRIDGE_MAX_REQUEST_BYTES` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HERMES_MEMORY_BRIDGE_MAX_RESPONSE_BYTES` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
@@ -367,7 +368,7 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `HERMES_PAYLOAD_TAG` | local review | apps/desktop/src-tauri/src/hermes_runtime_repair.py |
 | `HERMES_PENDING_RELEASE_RECORD` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HERMES_PERSONA_CONTROL_SOURCE` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
-| `HERMES_PRIVATE_CONTRACT` | restricted | apps/desktop/src-tauri/src/hermes_backend.rs |
+| `HERMES_PRIVATE_CONTRACT` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HERMES_PROFILE` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HERMES_PROFILES` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HERMES_PROFILE_MODELS` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
@@ -384,9 +385,9 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `HERMES_RUNTIME_DIR` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HERMES_RUNTIME_REPAIR_SOURCE` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HERMES_RUNTIME_STARTUP` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
-| `HERMES_SESSION_ID` | local review | apps/desktop/src-tauri/src/hermes_native_conversation.py |
+| `HERMES_SESSION_ID` | restricted | apps/desktop/src-tauri/src/hermes_native_conversation.py |
 | `HERMES_SETUP_DOCTOR_SOURCE` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
-| `HERMES_SHARED_AUTH_DIR` | local review | scripts/hermes-native-serve-e2e.py |
+| `HERMES_SHARED_AUTH_DIR` | restricted | scripts/hermes-native-serve-e2e.py |
 | `HERMES_SKILLS_BOOTSTRAP_SOURCE` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HERMES_SKILLS_READY` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HERMES_SMALL_MODEL` | local review | scripts/lib/hermes-small-model.mjs |
@@ -409,6 +410,7 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `HF_HUB_OFFLINE` | local review | scripts/voice-asr-evaluation.py |
 | `HOME` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HOSTNAME` | local review | apps/desktop/src-tauri/src/computer_name.rs |
+| `HTTP_PROXY` | restricted | scripts/hermes-native-serve-e2e.py |
 | `IPROXY_BIN` | local review | scripts/ios-device-debug.mjs |
 | `JSON` | operator review | apps/desktop/src/components/CompanionSettings.tsx |
 | `KEY` | local review | apps/desktop/src/components/DeveloperApiSettings.tsx |
@@ -416,6 +418,7 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `KOKORO_REVISION` | local review | packages/core/src/speech/localTts.worker.ts |
 | `KOKORO_ROOT` | local review | packages/core/src/speech/localTts.worker.ts |
 | `KOKORO_VOICE_FILE` | local review | packages/core/src/speech/localTts.worker.ts |
+| `LANG` | local review | apps/desktop/src-tauri/src/hermes_gateway.rs |
 | `LOCALAPPDATA` | local review | scripts/avatar-settings-read-e2e.mjs |
 | `LONG` | local review | scripts/lib/composer-e2e.mjs |
 | `MAIN` | local review | apps/desktop/tests/companion-worker.test.ts |
@@ -425,6 +428,8 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `MODEL_ROOT` | local review | packages/core/src/speech/localTts.worker.ts |
 | `NATIVE_E2E_SCENARIOS` | local review | scripts/lib/native-e2e-scenarios.mjs |
 | `NATIVE_SOURCE` | local review | scripts/hermes-native-serve-e2e.py |
+| `NO_COLOR` | local review | scripts/hermes-alternative-engine-benchmark.py |
+| `NO_PROXY` | local review | scripts/hermes-native-serve-e2e.py |
 | `NVIDIA_API_KEY` | restricted | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `OLLAMA_API_KEY` | restricted | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `OLLAMA_CONTEXT_LENGTH` | local review | apps/desktop/src-tauri/src/managed_ollama.rs |
@@ -433,6 +438,8 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `OLLAMA_MODELS` | local review | apps/desktop/src-tauri/src/assistant_setup.rs |
 | `OPENAI_API_KEY` | restricted | .env.example |
 | `OPENCODE_BIN` | local review | apps/desktop/src-tauri/src/managed_opencode.rs |
+| `OPENCODE_CONFIG_CONTENT` | restricted | apps/desktop/src-tauri/src/t3_acp.py |
+| `OPENCODE_DISABLE_AUTOUPDATE` | local review | apps/desktop/src-tauri/src/t3_acp.py |
 | `OPENCODE_EXECUTABLE` | local review | apps/desktop/src-tauri/src/managed_opencode.rs |
 | `OPENROUTER_API_KEY` | restricted | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `OPENRTC_API_KEY` | public client | .env.example |
@@ -443,12 +450,16 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `OPENRTC_ASSISTANT_OLLAMA_MODEL` | local review | apps/desktop/src/llmSetup.ts |
 | `OPENRTC_ASSISTANT_TEST_MEMORY_BYTES` | operator review | apps/desktop/src-tauri/src/llm_backend.rs |
 | `OPENRTC_FIRESTORE_EMULATOR_HOST` | local review | scripts/lib/hosted-openrtc-env.mjs |
-| `OPENRTC_KEY` | local review | scripts/lib/desktop-install-guard.mjs |
+| `OPENRTC_KEY` | restricted | scripts/lib/desktop-install-guard.mjs |
 | `OPENRTC_PROJECT_ID` | local review | scripts/lib/hosted-openrtc-env.mjs |
 | `OPENRTC_SECRET_KEY` | restricted | AGENTS.md |
 | `OUT_DIR` | local review | experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/build.rs |
 | `PACKAGE_NAME` | local review | scripts/swift-ios-xcode27-shim.sh |
 | `PATH` | operator review | apps/desktop/src-tauri/src/hermes_backend.rs |
+| `PI_ACP_PI_COMMAND` | local review | apps/desktop/src-tauri/src/t3_acp.py |
+| `PI_CODING_AGENT_DIR` | local review | apps/desktop/src-tauri/src/t3_acp.py |
+| `PI_OFFLINE` | local review | apps/desktop/src-tauri/src/t3_acp.py |
+| `PI_SKIP_VERSION_CHECK` | local review | apps/desktop/src-tauri/src/t3_acp.py |
 | `PLATFORM_DISPLAY_NAME` | local review | scripts/tests/ios-device-debug-build.test.mjs |
 | `PROBE_ADAPTER` | local review | scripts/hermes-management-smoke.py |
 | `PROBE_HOME` | local review | scripts/hermes-scheduled-job-smoke.py |
@@ -458,8 +469,9 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `PROBE_URL` | local review | scripts/hermes-management-smoke.py |
 | `PROCESSOR_IDENTIFIER` | local review | scripts/voice-tts-benchmark.py |
 | `PROFILE` | local review | apps/desktop/src-tauri/build.rs |
+| `PYTHONHOME` | local review | apps/desktop/src-tauri/src/avatar_presentation.rs |
 | `PYTHONNOUSERSITE` | local review | scripts/hermes-alternative-engine-benchmark.py |
-| `PYTHONPATH` | local review | scripts/hermes-alternative-engine-benchmark.py |
+| `PYTHONPATH` | local review | apps/desktop/src-tauri/src/avatar_presentation.rs |
 | `QUALIFIED_HERMES_VERSION` | local review | apps/desktop/src/runtimeCompatibility.ts |
 | `QUALIFIED_LLAMACPP_BUILD` | local review | apps/desktop/src/runtimeCompatibility.ts |
 | `REAL_SWIFT` | local review | scripts/swift-ios-xcode27-shim.sh |
@@ -483,32 +495,34 @@ Static references include optional flags, test fixtures and SDK names. See [setu
 | `TAURI_DEV_HOST` | local review | apps/desktop/vite.config.ts |
 | `TAURI_SRC` | local review | apps/desktop/tests/self-config-skill-schemas.test.ts |
 | `TERMINAL_CWD` | local review | scripts/hermes-acp-smoke.py |
+| `TMPDIR` | operator review | apps/desktop/src-tauri/src/hermes_gateway.rs |
 | `TRANSFORMERS_OFFLINE` | local review | scripts/voice-asr-evaluation.py |
 | `UNAVAILABLE_COMPUTER_CAPTURE` | local review | apps/desktop/src/conversationHostService.ts |
+| `UV_PYTHON_PREFERENCE` | local review | apps/desktop/src-tauri/src/hermes_runtime_repair.py |
 | `VITE_ASSISTANT_AUTH_BROKER_ORIGIN` | public client | .env.example |
 | `VITE_ASSISTANT_AUTH_CALLBACK_SCHEME` | client-visible override | apps/desktop/src/providerAuth.ts |
 | `VITE_ASSISTANT_DEVICE_DEBUG` | client-visible override | apps/desktop/src/meshHost.ts |
-| `VITE_ASSISTANT_E2E` | operator review | apps/desktop/src-tauri/src/assistant_setup.rs |
-| `VITE_ASSISTANT_E2E_HARNESS` | operator review | apps/desktop/src-tauri/src/hermes_backend.rs |
-| `VITE_ASSISTANT_E2E_HARNESS_TWO_CONTROLLERS` | operator review | apps/mobile/src/browserMeshChat.ts |
-| `VITE_ASSISTANT_E2E_HOST_ID` | operator review | apps/mobile/src/browserMeshChat.ts |
+| `VITE_ASSISTANT_E2E` | client-visible override | apps/desktop/src-tauri/src/assistant_setup.rs |
+| `VITE_ASSISTANT_E2E_HARNESS` | client-visible override | apps/desktop/src-tauri/src/hermes_backend.rs |
+| `VITE_ASSISTANT_E2E_HARNESS_TWO_CONTROLLERS` | client-visible override | apps/mobile/src/browserMeshChat.ts |
+| `VITE_ASSISTANT_E2E_HOST_ID` | client-visible override | apps/mobile/src/browserMeshChat.ts |
 | `VITE_ASSISTANT_FIREBASE_API_KEY` | public client | .env.example |
 | `VITE_ASSISTANT_FIREBASE_APP_ID` | public client | .env.example |
 | `VITE_ASSISTANT_FIREBASE_AUTH_DOMAIN` | public client | .env.example |
 | `VITE_ASSISTANT_FIREBASE_FUNCTIONS_REGION` | public client | .env.example |
 | `VITE_ASSISTANT_FIREBASE_PROJECT_ID` | public client | .env.example |
-| `VITE_ASSISTANT_MANAGED_SETUP_VERSION` | operator review | .cursor/rules/desktop-release-installs.mdc |
+| `VITE_ASSISTANT_MANAGED_SETUP_VERSION` | client-visible override | .cursor/rules/desktop-release-installs.mdc |
 | `VITE_ASSISTANT_OPENRTC_ASSERTION_PROVIDER_ID` | public client | .env.example |
-| `VITE_OPENRTC_API_BASE_URL` | operator review | scripts/lib/hosted-openrtc-env.mjs |
+| `VITE_OPENRTC_API_BASE_URL` | client-visible override | scripts/lib/hosted-openrtc-env.mjs |
 | `VITE_OPENRTC_API_KEY` | public client | .cursor/rules/desktop-release-installs.mdc |
 | `VITE_OPENRTC_ASSISTANT_CONTROL_SECRET` | restricted | packages/core/tests/browser-presence.test.ts |
-| `VITE_OPENRTC_DEVICE_ID` | operator review | apps/desktop/src-tauri/src/device_identity.rs |
-| `VITE_OPENRTC_DEVICE_NAME` | operator review | .env.example |
+| `VITE_OPENRTC_DEVICE_ID` | client-visible override | apps/desktop/src-tauri/src/device_identity.rs |
+| `VITE_OPENRTC_DEVICE_NAME` | client-visible override | .env.example |
 | `VITE_OPENRTC_FIRESTORE_EMULATOR_HOST` | client-visible override | scripts/lib/hosted-openrtc-env.mjs |
 | `VITE_OPENRTC_PROJECT_ID` | client-visible override | scripts/lib/hosted-openrtc-env.mjs |
 | `VITE_OPENRTC_RUNTIME` | client-visible override | ARCHITECTURE.md |
 | `VITE_OPENRTC_SECRET_KEY` | restricted | CONTRIBUTING.md |
-| `VITE_OPENRTC_SPACE_KEY` | client-visible override | packages/core/tests/browser-presence.test.ts |
+| `VITE_OPENRTC_SPACE_KEY` | restricted | packages/core/tests/browser-presence.test.ts |
 | `VOICE_TEST_BOOTSTRAP` | local review | apps/desktop/tests/omnivoice-install.test.py |
 | `VOICE_TEST_UV` | local review | apps/desktop/tests/omnivoice-install.test.py |
 | `XDG_CONFIG_HOME` | local review | apps/desktop/src-tauri/src/launch_at_login.rs |
