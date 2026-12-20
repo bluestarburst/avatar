@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-cancel-oauth-callback"
+description = "Enables the assistant_desktop_cancel_oauth_callback command without any pre-configured scope."
+commands.allow = ["assistant_desktop_cancel_oauth_callback"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-cancel-oauth-callback"
+description = "Denies the assistant_desktop_cancel_oauth_callback command without any pre-configured scope."
+commands.deny = ["assistant_desktop_cancel_oauth_callback"]

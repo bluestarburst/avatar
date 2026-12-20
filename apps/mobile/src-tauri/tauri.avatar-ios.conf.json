@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Avatar",
+  "version": "0.3.2",
+  "identifier": "app.openrtc.avatar.mobile",
+  "build": {
+    "beforeBuildCommand": "pnpm build && node ../../scripts/prepare-avatar-ios.mjs"
+  },
+  "app": {
+    "windows": [{"label": "main", "title": "Avatar", "width": 420, "height": 820}]
+  },
+  "bundle": {
+    "icon": ["icons/icon.png"],
+    "iOS": {"minimumSystemVersion": "15.0"}
+  },
+  "plugins": {
+    "deep-link": {"mobile": [{"scheme": ["openrtc-avatar", "openrtc-assistant"], "appLink": false}]}
+  }
+}

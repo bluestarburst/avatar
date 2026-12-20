@@ -1,0 +1,23 @@
+{
+  "sessionUpdate": "tool_call_update",
+  "_meta": null,
+  "content": [
+    {
+      "_meta": null,
+      "content": {
+        "_meta": null,
+        "annotations": null,
+        "text": "{\n  \"revision\": 1,\n  \"items\": [\n    {\n      \"protocolVersion\": \"2026-07-16\",\n      \"stableId\": \"add_proof\",\n      \"version\": \"mcp-discovered-v1\",\n      \"title\": \"add_proof\",\n      \"description\": \"Add two integers and return an independently verifiable execution receipt.\",\n      \"inputSchema\": {\n        \"properties\": {\n          \"a\": {\n            \"title\": \"A\",\n            \"type\": \"integer\"\n          },\n          \"b\": {\n            \"title\": \"B\",\n            \"type\": \"integer\"\n          }\n        },\n        \"required\": [\n          \"a\",\n          \"b\"\n        ],\n        \"type\": \"object\",\n        \"title\": \"add_proofArguments\"\n      },\n      \"outputSchema\": {\n        \"properties\": {\n          \"result\": {\n            \"title\": \"Result\",\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"result\"\n        ],\n        \"type\": \"object\",\n        \"title\": \"add_proofOutput\"\n      },\n      \"platforms\": [\n        \"macos\"\n      ],\n      \"risk\": \"read_only\",\n      \"permissions\": [\n        \"mcp.assistant.smoke.add_proof\"\n      ],\n      \"annotations\": {\n        \"readOnlyHint\": true,\n        \"destructiveHint\": false,\n        \"idempotentHint\": true,\n        \"openWorldHint\": false\n      },\n      \"provenance\": {\n        \"sourceKind\": \"upstream_mcp\",\n        \"sourceId\": \"assistant.smoke\",\n        \"publisher\": null,\n        \"sourceUri\": null,\n        \"signatureKeyId\": null\n      },\n      \"descriptorDigest\": \"080df53e2ae342b6906abc16d55c7a97b9869db29e8f4792b805c019ca4b80df\"\n    }\n  ],\n  \"nextCursor\": null\n}",
+        "type": "text"
+      },
+      "type": "content"
+    }
+  ],
+  "kind": "other",
+  "locations": null,
+  "rawInput": null,
+  "rawOutput": null,
+  "status": "completed",
+  "title": null,
+  "toolCallId": "tc-fabric-catalog-replay"
+}

@@ -1,0 +1,355 @@
+{
+  "contract": "assistant.replicated-transcript/1",
+  "conversationId": "01938f2a-6c00-7a00-8000-0000000000c0",
+  "accountWorkspaceId": "acct-ws-01938f00-0000-7000-8000-000000000001",
+  "projectionDigest": "5932d71a89aaeb097725310c550c8dadb0d9a02f03b3100c4c3b7ea35f344bc6",
+  "completeness": "complete",
+  "pendingParentCount": 0,
+  "items": [
+    {
+      "kind": "message",
+      "key": "msg:01938f2a-7000-7000-8000-000000000001",
+      "message": {
+        "messageId": "01938f2a-7000-7000-8000-000000000001",
+        "nodeId": "01938f2a-7000-7000-8000-000000000001",
+        "role": "user",
+        "authorDeviceId": "dev-mac-studio",
+        "authorDeviceName": "Mac Studio",
+        "executorDeviceId": "dev-mac-studio",
+        "executorDeviceName": "Mac Studio",
+        "runId": "01938f2a-7100-7000-8000-000000000001",
+        "runState": "complete",
+        "status": "final",
+        "text": "Plan a three-day trip to Lisbon in March.",
+        "parts": [
+          {
+            "kind": "text",
+            "partId": "p0",
+            "text": "Plan a three-day trip to Lisbon in March."
+          }
+        ],
+        "finishReason": null,
+        "createdAt": "2026-11-20T09:00:00.000Z",
+        "displayOrdinal": 1,
+        "admission": "sequenced"
+      }
+    },
+    {
+      "kind": "message",
+      "key": "msg:01938f2a-7200-7000-8000-000000000001",
+      "message": {
+        "messageId": "01938f2a-7200-7000-8000-000000000001",
+        "nodeId": "01938f2a-7000-7000-8000-000000000001",
+        "role": "assistant",
+        "authorDeviceId": "dev-mac-studio",
+        "authorDeviceName": "Mac Studio",
+        "executorDeviceId": "dev-mac-studio",
+        "executorDeviceName": "Mac Studio",
+        "runId": "01938f2a-7100-7000-8000-000000000001",
+        "runState": "complete",
+        "status": "final",
+        "text": "Here is a three-day Lisbon plan: Alfama and the castle on day one, Belém on day two, Sintra on day three.",
+        "parts": [
+          {
+            "kind": "text",
+            "partId": "p0",
+            "text": "Here is a three-day Lisbon plan: Alfama and the castle on day one, Belém on day two, Sintra on day three."
+          }
+        ],
+        "finishReason": "stop",
+        "createdAt": "2026-11-20T09:00:41.000Z",
+        "displayOrdinal": 2,
+        "admission": null
+      }
+    },
+    {
+      "kind": "divergence",
+      "key": "div:01938f2a-7000-7000-8000-000000000001",
+      "divergence": {
+        "divergenceId": "01938f2a-7000-7000-8000-000000000001",
+        "forkNodeId": "01938f2a-7000-7000-8000-000000000001",
+        "afterMessageId": "01938f2a-7200-7000-8000-000000000001",
+        "rejoinNodeId": "01938f2a-7000-7000-8000-000000000005",
+        "state": "rejoined",
+        "crossLinked": false,
+        "notice": {
+          "kind": "history_diverged",
+          "branchCount": 2,
+          "deviceNames": [
+            "Mac Studio",
+            "iPhone",
+            "ThinkPad"
+          ],
+          "firstDivergedAt": "2026-11-20T10:00:00.000Z",
+          "lastDivergedAt": "2026-11-20T10:05:28.000Z"
+        },
+        "branches": [
+          {
+            "branchId": "01938f2a-7000-7000-8000-000000000002",
+            "label": "Mac Studio",
+            "deviceIds": [
+              "dev-mac-studio"
+            ],
+            "deviceNames": [
+              "Mac Studio"
+            ],
+            "range": {
+              "firstMessageId": "01938f2a-7000-7000-8000-000000000002",
+              "lastMessageId": "01938f2a-7200-7000-8000-000000000003",
+              "firstAt": "2026-11-20T10:00:00.000Z",
+              "lastAt": "2026-11-20T10:05:28.000Z",
+              "messageCount": 4
+            },
+            "items": [
+              {
+                "kind": "message",
+                "key": "msg:01938f2a-7000-7000-8000-000000000002",
+                "message": {
+                  "messageId": "01938f2a-7000-7000-8000-000000000002",
+                  "nodeId": "01938f2a-7000-7000-8000-000000000002",
+                  "role": "user",
+                  "authorDeviceId": "dev-mac-studio",
+                  "authorDeviceName": "Mac Studio",
+                  "executorDeviceId": "dev-mac-studio",
+                  "executorDeviceName": "Mac Studio",
+                  "runId": "01938f2a-7100-7000-8000-000000000002",
+                  "runState": "complete",
+                  "status": "final",
+                  "text": "Add a food tour on day one.",
+                  "parts": [
+                    {
+                      "kind": "text",
+                      "partId": "p0",
+                      "text": "Add a food tour on day one."
+                    }
+                  ],
+                  "finishReason": null,
+                  "createdAt": "2026-11-20T10:00:00.000Z",
+                  "displayOrdinal": 3,
+                  "admission": "sequenced"
+                }
+              },
+              {
+                "kind": "message",
+                "key": "msg:01938f2a-7200-7000-8000-000000000002",
+                "message": {
+                  "messageId": "01938f2a-7200-7000-8000-000000000002",
+                  "nodeId": "01938f2a-7000-7000-8000-000000000002",
+                  "role": "assistant",
+                  "authorDeviceId": "dev-mac-studio",
+                  "authorDeviceName": "Mac Studio",
+                  "executorDeviceId": "dev-mac-studio",
+                  "executorDeviceName": "Mac Studio",
+                  "runId": "01938f2a-7100-7000-8000-000000000002",
+                  "runState": "complete",
+                  "status": "final",
+                  "text": "Added an evening petiscos tour in Alfama on day one.",
+                  "parts": [
+                    {
+                      "kind": "text",
+                      "partId": "p0",
+                      "text": "Added an evening petiscos tour in Alfama on day one."
+                    }
+                  ],
+                  "finishReason": "stop",
+                  "createdAt": "2026-11-20T10:00:35.000Z",
+                  "displayOrdinal": 4,
+                  "admission": null
+                }
+              },
+              {
+                "kind": "message",
+                "key": "msg:01938f2a-7000-7000-8000-000000000003",
+                "message": {
+                  "messageId": "01938f2a-7000-7000-8000-000000000003",
+                  "nodeId": "01938f2a-7000-7000-8000-000000000003",
+                  "role": "user",
+                  "authorDeviceId": "dev-mac-studio",
+                  "authorDeviceName": "Mac Studio",
+                  "executorDeviceId": "dev-mac-studio",
+                  "executorDeviceName": "Mac Studio",
+                  "runId": "01938f2a-7100-7000-8000-000000000003",
+                  "runState": "complete",
+                  "status": "final",
+                  "text": "Which neighbourhood should we stay in?",
+                  "parts": [
+                    {
+                      "kind": "text",
+                      "partId": "p0",
+                      "text": "Which neighbourhood should we stay in?"
+                    }
+                  ],
+                  "finishReason": null,
+                  "createdAt": "2026-11-20T10:05:00.000Z",
+                  "displayOrdinal": 7,
+                  "admission": "sequenced"
+                }
+              },
+              {
+                "kind": "message",
+                "key": "msg:01938f2a-7200-7000-8000-000000000003",
+                "message": {
+                  "messageId": "01938f2a-7200-7000-8000-000000000003",
+                  "nodeId": "01938f2a-7000-7000-8000-000000000003",
+                  "role": "assistant",
+                  "authorDeviceId": "dev-mac-studio",
+                  "authorDeviceName": "Mac Studio",
+                  "executorDeviceId": "dev-mac-studio",
+                  "executorDeviceName": "Mac Studio",
+                  "runId": "01938f2a-7100-7000-8000-000000000003",
+                  "runState": "complete",
+                  "status": "final",
+                  "text": "Chiado or Príncipe Real: central, walkable and near the trams.",
+                  "parts": [
+                    {
+                      "kind": "text",
+                      "partId": "p0",
+                      "text": "Chiado or Príncipe Real: central, walkable and near the trams."
+                    }
+                  ],
+                  "finishReason": "stop",
+                  "createdAt": "2026-11-20T10:05:28.000Z",
+                  "displayOrdinal": 8,
+                  "admission": null
+                }
+              }
+            ]
+          },
+          {
+            "branchId": "01938f2a-7000-7000-8000-000000000004",
+            "label": "iPhone + ThinkPad",
+            "deviceIds": [
+              "dev-iphone",
+              "dev-thinkpad"
+            ],
+            "deviceNames": [
+              "iPhone",
+              "ThinkPad"
+            ],
+            "range": {
+              "firstMessageId": "01938f2a-7000-7000-8000-000000000004",
+              "lastMessageId": "01938f2a-7200-7000-8000-000000000004",
+              "firstAt": "2026-11-20T10:02:00.000Z",
+              "lastAt": "2026-11-20T10:02:52.000Z",
+              "messageCount": 2
+            },
+            "items": [
+              {
+                "kind": "message",
+                "key": "msg:01938f2a-7000-7000-8000-000000000004",
+                "message": {
+                  "messageId": "01938f2a-7000-7000-8000-000000000004",
+                  "nodeId": "01938f2a-7000-7000-8000-000000000004",
+                  "role": "user",
+                  "authorDeviceId": "dev-iphone",
+                  "authorDeviceName": "iPhone",
+                  "executorDeviceId": "dev-thinkpad",
+                  "executorDeviceName": "ThinkPad",
+                  "runId": "01938f2a-7100-7000-8000-000000000004",
+                  "runState": "complete",
+                  "status": "final",
+                  "text": "We only have two days now. Shorten it.",
+                  "parts": [
+                    {
+                      "kind": "text",
+                      "partId": "p0",
+                      "text": "We only have two days now. Shorten it."
+                    }
+                  ],
+                  "finishReason": null,
+                  "createdAt": "2026-11-20T10:02:00.000Z",
+                  "displayOrdinal": 5,
+                  "admission": "offline"
+                }
+              },
+              {
+                "kind": "message",
+                "key": "msg:01938f2a-7200-7000-8000-000000000004",
+                "message": {
+                  "messageId": "01938f2a-7200-7000-8000-000000000004",
+                  "nodeId": "01938f2a-7000-7000-8000-000000000004",
+                  "role": "assistant",
+                  "authorDeviceId": "dev-thinkpad",
+                  "authorDeviceName": "ThinkPad",
+                  "executorDeviceId": "dev-thinkpad",
+                  "executorDeviceName": "ThinkPad",
+                  "runId": "01938f2a-7100-7000-8000-000000000004",
+                  "runState": "complete",
+                  "status": "final",
+                  "text": "Two-day version: Alfama and Baixa on day one, Belém on day two.",
+                  "parts": [
+                    {
+                      "kind": "text",
+                      "partId": "p0",
+                      "text": "Two-day version: Alfama and Baixa on day one, Belém on day two."
+                    }
+                  ],
+                  "finishReason": "stop",
+                  "createdAt": "2026-11-20T10:02:52.000Z",
+                  "displayOrdinal": 6,
+                  "admission": null
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "message",
+      "key": "msg:01938f2a-7000-7000-8000-000000000005",
+      "message": {
+        "messageId": "01938f2a-7000-7000-8000-000000000005",
+        "nodeId": "01938f2a-7000-7000-8000-000000000005",
+        "role": "user",
+        "authorDeviceId": "dev-iphone",
+        "authorDeviceName": "iPhone",
+        "executorDeviceId": "dev-mac-studio",
+        "executorDeviceName": "Mac Studio",
+        "runId": "01938f2a-7100-7000-8000-000000000005",
+        "runState": "complete",
+        "status": "final",
+        "text": "Go with the two-day plan, staying in Chiado.",
+        "parts": [
+          {
+            "kind": "text",
+            "partId": "p0",
+            "text": "Go with the two-day plan, staying in Chiado."
+          }
+        ],
+        "finishReason": null,
+        "createdAt": "2026-11-20T18:00:00.000Z",
+        "displayOrdinal": 9,
+        "admission": "sequenced"
+      }
+    },
+    {
+      "kind": "message",
+      "key": "msg:01938f2a-7200-7000-8000-000000000005",
+      "message": {
+        "messageId": "01938f2a-7200-7000-8000-000000000005",
+        "nodeId": "01938f2a-7000-7000-8000-000000000005",
+        "role": "assistant",
+        "authorDeviceId": "dev-mac-studio",
+        "authorDeviceName": "Mac Studio",
+        "executorDeviceId": "dev-mac-studio",
+        "executorDeviceName": "Mac Studio",
+        "runId": "01938f2a-7100-7000-8000-000000000005",
+        "runState": "complete",
+        "status": "final",
+        "text": "Final plan: two days, based in Chiado, with the Alfama food tour on day one.",
+        "parts": [
+          {
+            "kind": "text",
+            "partId": "p0",
+            "text": "Final plan: two days, based in Chiado, with the Alfama food tour on day one."
+          }
+        ],
+        "finishReason": "stop",
+        "createdAt": "2026-11-20T18:00:44.000Z",
+        "displayOrdinal": 10,
+        "admission": null
+      }
+    }
+  ]
+}

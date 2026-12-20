@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-activity-mark"
+description = "Enables the assistant_desktop_activity_mark command without any pre-configured scope."
+commands.allow = ["assistant_desktop_activity_mark"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-activity-mark"
+description = "Denies the assistant_desktop_activity_mark command without any pre-configured scope."
+commands.deny = ["assistant_desktop_activity_mark"]

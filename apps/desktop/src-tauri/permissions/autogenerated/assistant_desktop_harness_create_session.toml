@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-harness-create-session"
+description = "Enables the assistant_desktop_harness_create_session command without any pre-configured scope."
+commands.allow = ["assistant_desktop_harness_create_session"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-harness-create-session"
+description = "Denies the assistant_desktop_harness_create_session command without any pre-configured scope."
+commands.deny = ["assistant_desktop_harness_create_session"]

@@ -1,0 +1,16 @@
+{
+  "content": [
+    {
+      "content": {
+        "text": "{'_multimodal': True, 'content': [{'type': 'text', 'text': 'Generated fixture image'}, {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,iVBORw0KGgpmaXh0dXJl'}}]}",
+        "type": "text"
+      },
+      "type": "content"
+    }
+  ],
+  "kind": "other",
+  "rawOutput": "{'_multimodal': True, 'content': [{'type': 'text', 'text': 'Generated fixture image'}, {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,iVBORw0KGgpmaXh0dXJl'}}]}",
+  "status": "completed",
+  "toolCallId": "fixture-call",
+  "sessionUpdate": "tool_call_update"
+}

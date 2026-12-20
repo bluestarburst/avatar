@@ -1,0 +1,5 @@
+html, body { margin: 0; background: transparent; }
+body { min-height: 100vh; }
+#app { width: min(100%, 420px); margin: 56px auto 0; }
+.fixture-bar { position: absolute; inset: 0 0 auto; display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; align-items: center; padding: 10px; color: #354b42; background: #e3f5ec; font-size: 13px; }
+.fixture-bar select { min-height: 32px; border-radius: 8px; border: 1px solid #6b9685; font: inherit; }

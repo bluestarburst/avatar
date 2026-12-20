@@ -1,0 +1,679 @@
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { Button } from "../atoms/Button.js";
+import { StatusPill } from "../atoms/StatusPill.js";
+import { ValuePill } from "../atoms/ValuePill.js";
+import { summarizeApprovalCommand, type ApprovalSummaryRow } from "../site/parseApprovalPrompt.js";
+import GlideMenu from "./GlideMenu.js";
+
+/* ─────────────────────────────────────────────────────────
+ * APPROVAL CARD (human-in-the-loop)
+ * One question at a time. The stack slides vertically as you
+ * move between questions (the card's height animates to fit),
+ * the step counter rolls like an odometer, and the footer uses
+ * pill actions — a quiet Skip and a dark Continue with a ⏎.
+ * Single-choice answers auto-advance; multi-select waits.
+ * Also renders live Hermes/Fabric tool approvals and
+ * confirmation prompts docked above the chat composer.
+ * ───────────────────────────────────────────────────────── */
+
+export type ApprovalQuestion = {
+  q: string;
+  type: "radio" | "check";
+  options: string[];
+};
+
+const QUESTIONS: ApprovalQuestion[] = [
+  {
+    q: "How many flavors should we launch?",
+    type: "radio",
+    options: ["Three (core line)", "Five (full case)", "Just one hero"],
+  },
+  {
+    q: "Which mix-ins should we stock?",
+    type: "check",
+    options: ["Chocolate chips", "Waffle bits", "Sprinkles"],
+  },
+  {
+    q: "Which market do we enter first?",
+    type: "radio",
+    options: ["Food trucks", "Grocery freezers", "Scoop shops"],
+  },
+];
+
+export type ApprovalLabels = {
+  skip: string;
+  continue: string;
+  send: string;
+  customPlaceholder: string;
+  sentMessage: string;
+};
+
+export type LiveApprovalProps = {
+  title: string;
+  detail: string;
+  command?: string | null;
+  badge?: string;
+  summary?: ApprovalSummaryRow[];
+  approveLabel?: string;
+  denyLabel?: string;
+  onAllowSession?(): void;
+  onAllowAlways?(): void;
+  onApprovalSettings?(): void;
+  onDismiss?(): void;
+  onAllow(): void;
+  onDeny(): void;
+  busy?: boolean;
+  onRetry?(): void;
+  retrying?: boolean;
+  touchFriendly?: boolean;
+};
+
+export type ApprovalCardHeader = {
+  title: string;
+  detail?: string;
+  badge?: string;
+  summary?: ApprovalSummaryRow[];
+};
+
+const DEFAULT_LABELS: ApprovalLabels = {
+  skip: "Skip",
+  continue: "Continue",
+  send: "Send",
+  customPlaceholder: "Something else…",
+  sentMessage: "Answers sent",
+};
+
+const ROLL_MS = 400;
+const SLIDE = "360ms cubic-bezier(0.22, 1, 0.36, 1)";
+
+/* odometer digits — each character that changes rolls up (or down) */
+function RollingDigits({ value }: { value: string }) {
+  const prevRef = useRef(value);
+  const [oldVal, setOldVal] = useState(value);
+  const [newVal, setNewVal] = useState(value);
+  const [rolling, setRolling] = useState(false);
+  const [shifted, setShifted] = useState(false);
+  const [dir, setDir] = useState<"up" | "down">("up");
+
+  useEffect(() => {
+    if (prevRef.current === value) return;
+    const from = prevRef.current;
+    prevRef.current = value;
+    const fromN = parseInt(from, 10);
+    const toN = parseInt(value, 10);
+    setDir(Number.isFinite(fromN) && Number.isFinite(toN) && toN < fromN ? "down" : "up");
+    setOldVal(from);
+    setNewVal(value);
+    setRolling(true);
+    setShifted(false);
+
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => setShifted(true));
+    });
+    const done = setTimeout(() => {
+      setRolling(false);
+      setOldVal(value);
+      setShifted(false);
+    }, ROLL_MS);
+
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      clearTimeout(done);
+    };
+  }, [value]);
+
+  const chars = rolling ? newVal : oldVal;
+
+  return (
+    <>
+      {Array.from({ length: chars.length }, (_, i) => {
+        const o = oldVal[i] ?? "";
+        const n = chars[i] ?? "";
+        if (!rolling || o === n) {
+          return <span key={`${i}-${n}`}>{n}</span>;
+        }
+        const top = dir === "down" ? n : o;
+        const bottom = dir === "down" ? o : n;
+        const restY = dir === "down" ? "0" : "-1em";
+        const startY = dir === "down" ? "-1em" : "0";
+        return (
+          <span
+            key={`${i}-${o}-${n}-${dir}`}
+            style={{ display: "inline-block", position: "relative", overflow: "hidden", height: "1em", lineHeight: "1em", verticalAlign: "-0.05em" }}
+          >
+            <span
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                transition: "transform 350ms cubic-bezier(0.4, 0, 0.2, 1)",
+                transform: `translateY(${shifted ? restY : startY})`,
+              }}
+            >
+              <span style={{ height: "1em", lineHeight: "1em" }}>{top}</span>
+              <span style={{ height: "1em", lineHeight: "1em" }}>{bottom}</span>
+            </span>
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+function Ico({ path, size = 14, sw = 2 }: { path: React.ReactNode; size?: number; sw?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {path}
+    </svg>
+  );
+}
+
+export function ApprovalSummaryList({ summary }: { summary: readonly ApprovalSummaryRow[] }) {
+  if (summary.length === 0) return null;
+  return (
+    <dl className="divide-y divide-line overflow-hidden rounded-control border border-line bg-inset/60">
+      {summary.map((row, index) => {
+        const changed = row.previousValue !== undefined && row.previousValue !== row.value;
+        return (
+          <div key={`${row.label}-${index}`} className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-[12px]">
+            <dt className="font-medium text-ink-2">{row.label}</dt>
+            <dd className="flex flex-wrap items-center justify-end gap-1.5 text-right text-ink">
+              {changed ? (
+                <>
+                  <ValuePill tone="neutral" className="line-through opacity-75">{row.previousValue}</ValuePill>
+                  <span aria-hidden="true" className="text-ink-3">→</span>
+                  <ValuePill tone="accent">{row.value}</ValuePill>
+                </>
+              ) : (
+                <ValuePill tone="neutral">{row.value}</ValuePill>
+              )}
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+export default function ApprovalCard({
+  questions = QUESTIONS,
+  liveApproval,
+  header,
+  labels,
+  onSubmitted,
+  onAnswerChange,
+  onDismiss,
+  resettable = true,
+  fullWidth = false,
+  touchFriendly = false,
+}: {
+  questions?: ApprovalQuestion[];
+  /** A pending Hermes or Fabric permission, owned by the app's decision handler. */
+  liveApproval?: LiveApprovalProps;
+  /** Optional context header shown above interactive multi-step questions. */
+  header?: ApprovalCardHeader;
+  labels?: Partial<ApprovalLabels>;
+  onSubmitted?: (answers: Record<number, number[]>, customAnswers?: Record<number, string>) => void;
+  onAnswerChange?: (questionIndex: number, answer: number[]) => void;
+  onDismiss?: () => void;
+  resettable?: boolean;
+  fullWidth?: boolean;
+  touchFriendly?: boolean;
+  variant?: string;
+} = {}) {
+  const t = { ...DEFAULT_LABELS, ...labels };
+  const [qi, setQi] = useState(0);
+  const [answers, setAnswers] = useState<Record<number, number[]>>({});
+  const [custom, setCustom] = useState<Record<number, string>>({});
+  const answersRef = useRef(answers);
+  const customRef = useRef(custom);
+  answersRef.current = answers;
+  customRef.current = custom;
+  const [sent, setSent] = useState(false);
+  const [open, setOpen] = useState(true);
+
+  const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const questionRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const measured = useRef(false);
+  const [viewportH, setViewportH] = useState<number | undefined>(undefined);
+  const [trackY, setTrackY] = useState(0);
+  const [animate, setAnimate] = useState(false);
+  // Until the first question is measured, render only the active one so the
+  // initial (and SSR) height is Q1's height — not all questions stacked, which
+  // would flash to full height and then shrink on mount.
+  const [ready, setReady] = useState(false);
+
+  const last = qi === questions.length - 1;
+  const selected = answers[qi] ?? [];
+  const hasAnswer = selected.length > 0 || Boolean(custom[qi]?.trim());
+
+  const sync = (withAnim: boolean) => {
+    const item = questionRefs.current[qi];
+    if (!item) return;
+    const reduce = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setViewportH(item.offsetHeight);
+    setTrackY(item.offsetTop);
+    setAnimate(withAnim && !reduce);
+  };
+
+  useLayoutEffect(() => {
+    const withAnim = measured.current;
+    measured.current = true;
+    sync(withAnim);
+    setReady(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qi, answers, custom, open, sent]);
+
+  useEffect(() => {
+    const id = requestAnimationFrame(() => sync(measured.current));
+    return () => cancelAnimationFrame(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qi]);
+
+  useEffect(() => () => { if (advanceTimer.current) clearTimeout(advanceTimer.current); }, []);
+
+  const goTo = (next: number) => {
+    if (advanceTimer.current) clearTimeout(advanceTimer.current);
+    setQi(Math.min(Math.max(next, 0), questions.length - 1));
+  };
+
+  const send = (finalAnswers?: Record<number, number[]>, finalCustom?: Record<number, string>) => {
+    if (advanceTimer.current) clearTimeout(advanceTimer.current);
+    setSent(true);
+    onSubmitted?.(finalAnswers ?? answersRef.current, finalCustom ?? customRef.current);
+  };
+
+  const dismiss = () => {
+    if (advanceTimer.current) clearTimeout(advanceTimer.current);
+    if (onDismiss) onDismiss();
+    else setOpen(false);
+  };
+
+  const advance = () => {
+    if (last) send();
+    else goTo(qi + 1);
+  };
+
+  const toggle = (index: number) => {
+    const type = questions[qi].type;
+    const currentAnswers = answersRef.current;
+    const picked = currentAnswers[qi] ?? [];
+    const nextChoice = type === "radio"
+      ? [index]
+      : picked.includes(index)
+        ? picked.filter((item) => item !== index)
+        : [...picked, index];
+    const nextAnswers = { ...currentAnswers, [qi]: nextChoice };
+    answersRef.current = nextAnswers;
+    setAnswers(nextAnswers);
+    onAnswerChange?.(qi, nextChoice);
+
+    if (type === "radio") {
+      const nextCustom = { ...customRef.current, [qi]: "" };
+      customRef.current = nextCustom;
+      setCustom(nextCustom);
+      if (advanceTimer.current) clearTimeout(advanceTimer.current);
+      advanceTimer.current = setTimeout(() => {
+        if (last) send(nextAnswers, nextCustom);
+        else setQi((current) => Math.min(questions.length - 1, current + 1));
+      }, 480);
+    }
+  };
+
+  const reset = () => {
+    setQi(0);
+    answersRef.current = {};
+    customRef.current = {};
+    setAnswers({});
+    setCustom({});
+    setSent(false);
+    setOpen(true);
+    measured.current = false;
+  };
+
+  if (liveApproval) {
+    const parsedCommand = liveApproval.command ? summarizeApprovalCommand(liveApproval.command) : null;
+    const summary = liveApproval.summary ?? parsedCommand?.summary;
+    const badge = liveApproval.badge ?? parsedCommand?.badge ?? "Approval required";
+    const isTouch = liveApproval.touchFriendly ?? touchFriendly;
+    const buttonHeight = isTouch ? "min-h-11 px-3" : "";
+
+    return (
+      <section
+        aria-label={liveApproval.title}
+        className="w-full overflow-hidden rounded-card bg-surface shadow-raised"
+        style={{ animation: "fade-up 240ms cubic-bezier(0.23,1,0.32,1) both" }}
+      >
+        <div className="primitive-card-bar flex items-start justify-between gap-2.5 border-b border-line">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-[13.5px] font-medium leading-snug text-ink">{liveApproval.title}</h3>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <StatusPill tone="orange" className="text-[11.5px]">
+              {badge}
+            </StatusPill>
+            {liveApproval.onDismiss ? (
+              <button
+                type="button"
+                aria-label="Dismiss"
+                onClick={liveApproval.onDismiss}
+                className={`primitive-icon-button text-ink-3 transition-colors duration-100 hover:bg-hover hover:text-ink ${isTouch ? "size-11" : ""}`}
+              >
+                <Ico size={14} sw={2.2} path={<path d="M18 6L6 18M6 6l12 12" />} />
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="primitive-card-pad flex flex-col gap-2.5">
+          {liveApproval.detail ? (
+            <p className="whitespace-pre-wrap break-words text-[13px] leading-5 text-ink-2">
+              {liveApproval.detail}
+            </p>
+          ) : null}
+          {summary && summary.length > 0 ? <ApprovalSummaryList summary={summary} /> : null}
+          {liveApproval.command ? (
+            <pre
+              aria-label="Command awaiting approval"
+              className="max-h-64 overflow-auto rounded-control border border-line bg-field p-2.5 font-mono text-[12px] leading-5 text-ink whitespace-pre-wrap break-words"
+            >
+              {liveApproval.command}
+            </pre>
+          ) : null}
+        </div>
+
+        <div className="primitive-card-footer flex flex-wrap items-center justify-between gap-2 border-t border-line bg-inset/40">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              variant="accent"
+              size="sm"
+              disabled={liveApproval.busy}
+              onClick={liveApproval.onAllow}
+              className={buttonHeight}
+            >
+              {liveApproval.approveLabel ?? "Allow once"}
+            </Button>
+            {liveApproval.onAllowSession ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={liveApproval.busy}
+                onClick={liveApproval.onAllowSession}
+                className={buttonHeight}
+              >
+                Allow for session
+              </Button>
+            ) : null}
+            {liveApproval.onAllowAlways ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={liveApproval.busy}
+                onClick={liveApproval.onAllowAlways}
+                className={buttonHeight}
+              >
+                Always allow
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={liveApproval.busy}
+              onClick={liveApproval.onDeny}
+              className={buttonHeight}
+            >
+              {liveApproval.denyLabel ?? "Deny"}
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {liveApproval.onApprovalSettings ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={liveApproval.onApprovalSettings}
+                className={buttonHeight}
+              >
+                Approval settings
+              </Button>
+            ) : null}
+            {liveApproval.onRetry ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={liveApproval.retrying}
+                data-approval-retry
+                onClick={liveApproval.onRetry}
+                className={buttonHeight}
+              >
+                Retry delivery
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="rounded-control bg-surface px-3 py-2 text-[12.5px] font-medium text-ink shadow-btn transition-colors duration-150 hover:bg-hover">
+        Open approval
+      </button>
+    );
+  }
+
+  if (sent) {
+    return (
+      <div className={`flex w-full items-center gap-3 ${fullWidth ? "" : "max-w-80"}`} style={{ animation: "pop-in 260ms cubic-bezier(0.23,1,0.32,1) both" }}>
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-green-tint py-1 pr-2.5 pl-1 text-[12.5px] font-medium text-green">
+          <span className="flex size-4.5 items-center justify-center rounded-full bg-green text-white">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
+          </span>
+          {t.sentMessage}
+        </span>
+        {resettable && (
+          <button type="button" onClick={reset} className="text-[12px] font-medium text-ink-3 transition-colors duration-150 hover:text-ink">
+            Start over
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className={`w-full ${fullWidth ? "" : "max-w-80"}`}>
+      <section
+        aria-label={header?.title ?? "Approval questions"}
+        className="relative overflow-hidden rounded-card bg-surface shadow-raised"
+        style={{ animation: "fade-up 380ms cubic-bezier(0.23,1,0.32,1) both" }}
+      >
+        {header ? (
+          <div className="primitive-card-bar flex flex-col gap-2 border-b border-line">
+            <div className="flex items-start justify-between gap-2.5 pr-8">
+              <div className="min-w-0 flex-1">
+                <h3 className="text-[13.5px] font-medium leading-snug text-ink">{header.title}</h3>
+                {header.detail ? (
+                  <p className="mt-0.5 text-[12px] leading-snug text-ink-2">{header.detail}</p>
+                ) : null}
+              </div>
+              {header.badge ? (
+                <StatusPill tone="accent" className="shrink-0 text-[11.5px]">
+                  {header.badge}
+                </StatusPill>
+              ) : null}
+            </div>
+            {header.summary && header.summary.length > 0 ? (
+              <ApprovalSummaryList summary={header.summary} />
+            ) : null}
+          </div>
+        ) : null}
+
+        <button
+          type="button"
+          aria-label="Dismiss"
+          onClick={dismiss}
+          className={`primitive-icon-button absolute right-2.5 top-2.5 z-10 text-ink-3 transition-colors duration-100 hover:bg-hover hover:text-ink ${touchFriendly ? "size-11" : ""}`}
+        >
+          <Ico size={14} sw={2.2} path={<path d="M18 6L6 18M6 6l12 12" />} />
+        </button>
+
+        <div className="primitive-card-pad">
+          {/* the question itself is the heading */}
+          <div
+            className="overflow-hidden"
+            style={{ height: viewportH, transition: animate ? `height ${SLIDE}` : undefined }}
+            aria-live="polite"
+          >
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 26,
+                transform: `translate3d(0, ${-trackY}px, 0)`,
+                transition: animate ? `transform ${SLIDE}` : undefined,
+                willChange: "transform",
+              }}
+            >
+              {questions.map((question, qIdx) => {
+                const active = qIdx === qi;
+                // Before the first measure, mount only the active question so the
+                // card opens at its real height instead of flashing to full height.
+                if (!ready && !active) return null;
+                const picked = answers[qIdx] ?? [];
+                const questionStyle: CSSProperties = {
+                  opacity: active ? 1 : 0,
+                  transition: animate ? `opacity ${SLIDE}` : undefined,
+                  pointerEvents: active ? undefined : "none",
+                };
+                return (
+                  <div
+                    key={qIdx}
+                    ref={(el) => { questionRefs.current[qIdx] = el; }}
+                    aria-hidden={active ? undefined : true}
+                    style={questionStyle}
+                  >
+                    <div className={`${header ? "" : "pr-7"} text-[14px] font-medium text-ink`}>{question.q}</div>
+                    <GlideMenu className="mt-2.5 flex flex-col gap-1" highlightClassName="inset-x-0 rounded-control bg-hover">
+                      {question.options.map((option, i) => {
+                        const on = picked.includes(i);
+                        return (
+                          <button
+                            key={option}
+                            type="button"
+                            data-menu-row
+                            aria-pressed={on}
+                            tabIndex={active ? 0 : -1}
+                            onClick={() => { if (active) toggle(i); }}
+                            className={`relative z-10 flex items-center gap-2 rounded-control pl-1.5 pr-2 text-left transition-colors duration-100 ${touchFriendly ? "min-h-11 py-2" : "py-1.5"}`}
+                          >
+                            <span
+                              className={`flex size-4 shrink-0 items-center justify-center transition-colors duration-200
+                                ${question.type === "radio" ? "rounded-full" : "rounded-[5px]"}
+                                ${on ? "bg-ink text-canvas" : "shadow-[inset_0_0_0_1.5px_var(--line-strong)] text-transparent"}`}
+                            >
+                              {question.type === "radio" ? (
+                                <span className="size-1.5 rounded-full bg-canvas transition-transform duration-200" style={{ transform: on ? "scale(1)" : "scale(0)" }} />
+                              ) : (
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
+                              )}
+                            </span>
+                            <span className={`text-[13px] leading-snug transition-colors duration-200 ${on ? "text-ink" : "text-ink-2"}`}>
+                              {option}
+                            </span>
+                          </button>
+                        );
+                      })}
+                      <label data-menu-row className={`relative z-10 flex items-center gap-1.5 rounded-control pl-1.5 pr-2 transition-colors duration-100 ${touchFriendly ? "min-h-11 py-1.5" : "py-1"}`}>
+                        <input
+                          value={custom[qIdx] ?? ""}
+                          tabIndex={active ? 0 : -1}
+                          onChange={(event) => {
+                            if (!active) return;
+                            const nextCustom = { ...customRef.current, [qIdx]: event.target.value };
+                            customRef.current = nextCustom;
+                            setCustom(nextCustom);
+                            if (question.type === "radio") {
+                              const nextAnswers = { ...answersRef.current, [qIdx]: [] };
+                              answersRef.current = nextAnswers;
+                              setAnswers(nextAnswers);
+                            }
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" && hasAnswer) {
+                              event.preventDefault();
+                              advance();
+                            }
+                          }}
+                          placeholder={t.customPlaceholder}
+                          aria-label="Custom answer"
+                          className="min-w-0 flex-1 bg-transparent pl-1 text-[13px] text-ink outline-none placeholder:text-ink-3"
+                        />
+                      </label>
+                    </GlideMenu>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* footer — step nav (rolling counter) + pill actions */}
+        <div className="primitive-card-footer flex items-center justify-between gap-3 border-t border-line bg-inset/40">
+          <div className="flex items-center gap-1 text-ink-3">
+            <button
+              type="button"
+              aria-label="Previous question"
+              disabled={qi <= 0}
+              onClick={() => goTo(qi - 1)}
+              className={`flex items-center justify-center rounded-[5px] transition-colors duration-100 enabled:hover:text-ink disabled:opacity-30 ${touchFriendly ? "size-9" : "size-[18px]"}`}
+            >
+              <Ico size={14} path={<path d="M18 15l-6-6-6 6" />} />
+            </button>
+            <span className="inline-flex items-center text-[12px] font-medium tabular-nums text-ink-3" style={{ letterSpacing: "-0.1px", lineHeight: 1 }}>
+              <RollingDigits value={`${qi + 1} / ${questions.length}`} />
+            </span>
+            <button
+              type="button"
+              aria-label="Next question"
+              disabled={last}
+              onClick={() => goTo(qi + 1)}
+              className={`flex items-center justify-center rounded-[5px] transition-colors duration-100 enabled:hover:text-ink disabled:opacity-30 ${touchFriendly ? "size-9" : "size-[18px]"}`}
+            >
+              <Ico size={14} path={<path d="M6 9l6 6 6-6" />} />
+            </button>
+          </div>
+
+          <div className="-mr-0.5 flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => (last ? dismiss() : goTo(qi + 1))}
+              className={touchFriendly ? "min-h-11 px-3" : ""}
+            >
+              {t.skip}
+            </Button>
+            <Button
+              type="button"
+              variant="accent"
+              size="sm"
+              disabled={!hasAnswer}
+              onClick={advance}
+              className={touchFriendly ? "min-h-11 px-3.5" : ""}
+            >
+              {last ? t.send : t.continue}
+            </Button>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

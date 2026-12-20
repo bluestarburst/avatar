@@ -1,0 +1,6 @@
+[default]
+description = "Manage and run the single on-device text model."
+permissions = [
+  "allow-status", "allow-install", "allow-remove", "allow-load",
+  "allow-generate", "allow-cancel", "allow-unload",
+]

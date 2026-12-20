@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-fast-llama"
+description = "Enables the assistant_desktop_fast_llama command without any pre-configured scope."
+commands.allow = ["assistant_desktop_fast_llama"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-fast-llama"
+description = "Denies the assistant_desktop_fast_llama command without any pre-configured scope."
+commands.deny = ["assistant_desktop_fast_llama"]

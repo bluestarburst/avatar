@@ -1,0 +1,504 @@
+/*
+ * Settings layout surfaces. Typography, spacing, the section sidebar and
+ * control styling follow T3 Code's settings UI (MIT, T3 Tools Inc.; see
+ * docs/ui-component-provenance.md and LICENSE.T3-CODE).
+ *
+ * Imported by theme.css. Everything sits in the `components` layer so these
+ * rules override HeroUI's component styles while Tailwind utilities still win.
+ * Selectors are scoped to settings so chat keeps its own type and controls.
+ */
+@layer components {
+  :root {
+    --settings-font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+    --settings-font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+    /* Control borders sit one step stronger than hairlines. */
+    --settings-input: color-mix(in oklab, var(--foreground) 16%, transparent);
+    --settings-hover: color-mix(in oklab, var(--foreground) 5%, transparent);
+    --settings-control-bg: var(--background);
+    --settings-group-border: var(--border);
+    --settings-divider: var(--border);
+  }
+  .dark {
+    --settings-group-border: color-mix(in oklab, var(--border) 60%, transparent);
+    --settings-divider: color-mix(in oklab, var(--border) 50%, transparent);
+    --settings-control-bg: color-mix(in oklab, var(--foreground) 4%, var(--background));
+  }
+
+  .assistant-settings-layout,
+  [data-slot="settings-section"],
+  [data-slot="select-popup"] {
+    font-family: var(--settings-font-sans);
+    font-feature-settings: normal;
+    letter-spacing: normal;
+  }
+  :is(.assistant-settings-layout, [data-slot="settings-section"]) :is(code, pre) {
+    font-family: var(--settings-font-mono);
+  }
+
+  /* ── page and sidebar ───────────────────────────────────── */
+
+  .assistant-settings-layout {
+    display: grid;
+    grid-template-columns: 15rem minmax(0, 1fr);
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--background);
+    color: var(--foreground);
+    text-align: left;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+  .assistant-settings-menu,
+  .assistant-settings-content {
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+  }
+  .assistant-settings-menu {
+    padding:
+      max(calc(env(safe-area-inset-top, 0px) + 0.75rem), var(--assistant-window-controls-clearance, 0px))
+      max(0.5rem, env(safe-area-inset-right))
+      max(1rem, env(safe-area-inset-bottom))
+      max(0.5rem, env(safe-area-inset-left));
+    border-right: 1px solid var(--border);
+    background: var(--sidebar);
+    color: var(--sidebar-foreground);
+  }
+  .assistant-settings-desktop-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 2rem;
+    margin-bottom: 0.5rem;
+    padding-left: 0.625rem;
+  }
+  .assistant-settings-desktop-header h1 {
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+  .assistant-settings-search {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+    padding-left: 0.625rem;
+    color: var(--muted-foreground);
+  }
+  .assistant-settings-search > .input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    padding-inline: 0;
+  }
+  .assistant-settings-menu nav {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .assistant-settings-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .assistant-settings-group h2 {
+    padding-inline: 0.625rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+    color: var(--muted-foreground);
+  }
+  .assistant-settings-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+  .assistant-settings-row.button {
+    width: 100%;
+    max-width: none;
+    height: auto;
+    min-height: 2rem;
+    justify-content: flex-start;
+    gap: 0.5rem;
+    padding: 0.375rem 0.625rem;
+    border: 0;
+    border-radius: 0.5rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+    text-align: left;
+    white-space: normal;
+    color: var(--muted-foreground);
+    background: transparent;
+  }
+  .assistant-settings-row.button:hover {
+    background: var(--settings-hover);
+    color: var(--foreground);
+  }
+  .assistant-settings-row.button[aria-current="page"] {
+    background: var(--surface);
+    color: var(--foreground);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+  }
+  .assistant-settings-row > svg {
+    width: 1rem;
+    height: 1rem;
+    flex-shrink: 0;
+  }
+  .assistant-settings-row-label {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    gap: 0.125rem;
+  }
+  /* The sidebar shows titles only; descriptions stay in the accessible name. */
+  .assistant-settings-row-label > span:last-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .assistant-settings-chevron {
+    display: none;
+  }
+  .assistant-settings-content {
+    padding:
+      max(calc(env(safe-area-inset-top, 0px) + 1.5rem), var(--assistant-window-controls-clearance, 0px))
+      max(1.5rem, env(safe-area-inset-right))
+      max(3rem, env(safe-area-inset-bottom))
+      max(1.5rem, env(safe-area-inset-left));
+    outline: none;
+  }
+  .assistant-settings-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 2rem;
+    width: 100%;
+    max-width: 56rem;
+    margin-inline: auto;
+  }
+  .assistant-settings-panel > fieldset {
+    min-width: 0;
+  }
+  .assistant-settings-mobile-header {
+    display: none;
+  }
+  .assistant-settings-empty {
+    padding: 1.5rem 0.625rem;
+    font-size: 0.75rem;
+    text-align: center;
+    color: var(--muted-foreground);
+  }
+
+  /* Settings must shrink with the window, including long model IDs and errors. */
+  .assistant-settings-content :where(section, div, label, form, details, fieldset) {
+    min-width: 0;
+  }
+  .assistant-settings-content :where(input, select, textarea, button) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* ── controls inside SettingsLayout panels ──────────────── */
+
+  .assistant-settings-panel .button:not(.button--icon-only) {
+    height: auto;
+    min-height: 2.25rem;
+    padding: 0.25rem 0.75rem;
+    gap: 0.5rem;
+    border: 1px solid transparent;
+    border-radius: 0.5rem;
+    font-size: 1rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+    white-space: normal;
+  }
+  .assistant-settings-panel .button.button--sm:not(.button--icon-only) {
+    min-height: 2rem;
+    padding-inline: 0.625rem;
+    gap: 0.375rem;
+  }
+  .assistant-settings-panel .button--icon-only {
+    border-radius: 0.5rem;
+  }
+  .assistant-settings-panel .button > svg {
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+    flex-shrink: 0;
+  }
+  .assistant-settings-panel .button.button--primary {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--primary-foreground);
+    box-shadow: 0 1px 2px color-mix(in oklab, var(--primary) 24%, transparent);
+  }
+  .assistant-settings-panel .button.button--primary:hover {
+    background: color-mix(in oklab, var(--primary) 90%, var(--background));
+  }
+  /* mobile.css draws disabled primary buttons flat, with its own inset ring. */
+  .mobile-app-document :is(.assistant-settings-panel, .settings-section) .button.button--primary:is(:disabled, [aria-disabled="true"]) {
+    border-color: transparent;
+  }
+  .assistant-settings-panel .button:is(.button--outline, .button--secondary) {
+    border-color: var(--settings-input);
+    background: var(--settings-control-bg);
+    color: var(--foreground);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 3%);
+  }
+  .assistant-settings-panel .button:is(.button--outline, .button--secondary, .button--ghost):hover {
+    background: var(--settings-hover);
+  }
+  .assistant-settings-panel .button.button--ghost {
+    color: var(--foreground);
+  }
+  .assistant-settings-panel .button.button--danger {
+    border-color: var(--destructive);
+    background: var(--destructive);
+    color: white;
+  }
+
+  .assistant-settings-panel :is(.input, .textarea) {
+    --field-border-hover: var(--settings-input);
+    --field-border-focus: var(--ring);
+    border: 1px solid var(--settings-input);
+    border-radius: 0.5rem;
+    background: var(--settings-control-bg);
+    color: var(--foreground);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 3%);
+    font-size: 1rem;
+    line-height: 1.25rem;
+    font-weight: 400;
+  }
+  .assistant-settings-panel .input {
+    min-height: 2.25rem;
+    padding: 0.375rem 0.75rem;
+  }
+  .assistant-settings-panel .textarea {
+    width: 100%;
+    padding: 0.5rem 0.75rem;
+    resize: vertical;
+  }
+  .assistant-settings-panel :is(.input, .textarea):is(:focus, [data-focused="true"], [data-focus-visible="true"]) {
+    border-color: var(--ring);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 24%, transparent) inset;
+  }
+  .assistant-settings-search > .input.input:is(:focus, [data-focused="true"]) {
+    box-shadow: none;
+  }
+  .assistant-settings-panel input[type="file"] {
+    font-size: 0.875rem;
+    color: var(--muted-foreground);
+  }
+  .assistant-settings-panel input[type="file"]::file-selector-button {
+    margin-right: 0.75rem;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    font-weight: 500;
+    color: var(--foreground);
+  }
+  .assistant-settings-panel progress {
+    width: 100%;
+    accent-color: var(--primary);
+  }
+
+  /* ── wide windows ───────────────────────────────────────── */
+
+  @media (min-width: 640px) {
+    .assistant-settings-panel .button:not(.button--icon-only) {
+      min-height: 2rem;
+      font-size: 0.875rem;
+    }
+    .assistant-settings-panel .button.button--sm:not(.button--icon-only) {
+      min-height: 1.75rem;
+    }
+    .assistant-settings-panel :is(.input, .textarea) {
+      font-size: 0.875rem;
+    }
+    .assistant-settings-panel .input {
+      min-height: 2rem;
+      padding-block: 0.25rem;
+    }
+  }
+
+  /* ── narrow windows: list, then drill in ────────────────── */
+
+  @media (max-width: 859px) {
+    .assistant-settings-layout {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    .assistant-settings-mobile-header {
+      display: grid;
+      grid-template-columns: 2.75rem minmax(0, 1fr) 2.75rem;
+      align-items: center;
+      gap: 0.5rem;
+      padding:
+        max(calc(env(safe-area-inset-top, 0px) + 0.5rem), var(--assistant-window-controls-clearance, 0px))
+        max(0.75rem, env(safe-area-inset-right))
+        0.5rem
+        max(0.75rem, env(safe-area-inset-left));
+      background: var(--background);
+    }
+    .assistant-settings-mobile-header .button {
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+    }
+    .assistant-settings-mobile-header h1 {
+      font-size: 1rem;
+      line-height: 1.5rem;
+      font-weight: 600;
+      text-align: center;
+      overflow-wrap: anywhere;
+    }
+    .assistant-settings-desktop-header {
+      display: none;
+    }
+    .assistant-settings-menu,
+    .assistant-settings-content {
+      grid-row: 2;
+      grid-column: 1;
+      padding:
+        0.75rem
+        max(1.25rem, env(safe-area-inset-right))
+        max(3rem, env(safe-area-inset-bottom))
+        max(1.25rem, env(safe-area-inset-left));
+      border: 0;
+      background: var(--background);
+      color: var(--foreground);
+    }
+    .assistant-settings-menu > nav,
+    .assistant-settings-search {
+      width: 100%;
+      max-width: 56rem;
+      margin-inline: auto;
+    }
+    .assistant-settings-menu nav {
+      gap: 2rem;
+    }
+    .assistant-settings-search {
+      margin-bottom: 1.5rem;
+      padding-left: 0.75rem;
+      border: 1px solid var(--settings-input);
+      border-radius: 0.5rem;
+      background: var(--settings-control-bg);
+    }
+    .assistant-settings-search > .input {
+      min-height: 2.75rem;
+    }
+    .assistant-settings-group {
+      gap: 0.625rem;
+    }
+    .assistant-settings-group h2 {
+      padding-inline: 0.75rem;
+      font-size: 1rem;
+      line-height: 1.5rem;
+      font-weight: 600;
+      color: var(--foreground);
+    }
+    .assistant-settings-rows {
+      gap: 0;
+      overflow: hidden;
+      border: 1px solid var(--settings-group-border);
+      border-radius: 0.75rem;
+      background: color-mix(in oklab, var(--card) 40%, transparent);
+      box-shadow: 0 1px 2px rgb(0 0 0 / 3%);
+    }
+    .assistant-settings-row.button {
+      min-height: 3.5rem;
+      gap: 0.75rem;
+      padding: 0.75rem;
+      border-radius: 0;
+      color: var(--foreground);
+    }
+    .assistant-settings-row.button[aria-current="page"] {
+      background: transparent;
+      box-shadow: none;
+    }
+    .assistant-settings-row + .assistant-settings-row {
+      border-top: 1px solid var(--settings-divider);
+    }
+    .assistant-settings-row-label > span:last-child {
+      position: static;
+      width: auto;
+      height: auto;
+      overflow: visible;
+      clip-path: none;
+      white-space: normal;
+      font-size: 0.75rem;
+      line-height: 1.5;
+      font-weight: 400;
+      color: var(--muted-foreground);
+    }
+    .assistant-settings-chevron {
+      display: block;
+      color: var(--muted-foreground);
+    }
+    .assistant-settings-content {
+      display: none;
+    }
+    .assistant-settings-layout[data-section-open="true"] .assistant-settings-menu {
+      display: none;
+    }
+    .assistant-settings-layout[data-section-open="true"] .assistant-settings-content {
+      display: block;
+    }
+  }
+
+  /* Touch targets stay at least 44px on phones and coarse pointers. */
+  @media (max-width: 859px), (pointer: coarse) {
+    .assistant-settings-panel .button:not(.button--icon-only),
+    .assistant-settings-panel .button.button--sm:not(.button--icon-only),
+    .assistant-settings-panel .input,
+    .assistant-settings-panel [data-slot="select-trigger"] {
+      min-height: 2.75rem;
+    }
+    .assistant-settings-panel .button--icon-only {
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+    }
+    .assistant-settings-panel summary {
+      display: flex;
+      align-items: center;
+      min-height: 2.75rem;
+    }
+    [data-slot="select-item"] {
+      min-height: 2.75rem;
+    }
+  }
+}
+
+/*
+ * Unlayered: global `:focus-visible` and icon-button sizing rules are unlayered,
+ * so settings overrides for those properties must stay unlayered too.
+ */
+:is(.assistant-settings-layout, [data-slot="settings-section"]) :focus-visible {
+  outline-color: var(--ring);
+}
+@media (max-width: 859px), (pointer: coarse) {
+  .assistant-settings-layout :is(.assistant-settings-mobile-header, .assistant-settings-panel) .button.button--icon-only {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+}
+
+/* The desktop shell gives every button a 44px minimum (theme.css, unlayered).
+ * With a mouse on a wide window, settings keep their compact sizes. */
+@media (min-width: 860px) and (pointer: fine) {
+  .safe-area-shell .assistant-settings-menu .assistant-settings-row.button {
+    min-height: 2rem;
+  }
+  .safe-area-shell .assistant-settings-panel .button:not(.button--icon-only) {
+    min-height: 2rem;
+  }
+  .safe-area-shell .assistant-settings-panel .button.button--sm:not(.button--icon-only) {
+    min-height: 1.75rem;
+  }
+}

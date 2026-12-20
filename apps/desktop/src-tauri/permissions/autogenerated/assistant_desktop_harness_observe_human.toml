@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-harness-observe-human"
+description = "Enables the assistant_desktop_harness_observe_human command without any pre-configured scope."
+commands.allow = ["assistant_desktop_harness_observe_human"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-harness-observe-human"
+description = "Denies the assistant_desktop_harness_observe_human command without any pre-configured scope."
+commands.deny = ["assistant_desktop_harness_observe_human"]

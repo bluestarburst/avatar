@@ -1,0 +1,74 @@
+node_modules/
+dist/
+target/
+
+.env
+.env.local
+.env.*
+!.env.example
+!.env.*.example
+
+**/node_modules/
+**/dist/
+**/target/
+**/.build/
+**/.tauri/
+crates/*/Cargo.lock
+
+apps/*/src-tauri/gen/
+
+apps/desktop/src-tauri/binaries/*
+!apps/desktop/src-tauri/binaries/README.md
+
+# Verified sherpa-onnx mobile release artifacts, fetched on demand.
+crates/tauri-plugin-local-audio/ios/Frameworks/
+crates/tauri-plugin-local-audio/ios/Sources/CSherpaOnnx/include/c-api.h
+crates/tauri-plugin-local-audio/android/libs/
+crates/tauri-plugin-local-audio/android/build/
+.native-cache/
+**/.firebase/
+
+# Generated static-site Worker declarations (no Worker bindings).
+apps/avatar-web/worker-configuration.d.ts
+
+# Private native build evidence and product Xcode backups.
+.artifacts/
+apps/mobile/src-tauri/gen/apple.avatar-backup-*/
+apps/mobile/src-tauri/.avatar-archive.lock
+
+# Local interpreter/build output and the user's development animation.
+**/__pycache__/
+**/*.pyc
+experiments/avatar-feasibility/dist-avatar/
+experiments/avatar-feasibility/src/assets/thinking.fbx
+
+# Generated/local artifacts that must not be committed (workspace size audit 2026-11-13).
+.playwright-cli/
+output/
+*.dmg
+*.ipa
+*.apk
+*.aab
+DerivedData/
+xcuserdata/
+.gradle/
+local.properties
+.turbo/
+coverage/
+.tmp/
+.pnpm-store/
+*.gguf
+
+# Verified llama.cpp mobile frameworks, fetched on demand.
+crates/tauri-plugin-local-llm/ios/Frameworks/
+
+# Local credentials and signing material
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.jks
+*.mobileprovision
+service-account*.json
+firebase-debug*.log

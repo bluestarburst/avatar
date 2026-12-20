@@ -1,0 +1,280 @@
+"""Avatar's read-only settings tool: its card, its failure answers and its companion wiring.
+
+The plugin source runs here without Hermes. A stub `avatar` on PATH stands
+in for the desktop's local endpoint, so nothing reads or writes a real profile.
+"""
+import importlib.util
+import json
+import os
+import re
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+SRC = Path(__file__).parents[1] / 'src-tauri/src'
+spec = importlib.util.spec_from_file_location('hermes_companion', SRC / 'hermes_companion.py')
+companion = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(companion)
+
+DEVICE = '4b4684a0-f62c-4d1d-9449-539a5f0e672e'
+OTHER = '3cc3f2c6-c901-44c0-988f-5b7c2020a412'
+CONFIG_READ = {
+    'profiles': [
+        {'templateId': 'assistant-companion', 'displayName': 'Avatar', 'modelConfigId': 'default', 'avatarReplyLength': 'sentences-1-2',
+         'instructions': 'x' * 5000},
+        {'templateId': 'researcher', 'displayName': 'Research', 'modelConfigId': 'default'},
+        {'templateId': 'builder', 'displayName': 'Builder', 'modelConfigId': 'performance'},
+        {'templateId': 'orchestrator', 'displayName': 'Orchestrator', 'modelConfigId': 'performance'}],
+    'modelConfigs': [
+        {'configId': 'default', 'name': 'Default', 'entries': [
+            {'kind': 'local', 'deviceId': DEVICE, 'engine': 'ollama', 'model': 'avatar-qwen3-5-4b:d8b0f5e9760c-64k'},
+            {'kind': 'local', 'deviceId': OTHER, 'engine': 'ollama', 'model': 'qwen3.5:9b'}]},
+        {'configId': 'performance', 'name': 'Performance', 'entries': []}],
+    'ollamaResidency': {'keepModelReady': True, 'pinnedModel': 'avatar-qwen3-5-4b:d8b0f5e9760c-64k'},
+    'ollama': {'reachable': True, 'status': 'ready', 'models': ['avatar-qwen3-5-4b:d8b0f5e9760c-64k', 'qwen3.5:0.8b'],
+               'selectedModel': 'qwen3.5:4b', 'systemMemoryGb': 32},
+    'hermes': {'version': '0.23.5'},
+    'device': {'id': DEVICE, 'displayName': 'WINDOWS-HOST', 'platform': 'windows'},
+    'cloudProviders': [],
+}
+
+
+def load_plugin():
+    namespace = {'__name__': 'assistant_settings_plugin'}
+    exec(companion.SETTINGS_PLUGIN_SOURCE, namespace)
+    return namespace
+
+
+class FakeContext:
+    def __init__(self):
+        self.tools = []
+        self.hooks = {}
+
+    def register_hook(self, name, handler):
+        self.hooks[name] = handler
+
+    def register_tool(self, **kwargs):
+        self.tools.append(kwargs)
+
+
+class SettingsToolTest(unittest.TestCase):
+    def stub_ctl(self, body, code=0):
+        directory = tempfile.TemporaryDirectory(prefix='avatar-cli-stub-')
+        self.addCleanup(directory.cleanup)
+        script = Path(directory.name) / 'stub.py'
+        script.write_text('import sys\nsys.stdout.write(%r)\nsys.stderr.write(%r)\nsys.exit(%d)\n' % (
+            body if code == 0 else '', '' if code == 0 else body, code))
+        if sys.platform == 'win32':
+            (Path(directory.name) / 'avatar.cmd').write_text('@"%s" "%s" %%*\r\n' % (sys.executable, script))
+        else:
+            ctl = Path(directory.name) / 'avatar'
+            ctl.write_text('#!/bin/sh\nexec "%s" "%s" "$@"\n' % (sys.executable, script))
+            ctl.chmod(ctl.stat().st_mode | stat.S_IXUSR)
+        previous = os.environ.get('PATH', '')
+        os.environ['PATH'] = directory.name + os.pathsep + previous
+        self.addCleanup(os.environ.__setitem__, 'PATH', previous)
+
+    def test_registers_the_settings_reader_and_the_motion_tool(self):
+        plugin = load_plugin()
+        ctx = FakeContext()
+        plugin['register'](ctx)
+        self.assertEqual([t['name'] for t in ctx.tools], [companion.SETTINGS_TOOL, companion.SETTINGS_MOTION_TOOL, companion.SETTINGS_MIND_TOOL,
+                                                        companion.SETTINGS_HISTORY_READ_TOOL, companion.SETTINGS_HISTORY_REMOVE_TOOL])
+        self.assertEqual(set(ctx.hooks), set(companion.SETTINGS_PLUGIN_MANIFEST['provides_hooks']))
+        self.assertEqual(companion.SETTINGS_PLUGIN_MANIFEST['provides_tools'], [t['name'] for t in ctx.tools])
+        motion = ctx.tools[1]
+        self.assertEqual(motion['toolset'], companion.SETTINGS_TOOLSET)
+        self.assertEqual(motion['schema']['parameters']['required'], ['name'])
+        tool = ctx.tools[0]
+        self.assertEqual((tool['name'], tool['toolset']), (companion.SETTINGS_TOOL, companion.SETTINGS_TOOLSET))
+        self.assertEqual(tool['schema']['parameters'], {'type': 'object', 'properties': {}})
+        self.assertEqual(tool['schema']['name'], 'avatar_settings_read')
+
+    def test_recall_exposes_only_requested_notes_and_uses_the_cli_read_command(self):
+        plugin = load_plugin()
+        for findings in ([], [{"topic":"Stars", "summary":"Meteor showers", "links":["https://example.org"]}]):
+            ctl = plugin["_ctl"] = Mock(return_value={"discoveries": findings, "suggestions": ["private draft"]})
+            answer = json.loads(plugin["mind_handler"]())
+            ctl.assert_called_once_with("mind")
+            self.assertEqual(answer["explored"], findings)
+            self.assertNotIn("private draft", json.dumps(answer))
+
+    def test_history_cleanup_lists_then_removes_exact_ids_from_the_companion_chat(self):
+        plugin = load_plugin()
+        ctl = plugin["_ctl"] = Mock(return_value={"messages": [{"messageId": "m1", "role": "assistant", "preview": "old report"}], "total": 1})
+        listed = json.loads(plugin["history_read_handler"]({"limit": 500}))
+        ctl.assert_called_once_with("history", "list", "assistant-companion", "--limit", "200")
+        self.assertEqual(listed["messages"][0]["messageId"], "m1")
+        ctl.reset_mock()
+        self.assertIn("Deleted 2 messages", plugin["history_remove_handler"]({"messageIds": ["m1", "m2"]}))
+        self.assertEqual(ctl.call_args.args, ("history", "remove", "assistant-companion", "m1", "m2"))
+        ctl.reset_mock()
+        for bad in ({}, {"messageIds": []}, {"messageIds": ["--limit"]}, {"messageIds": ["m"] * 65}):
+            self.assertIn("error", json.loads(plugin["history_remove_handler"](bad)))
+        ctl.assert_not_called()
+        ctl.side_effect = RuntimeError("The owner declined.")
+        self.assertIn("not deleted", json.loads(plugin["history_remove_handler"]({"messageIds": ["m1"]}))["next"])
+
+    def test_reflection_is_optional_and_only_confirmed_memory_writes_are_acknowledged(self):
+        plugin = load_plugin()
+        ctx = FakeContext()
+        plugin["register"](ctx)
+        ctl = plugin["_ctl"] = Mock(return_value={"context": ""})
+        self.assertIsNone(ctx.hooks["pre_llm_call"]())
+        ctl.return_value = {"context": "A calm mood"}
+        self.assertEqual(ctx.hooks["pre_llm_call"]()["context"], "A calm mood")
+        ctl.reset_mock()
+        args = {"action": "add", "target": "user", "content": "Prefers short answers"}
+        for result in ({"success":False}, {"success":True, "staged": True}, "invalid"):
+            ctx.hooks["post_tool_call"]("memory", args, result)
+        ctl.assert_not_called()
+        ctx.hooks["post_tool_call"]("memory", args, {"success": True})
+        ctl.assert_called_once_with("mind", "memory-saved", args["content"], timeout=4)
+
+    def test_answer_is_the_real_settings_as_a_valid_card(self):
+        plugin = load_plugin()
+        result = plugin['present'](CONFIG_READ)
+        self.assertIn('avatar-qwen3-5-4b:d8b0f5e9760c-64k', result['summary'])
+        self.assertIn('4 profiles: Avatar, Research, Builder, Orchestrator', result['summary'])
+        self.assertIn('Model configs: Default, Performance', result['summary'])
+        self.assertIn('keeping the model ready is on', result['summary'])
+        # Instructions are not part of the answer: a small model must not read them.
+        self.assertNotIn('xxxx', json.dumps(result))
+        form = result['settingsCard']
+        self.assertEqual(form['mode'], 'inspect')
+        fields = [f for section in form['sections'] for f in section['fields']]
+        self.assertLessEqual(len(fields), 24)
+        self.assertEqual(len({f['key'] for f in fields}), len(fields))
+        self.assertTrue(all(re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}', f['key']) for f in fields))
+        by_key = {f['key']: f for f in fields}
+        self.assertEqual(by_key['model']['value'], 'avatar-qwen3-5-4b:d8b0f5e9760c-64k')
+        self.assertIs(by_key['keep_ready']['value'], True)
+        self.assertEqual(by_key['config.default']['value'].count('this computer'), 1)
+        self.assertIn('another computer', by_key['config.default']['value'])
+        self.assertEqual(by_key['config.performance']['value'], 'No models yet')
+        self.assertEqual(by_key['profile.builder']['value'], 'Model config: Performance')
+
+    def test_running_model_is_the_profile_model_when_hermes_can_name_it(self):
+        plugin = load_plugin()
+        with tempfile.TemporaryDirectory() as home:
+            Path(home, 'config.yaml').write_text('model:\n  default: avatar-qwen3-5-4b:d8b0f5e9760c-64k\n', encoding='utf-8')
+            previous = os.environ.get('HERMES_HOME')
+            os.environ['HERMES_HOME'] = home
+            self.addCleanup(lambda: os.environ.pop('HERMES_HOME', None) if previous is None else os.environ.__setitem__('HERMES_HOME', previous))
+            data = json.loads(json.dumps(CONFIG_READ))
+            data['modelConfigs'][0]['entries'][0]['model'] = 'something-else'
+            self.assertIn('avatar-qwen3-5-4b:d8b0f5e9760c-64k', plugin['present'](data)['summary'])
+
+    def test_card_stays_within_the_form_limits_for_a_large_installation(self):
+        plugin = load_plugin()
+        data = json.loads(json.dumps(CONFIG_READ))
+        data['profiles'] += [{'templateId': 'p%d' % i, 'displayName': 'Profile %d' % i, 'modelConfigId': 'default'} for i in range(20)]
+        data['modelConfigs'] += [{'configId': 'c%d' % i, 'name': 'Config %d' % i, 'entries': [
+            {'kind': 'cloud', 'provider': 'openrouter', 'model': 'm' * 300}]} for i in range(20)]
+        data['ollama']['models'] = ['model-%d' % i for i in range(200)]
+        data['hosts'] = [
+            {'deviceId': 'host-%d' % i, 'displayName': 'Desktop %d' % i, 'platform': 'windows', 'arch': 'x86_64',
+             'local': i == 0, 'hardware': {'ramBytes': 64 * 1024 ** 3, 'vramBytes': 24 * 1024 ** 3,
+             'gpu': 'NVIDIA GeForce RTX 4090 ' + ('X' * 120), 'memoryKind': 'dedicated', 'arch': 'x86_64'},
+             'availableStorageBytes': 500 * 1024 ** 3}
+            for i in range(10)
+        ]
+        form = plugin['present'](data)['settingsCard']
+        self.assertLessEqual(sum(len(s['fields']) for s in form['sections']), 24)
+        self.assertLessEqual(len(form['sections']), 6)
+        self.assertLessEqual(len(json.dumps(form)), 32_000)
+        for section in form['sections']:
+            for field in section['fields']:
+                if field['kind'] == 'readonly':
+                    self.assertTrue(field['value'] and '\n' not in field['value'] and len(field['value']) <= 120)
+
+    def test_present_includes_multi_host_hardware_and_storage_in_summary_and_card(self):
+        plugin = load_plugin()
+        data = json.loads(json.dumps(CONFIG_READ))
+        data['hosts'] = [
+            {
+                'deviceId': DEVICE, 'displayName': 'WINDOWS-HOST', 'platform': 'windows', 'arch': 'x86_64', 'local': True,
+                'hardware': {'ramBytes': 64 * 1024 ** 3, 'vramBytes': 24 * 1024 ** 3,
+                             'gpu': 'NVIDIA GeForce RTX 4090', 'memoryKind': 'dedicated', 'arch': 'x86_64'},
+                'systemMemoryGb': 64, 'availableStorageBytes': 500 * 1024 ** 3,
+            },
+            {
+                'deviceId': OTHER, 'displayName': 'Mac Studio', 'platform': 'macos', 'arch': 'aarch64', 'local': False,
+                'hardware': {'ramBytes': 128 * 1024 ** 3, 'vramBytes': None,
+                             'gpu': 'Apple M3 Max', 'memoryKind': 'unified', 'arch': 'aarch64'},
+                'systemMemoryGb': 128, 'availableStorageBytes': 1000 * 1024 ** 3,
+            },
+        ]
+        result = plugin['present'](data)
+        self.assertIn('Desktop hosts (2):', result['summary'])
+        self.assertIn('WINDOWS-HOST (live): windows/x86_64', result['summary'])
+        self.assertIn('NVIDIA GeForce RTX 4090 (24 GB VRAM)', result['summary'])
+        self.assertIn('500 GB free', result['summary'])
+        self.assertRegex(result['summary'], r'Mac Studio \(last synced [^)]+\): macos/aarch64')
+        self.assertIn('Apple M3 Max', result['summary'])
+        self.assertIn('128 GB unified', result['summary'])
+        self.assertIn('1000 GB free', result['summary'])
+        host_section = next(s for s in result['settingsCard']['sections'] if s['title'] == 'Desktop hosts')
+        self.assertEqual(len(host_section['fields']), 2)
+        self.assertEqual(host_section['fields'][0]['label'], 'WINDOWS-HOST (live)')
+        self.assertIn('RTX 4090', host_section['fields'][0]['value'])
+        self.assertEqual(host_section['fields'][1]['label'], 'Mac Studio (last synced)')
+        self.assertIn('128 GB unified', host_section['fields'][1]['value'])
+
+    def test_handler_returns_plain_text_carrying_the_summary_and_the_card(self):
+        self.stub_ctl(json.dumps(CONFIG_READ))
+        answer = load_plugin()['handler']({})
+        # Hermes flattens a JSON result to an outline, so the result is text with a fenced card.
+        self.assertIsInstance(answer, str)
+        self.assertFalse(answer.lstrip().startswith('{'))
+        self.assertIn('avatar-qwen3-5-4b:d8b0f5e9760c-64k', answer)
+        self.assertIn('Orchestrator', answer)
+        match = re.search(r'```assistant-settings-form\n(.*)\n```\Z', answer, re.S)
+        self.assertTrue(match, answer)
+        self.assertEqual(json.loads(match.group(1))['mode'], 'inspect')
+        self.assertEqual(answer.count('```assistant-settings-form'), 1)
+
+    def test_failures_are_a_short_error_the_model_can_relay(self):
+        self.stub_ctl('The Assistant desktop is not running.', code=1)
+        answer = json.loads(load_plugin()['handler']({}))
+        self.assertIn('not running', answer['error'])
+        self.assertNotIn('settingsCard', answer)
+        self.stub_ctl('not json')
+        self.assertIn('error', json.loads(load_plugin()['handler']({})))
+
+    def test_missing_avatar_cli_is_an_error_not_a_crash(self):
+        previous = os.environ.get('PATH', '')
+        os.environ['PATH'] = tempfile.gettempdir() + os.sep + 'no-such-dir'
+        self.addCleanup(os.environ.__setitem__, 'PATH', previous)
+        self.assertIn('avatar command is not available', json.loads(load_plugin()['handler']({}))['error'])
+
+    def test_motion_tool_plays_by_name_and_lists_choices_on_failure(self):
+        self.stub_ctl(json.dumps({'playing': {'name': 'pushups', 'label': 'Pushups', 'seconds': 8,
+                                              'deferred': 'She is sitting; it plays once she stands up.'}}))
+        answer = load_plugin()['motion_handler']({'name': 'pushups', 'seconds': 500})
+        self.assertIn('Playing "Pushups" for 8 seconds.', answer)
+        self.assertIn('once she stands up', answer)
+        self.assertIn('error', json.loads(load_plugin()['motion_handler']({'name': ''})))
+        self.stub_ctl('There is no motion named moonwalk.', code=1)
+        failed = json.loads(load_plugin()['motion_handler']({'name': 'moonwalk'}))
+        self.assertIn('no motion named moonwalk', failed['error'])
+        self.assertEqual(failed['available'], [])
+
+    def test_conversation_lists_the_settings_toolset_and_contract_names_the_tool(self):
+        self.assertIn(companion.SETTINGS_TOOLSET, companion.CONVERSATION_TOOLSETS)
+        self.assertIn(companion.STATUS_TOOLSET, companion.CONVERSATION_TOOLSETS)
+        contract = companion.conversation_contract(companion.DEFAULT_REPLY_LENGTH)
+        self.assertEqual(contract.count('avatar_settings_read'), 1)
+        self.assertEqual(contract.count('avatar_profiles_status'), 1)
+        self.assertEqual(contract.count('avatar_motion'), 1)
+        self.assertRegex(contract, r'reply in 1[-–]2 short sentences')
+        # The brief-reply contract and its override stay.
+        self.assertIn(companion.REPLY_LENGTH_GUIDANCE[companion.DEFAULT_REPLY_LENGTH], contract)
+        self.assertIn(companion.REPLY_LENGTH_OVERRIDE, contract)
+
+
+if __name__ == '__main__':
+    unittest.main()

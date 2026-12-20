@@ -1,0 +1,38 @@
+{
+  "id": "person-detected-notify",
+  "name": "Person detected notification",
+  "trigger": {
+    "type": "device.hook",
+    "capability": "vision.person.detect",
+    "sourcePreference": "webcam.nearest"
+  },
+  "requiresApproval": [
+    "camera.stream",
+    "vision.person.detect",
+    "message.send",
+    "notification.create"
+  ],
+  "plan": [
+    {
+      "step": "scan",
+      "description": "Find a device with a webcam and a device that can notify the user."
+    },
+    {
+      "step": "install-or-select-detector",
+      "description": "Use an existing person detector or install an approved YOLO-based local service."
+    },
+    {
+      "step": "run-hook",
+      "description": "Start an always-on camera hook that emits person.detected events."
+    },
+    {
+      "step": "notify",
+      "description": "Send a message and route a notification tool call to the user's phone."
+    }
+  ],
+  "fallbacks": {
+    "noLocalDetector": "ask-before-cloud-vision",
+    "phoneOffline": "send-message-only",
+    "cameraUnavailable": "pause-and-alert"
+  }
+}

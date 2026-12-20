@@ -1,0 +1,43 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "mobile-main",
+  "description": "Least-privilege permissions for the mobile companion window.",
+  "windows": [
+    "main"
+  ],
+  "platforms": [
+    "macOS",
+    "iOS",
+    "android"
+  ],
+  "permissions": [
+    "core:default",
+    "deep-link:default",
+    "in-app-browser:default",
+    "notification:default",
+    "local-audio:default",
+    "local-llm:default",
+    "openrtc-tauri-plugin:default",
+    "allow-openrtc-get-transport-trust-identity",
+    "allow-openrtc-sign-transport-trust-challenge",
+    "allow-assistant-mobile-health",
+    "allow-assistant-mobile-result-media",
+    "allow-assistant-open-received-report",
+    "allow-assistant-mobile-platform",
+    "allow-assistant-mobile-e2e-event",
+    "allow-assistant-mobile-e2e-runtime-config",
+    "allow-assistant-mobile-device-debug-event",
+    "allow-assistant-mobile-pairing-load",
+    "allow-assistant-mobile-pairing-store",
+    "allow-assistant-mobile-pairing-delete",
+    "allow-assistant-mobile-conversation-workspace",
+    "allow-assistant-mobile-history-replica",
+    "allow-assistant-mobile-harness-store",
+    "allow-assistant-mobile-tiny-model-wiring",
+    "allow-assistant-mobile-speech-status",
+    "allow-assistant-mobile-speech-install",
+    "allow-assistant-mobile-speech-cancel-install",
+    "allow-assistant-mobile-speech-transcribe",
+    "allow-assistant-mobile-tts-resources"
+  ]
+}

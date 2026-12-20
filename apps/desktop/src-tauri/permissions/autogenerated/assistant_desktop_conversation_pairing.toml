@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-conversation-pairing"
+description = "Enables the assistant_desktop_conversation_pairing command without any pre-configured scope."
+commands.allow = ["assistant_desktop_conversation_pairing"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-conversation-pairing"
+description = "Denies the assistant_desktop_conversation_pairing command without any pre-configured scope."
+commands.deny = ["assistant_desktop_conversation_pairing"]

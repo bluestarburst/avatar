@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import ts from 'typescript';
+import * as THREE from 'three';
+
+const file = new URL('./.pointing-' + process.pid + '.mjs', import.meta.url);
+fs.writeFileSync(file, ts.transpileModule(fs.readFileSync(new URL('../src/pointingPose.ts', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText);
+const { createPointingRig } = await import(file.href); fs.unlinkSync(file);
+
+function skeleton(scale = 1, recline = 0, missing = []) {
+  const root = new THREE.Group(); root.scale.setScalar(scale); root.rotation.z = recline;
+  const nodes = new Map();
+  const bone = (name, parent, position) => {
+    if (missing.includes(name)) return null;
+    const node = new THREE.Bone(); node.name = name; node.position.set(...position);
+    parent.add(node); nodes.set(name, node); return node;
+  };
+  const hips = bone('hips', root, [0, 1, 0]), chest = bone('chest', hips, [0, .4, 0]);
+  bone('head', chest, [0, .3, 0]); bone('leftFoot', hips, [.1, -1, 0]); bone('rightFoot', hips, [-.1, -1, 0]);
+  for (const [side, sign] of [['left', 1], ['right', -1]]) {
+    const upper = bone(side + 'UpperArm', chest, [sign * .2, .05, 0]);
+    const lower = upper && bone(side + 'LowerArm', upper, [sign * .3, 0, 0]);
+    const hand = lower && bone(side + 'Hand', lower, [sign * .27, 0, 0]);
+    if (hand) for (const finger of ['Index', 'Middle', 'Ring', 'Little']) {
+      const proximal = bone(side + finger + 'Proximal', hand, [sign * .06, 0, finger === 'Index' ? .025 : 0]);
+      const intermediate = proximal && bone(side + finger + 'Intermediate', proximal, [sign * .025, 0, 0]);
+      if (intermediate) bone(side + finger + 'Distal', intermediate, [sign * .02, 0, 0]);
+    }
+  }
+  root.updateMatrixWorld(true);
+  return { root, nodes, rig: createPointingRig(name => nodes.get(name) ?? null) };
+}
+const position = node => node.getWorldPosition(new THREE.Vector3());
+const settled = (rig, target, pose) => {
+  let result;
+  for (let i = 0; i < 180; i++) { rig.restore(); result = rig.update(target, 1 / 60, { pose }); }
+  return result;
+};
+
+test('two-bone pointing preserves support and lengths, with bounded elbows at both scales and reclined poses', () => {
+  for (const scale of [.1, 1, 3]) for (const recline of [0, -.7, -1.45]) for (const side of ['left', 'right']) {
+    const { root, nodes, rig } = skeleton(scale, recline);
+    const protectedNames = ['hips', 'leftFoot', 'rightFoot'];
+    const protectedBefore = protectedNames.map(name => nodes.get(name).matrixWorld.clone());
+    const upper = nodes.get(side + 'UpperArm'), lower = nodes.get(side + 'LowerArm'), hand = nodes.get(side + 'Hand');
+    const lengths = [position(upper).distanceTo(position(lower)), position(lower).distanceTo(position(hand))];
+    const target = position(upper).add(new THREE.Vector3(side === 'left' ? 5 : -5, 1, 3).applyQuaternion(root.quaternion).multiplyScalar(scale));
+    const result = settled(rig, target); assert.equal(result.supported, true); assert.equal(result.side, side);
+    root.updateMatrixWorld(true);
+    for (let i = 0; i < protectedNames.length; i++) assert.deepEqual(nodes.get(protectedNames[i]).matrixWorld.elements, protectedBefore[i].elements);
+    const s = position(upper), e = position(lower), w = position(hand);
+    assert(Math.abs(s.distanceTo(e) - lengths[0]) < 1e-8);
+    assert(Math.abs(e.distanceTo(w) - lengths[1]) < 1e-8);
+    const flex = e.clone().sub(s).angleTo(w.clone().sub(e)) * 180 / Math.PI;
+    assert(flex >= 21.9 && flex <= 125.1, 'anatomical elbow flex: ' + flex);
+    const index = position(nodes.get(side + 'IndexProximal')).sub(w).normalize();
+    assert(index.dot(target.clone().sub(w).normalize()) > .99, 'index must indicate the observed distant target');
+    rig.reset();
+  }
+});
+
+test('pointing blends away to the latest animation pose, including pause, invalid targets and model reset', () => {
+  const { root, nodes, rig } = skeleton();
+  const mixer = new THREE.AnimationMixer(root);
+  const upper = nodes.get('rightUpperArm');
+  mixer.clipAction(new THREE.AnimationClip('standing', 2, [new THREE.QuaternionKeyframeTrack(upper.uuid + '.quaternion', [0, 2], [0, 0, 0, 1, 0, 0, -.4, Math.sqrt(.84)])])).play();
+  for (let i = 0; i < 120; i++) { rig.restore(); mixer.update(1 / 60); rig.update(new THREE.Vector3(-4, 2, 3), 1 / 60); }
+  for (const options of [{}, { reducedMotion: true }]) {
+    for (let i = 0; i < 240; i++) {
+      rig.restore(); mixer.update(1 / 60); const animated = upper.quaternion.clone();
+      const status = rig.update(options.reducedMotion ? new THREE.Vector3(-4, 2, 3) : null, 1 / 60, options);
+      if (i === 239) { assert(status.weight < .0001); assert.deepEqual(upper.quaternion.toArray(), animated.toArray()); }
+    }
+  }
+  rig.restore(); const base = upper.quaternion.clone();
+  assert.equal(rig.update(new THREE.Vector3(NaN, 0, 1), 1 / 60).supported, false);
+  settled(rig, new THREE.Vector3(-4, 2, 3)); rig.reset();
+  assert.deepEqual(upper.quaternion.toArray(), base.toArray());
+});
+
+test('hysteresis and attached-pose selection keep the supporting arm stable; missing fingers still point', () => {
+  const { nodes, rig } = skeleton(1, 0, ['rightIndexProximal', 'leftIndexProximal']);
+  const target = new THREE.Vector3(3, 2, 1);
+  assert.equal(settled(rig, target, 'unity-PET_SIT_05-sitting').side, 'right');
+  const supporting = nodes.get('leftUpperArm').quaternion.clone();
+  for (let i = 0; i < 60; i++) { rig.restore(); rig.update(new THREE.Vector3(i % 2 ? 3 : -3, 2, 1), 1 / 60, { pose: 'unity-PET_SIT_05-sitting' }); }
+  assert(nodes.get('leftUpperArm').quaternion.angleTo(supporting) < 1e-8);
+  assert.equal(settled(rig, target, 'unity-PET_SIT_06-lying-alt').side, 'left');
+  rig.reset();
+  const incomplete = skeleton(1, 0, ['leftLowerArm', 'rightHand']);
+  assert.equal(settled(incomplete.rig, target).supported, true);
+  incomplete.rig.reset();
+  const withoutArms = skeleton(1, 0, ['leftUpperArm', 'rightUpperArm']);
+  assert.equal(settled(withoutArms.rig, target).supported, false);
+});

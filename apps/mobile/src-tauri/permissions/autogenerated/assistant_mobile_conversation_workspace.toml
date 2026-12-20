@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-mobile-conversation-workspace"
+description = "Enables the assistant_mobile_conversation_workspace command without any pre-configured scope."
+commands.allow = ["assistant_mobile_conversation_workspace"]
+
+[[permission]]
+identifier = "deny-assistant-mobile-conversation-workspace"
+description = "Denies the assistant_mobile_conversation_workspace command without any pre-configured scope."
+commands.deny = ["assistant_mobile_conversation_workspace"]

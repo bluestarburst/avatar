@@ -1,0 +1,159 @@
+"""Builtin Avatar persona defaults; no Hermes install required."""
+import importlib.util
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location(
+    'hermes_companion', Path(__file__).parents[1] / 'src-tauri/src/hermes_companion.py')
+companion = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(companion)
+
+
+class AvatarPersonaDefaults(unittest.TestCase):
+    def test_avatar_builtin_matches_owner_length_and_name(self):
+        self.assertEqual(len(companion.COMPANION_PERSONA.encode('utf-8')), 1808)
+        self.assertTrue(companion.COMPANION_PERSONA.startswith(
+            'You are portraying Kasane Teto. Call yourself Teto, not Hermes.'))
+        self.assertIn('conversational companion, not the execution worker', companion.COMPANION_PERSONA)
+        # The handoff rules live once, in the managed contract; a second copy in the
+        # character repeated an example reply the model then said without calling the tool.
+        self.assertNotIn('Tool Protocol', companion.COMPANION_PERSONA)
+        self.assertNotIn('message_agent', companion.COMPANION_PERSONA)
+        self.assertIn('Never say you sent, forwarded, queued, or messaged anyone',
+                      companion.conversation_contract(companion.DEFAULT_REPLY_LENGTH))
+        self.assertEqual(companion.BUILTIN_TITLES['avatar'], 'Teto')
+        self.assertEqual(companion.BUILTIN_TITLES['assistant'], 'Assistant')
+        self.assertEqual(companion.builtin_persona(True), companion.COMPANION_PERSONA)
+        self.assertEqual(companion.builtin_persona(False), companion.DEFAULT_ASSISTANT_PERSONA)
+
+    def test_avatar_mode_pref_reads_app_data_file(self):
+        with tempfile.TemporaryDirectory(prefix='avatar-pref-') as scratch:
+            app_data = Path(scratch)
+            home = app_data / 'hermes' / 'home'
+            home.mkdir(parents=True)
+            (app_data / 'avatar-mode.json').write_text('{"version":1,"enabled":true}')
+            env = {'HERMES_HOME': str(home), 'ASSISTANT_HERMES_ROOT': str(home)}
+            with patch.dict(os.environ, env, clear=False):
+                os.environ.pop('ASSISTANT_AVATAR_MODE', None)
+                self.assertTrue(companion.avatar_mode_pref())
+            with patch.dict(os.environ, {**env, 'ASSISTANT_AVATAR_MODE': '0'}):
+                self.assertFalse(companion.avatar_mode_pref())
+
+    def test_reply_length_is_a_preference_on_both_prompt_surfaces(self):
+        existing = {'agent': {'system_prompt': 'Custom profile overlay.'}}
+        for length, guidance in (
+            ('sentences-1-2', '1–2 short, natural conversational sentences'),
+            ('sentences-3-4', '3–4 natural conversational sentences'),
+            ('paragraph', 'a short conversational paragraph'),
+            ('detailed', 'a detailed conversational reply'),
+        ):
+            with self.subTest(length=length):
+                system = companion.conversation_system_prompt(existing, length)
+                hints = companion.chat_surface_hints(existing, length)
+                self.assertTrue(system.startswith('Custom profile overlay.'))
+                self.assertIn('message_agent', system)
+                for prompt in (system, hints['tui']['replace'], hints['cli']['replace']):
+                    self.assertIn(guidance, prompt)
+                    self.assertIn('This is a preference', prompt)
+                    self.assertIn('asks for depth, an explanation, or to have something read out, answer fully', prompt)
+                self.assertEqual(companion.conversation_system_prompt({'agent': {'system_prompt': system}}), system)
+
+    @staticmethod
+    def _hermes_config(scratch, configs, saved):
+        """Stand-in for Hermes' per-profile config edges, writing into ``configs``."""
+        import contextlib
+        import types
+        for name in configs:
+            (Path(scratch) / name).mkdir()
+            (Path(scratch) / name / 'config.yaml').write_text('{}')
+        scope = {}
+
+        @contextlib.contextmanager
+        def profile_scope(name):
+            scope['name'] = name
+            yield
+
+        def save_config(updates, **_):
+            saved.append((scope['name'], updates))
+            configs[scope['name']]['agent'].update(updates.get('agent', {}))
+
+        return patch.dict('sys.modules', {
+            'hermes_cli': types.ModuleType('hermes_cli'),
+            'hermes_cli.config': types.SimpleNamespace(load_config_readonly=lambda: configs[scope['name']],
+                                                       save_config=save_config),
+            'hermes_cli.profiles': types.SimpleNamespace(get_profile_dir=lambda name: Path(scratch) / name),
+            'hermes_cli.web_server_profiles': types.SimpleNamespace(_config_profile_scope=profile_scope),
+        })
+
+    def test_avatar_thinks_low_and_every_other_profile_thinks_high(self):
+        with tempfile.TemporaryDirectory(prefix='effort-') as scratch:
+            configs = {name: {'agent': {'reasoning_effort': 'none', 'reasoning_overrides': {'some-model': 'medium'}}}
+                       for name in ('assistant-companion', 'builder', 'my-custom-profile')}
+            saved = []
+            with self._hermes_config(scratch, configs, saved):
+                for name, effort in (('assistant-companion', 'low'), ('builder', 'high'), ('my-custom-profile', 'high')):
+                    with self.subTest(profile=name):
+                        self.assertTrue(companion.configure_profile_preferences(name, apply=True))
+                        self.assertEqual(configs[name]['agent']['reasoning_effort'], effort)
+                        # Hermes lets a per-model effort win, so those follow the profile default too.
+                        self.assertEqual(configs[name]['agent']['reasoning_overrides'], {'some-model': effort})
+                        self.assertFalse(companion.configure_profile_preferences(name, apply=True), 'already applied')
+            self.assertEqual(len(saved), 3)
+
+    def test_every_teammate_gets_the_managed_reply_rule_and_keeps_its_own_prompt(self):
+        # Hermes Bot Mode invites [SILENT] for FYI teammate messages; teammates must still answer requests.
+        stale = '<!-- assistant-teammate-contract-v1 -->old<!-- /assistant-teammate-contract-v1 -->'
+        with tempfile.TemporaryDirectory(prefix='teammate-') as scratch:
+            configs = {'builder': {'agent': {'reasoning_effort': 'high'}},
+                       'my-custom-profile': {'agent': {'reasoning_effort': 'high',
+                                                       'system_prompt': 'Owner overlay.\n\n' + stale}},
+                       'assistant-companion': {'agent': {'reasoning_effort': 'low'}}}
+            with self._hermes_config(scratch, configs, []):
+                for name in ('builder', 'my-custom-profile'):
+                    with self.subTest(profile=name):
+                        self.assertTrue(companion.configure_profile_preferences(name, apply=True))
+                        prompt = configs[name]['agent']['system_prompt']
+                        self.assertEqual(prompt.count('never [SILENT], NO_REPLY or empty'), 1)
+                        self.assertNotIn('>old<', prompt)
+                        self.assertFalse(companion.configure_profile_preferences(name, apply=True), 'already applied')
+                self.assertTrue(configs['my-custom-profile']['agent']['system_prompt'].startswith('Owner overlay.'))
+                # Avatar's own contract carries its relay rule instead.
+                self.assertFalse(companion.configure_profile_preferences('assistant-companion', apply=True))
+                self.assertNotIn('system_prompt', configs['assistant-companion']['agent'])
+
+    def test_different_reply_length_invalidates_the_cached_conversation_prompt(self):
+        # Ensure obsolete_chat_prompt detects a stale CONVERSATION_CONTRACT in cached sessions.
+        import types
+        with tempfile.TemporaryDirectory(prefix='stale-contract-') as scratch:
+            home = Path(scratch) / 'assistant-companion'
+            home.mkdir()
+            (home / 'state.db').write_bytes(b'')
+            fake_session = types.SimpleNamespace(
+                session_id='sess-1',
+                system_prompt='<!-- assistant-conversation-contract-v1 -->old contract<!-- /assistant-conversation-contract-v1 -->',
+            )
+            fake_store = types.SimpleNamespace(
+                sessions=types.SimpleNamespace(
+                    get_by_title=lambda _title: fake_session,
+                    get=lambda _sid: fake_session,
+                ),
+                lineage=types.SimpleNamespace(tip=lambda sid: sid),
+                close=lambda: None,
+            )
+            fake_mod = types.ModuleType('persistence_assembly')
+            fake_mod.open_persistence = lambda _scope: fake_store
+            fake_mod.profile_scope = lambda home: home
+            with patch.dict('sys.modules', {'persistence_assembly': fake_mod}):
+                self.assertEqual(companion.obsolete_chat_prompt(home, 'paragraph'), 'sess-1')
+                fake_session.system_prompt = (companion.conversation_system_prompt({}, 'paragraph') + '\n'
+                                              + companion.chat_surface_hints({}, 'paragraph')['tui']['replace'])
+                self.assertIsNone(companion.obsolete_chat_prompt(home, 'paragraph'))
+                self.assertEqual(companion.obsolete_chat_prompt(home, 'detailed'), 'sess-1')
+
+
+if __name__ == '__main__':
+    unittest.main()

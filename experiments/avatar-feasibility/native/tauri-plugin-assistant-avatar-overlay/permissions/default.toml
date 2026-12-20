@@ -1,0 +1,3 @@
+[default]
+description = "No overlay commands are granted by default. The derivative must select each local main-window command."
+permissions = []

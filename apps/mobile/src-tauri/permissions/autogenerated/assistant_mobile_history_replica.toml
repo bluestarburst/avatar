@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-mobile-history-replica"
+description = "Enables the assistant_mobile_history_replica command without any pre-configured scope."
+commands.allow = ["assistant_mobile_history_replica"]
+
+[[permission]]
+identifier = "deny-assistant-mobile-history-replica"
+description = "Denies the assistant_mobile_history_replica command without any pre-configured scope."
+commands.deny = ["assistant_mobile_history_replica"]

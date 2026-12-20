@@ -1,0 +1,21 @@
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' blob: https://api.github.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+
+# The browser client signs in with Firebase, loads OpenRTC WASM, and dials the
+# managed platform — so it does not take the landing's policy. Assets under
+# /assets are shared with the landing; the document CSP on /app/ is what
+# governs the controller. Keep /assets free of a document CSP so workers that
+# import those scripts are not constrained by the landing allowlist.
+/app
+  ! Content-Security-Policy
+  X-Robots-Tag: noindex, nofollow
+
+/app/*
+  ! Content-Security-Policy
+  X-Robots-Tag: noindex, nofollow
+
+/assets/*
+  ! Content-Security-Policy

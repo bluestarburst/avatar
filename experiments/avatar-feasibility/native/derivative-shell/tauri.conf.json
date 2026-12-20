@@ -1,0 +1,58 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Assistant Avatar Feasibility",
+  "version": "0.0.1",
+  "identifier": "app.openrtc.assistant.avatar",
+  "build": {
+    "devUrl": "http://127.0.0.1:1438",
+    "frontendDist": "../../dist-desktop"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: data: blob: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https: wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
+      "capabilities": [
+        "avatar-main"
+      ]
+    },
+    "windows": [
+      {
+        "label": "main",
+        "title": "Assistant Avatar Feasibility",
+        "width": 420,
+        "height": 660,
+        "visible": true,
+        "transparent": true,
+        "decorations": false,
+        "acceptFirstMouse": true,
+        "alwaysOnTop": true
+      }
+    ]
+  },
+  "bundle": {
+    "active": false,
+    "resources": {
+      "../../../../apps/desktop/src-tauri/../../../packages/beautiful-ui/src/LICENSE": "licenses/BEAUTIFUL-UI-LICENSE",
+      "../../../../apps/desktop/src-tauri/../../../packages/ui/LICENSE.AI-ELEMENTS": "licenses/AI-ELEMENTS-LICENSE",
+      "../../../../apps/desktop/src-tauri/../../../docs/ui-component-provenance.md": "licenses/UI-COMPONENT-PROVENANCE.md",
+      "../../../../apps/desktop/src-tauri/resources/agent-skills/": "agent-skills/"
+    },
+    "externalBin": [
+      "../../../../apps/desktop/src-tauri/binaries/uv",
+      "../../../../apps/desktop/src-tauri/binaries/rg",
+      "../../../../apps/desktop/src-tauri/binaries/fabric"
+    ],
+    "icon": [
+      "../../../../apps/desktop/src-tauri/icons/icon.png"
+    ]
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "openrtc-assistant-avatar"
+        ]
+      }
+    }
+  }
+}

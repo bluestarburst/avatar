@@ -1,0 +1,6 @@
+name: assistant-voice-meter
+version: 1.0.0
+description: The microphone level while Hermes records, for Assistant's call controls.
+managed_by: assistant-voice-meter-v1
+provides_tools: []
+provides_hooks: []

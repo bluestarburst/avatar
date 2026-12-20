@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-mobile-pairing-load"
+description = "Enables the assistant_mobile_pairing_load command without any pre-configured scope."
+commands.allow = ["assistant_mobile_pairing_load"]
+
+[[permission]]
+identifier = "deny-assistant-mobile-pairing-load"
+description = "Denies the assistant_mobile_pairing_load command without any pre-configured scope."
+commands.deny = ["assistant_mobile_pairing_load"]

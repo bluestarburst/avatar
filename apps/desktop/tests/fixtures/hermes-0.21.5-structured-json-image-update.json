@@ -1,0 +1,15 @@
+{
+  "content": [
+    {
+      "content": {
+        "text": "fixture_image result\n- **_multimodal:** True",
+        "type": "text"
+      },
+      "type": "content"
+    }
+  ],
+  "kind": "other",
+  "status": "completed",
+  "toolCallId": "fixture-call",
+  "sessionUpdate": "tool_call_update"
+}

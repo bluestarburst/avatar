@@ -1,0 +1,28 @@
+[package]
+name = "assistant-conversation-store"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+p256 = { version = "0.13", features = ["ecdsa"] }
+ryu-js = "1"
+sha2 = "0.10"
+assistant-result-media-store = { path = "../result-media-store" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+fs2 = "0.4"
+rusqlite = { version = "0.37", features = ["backup", "bundled", "functions"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tauri = { version = "2", features = [] }
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
+
+[features]
+# Test-only JSON-lines bridge used by the multi-device TS test.
+replica-harness = []
+
+[[example]]
+name = "replica_harness"
+required-features = ["replica-harness"]

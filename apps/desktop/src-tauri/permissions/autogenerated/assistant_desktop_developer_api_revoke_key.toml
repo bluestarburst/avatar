@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-developer-api-revoke-key"
+description = "Enables the assistant_desktop_developer_api_revoke_key command without any pre-configured scope."
+commands.allow = ["assistant_desktop_developer_api_revoke_key"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-developer-api-revoke-key"
+description = "Denies the assistant_desktop_developer_api_revoke_key command without any pre-configured scope."
+commands.deny = ["assistant_desktop_developer_api_revoke_key"]

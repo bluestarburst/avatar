@@ -1,0 +1,31 @@
+[package]
+name = "assistant-avatar-shell"
+version = "0.0.1"
+edition = "2021"
+[dependencies]
+assistant-desktop = { path = "../../../../apps/desktop/src-tauri", default-features = false }
+tauri = { version = "=2.12.0", features = ["macos-private-api"] }
+tauri-plugin-assistant-avatar-overlay = { path = "../tauri-plugin-assistant-avatar-overlay" }
+# Direct dependencies expose Cargo DEP_* permission metadata to this product's build.
+# The shared native composition alone initializes these plugins.
+openrtc-tauri-plugin = { version = "=3.4.0", default-features = false, features = ["transport-webrtc", "transport-lan"] }
+tauri-plugin-deep-link = "=2.4.10"
+tauri-plugin-opener = "=2.5.5"
+tauri-plugin-notification = "=2.4.0"
+tauri-plugin-process = "=2.4.0"
+# generate_context emits serde_json references; same already locked canonical crate.
+serde_json = "=1.0.151"
+[build-dependencies]
+tauri-build = { version = "=2.7.0", features = [] }
+# Required consumer patch matches frozen Assistant; never float upstream transport.
+[patch.crates-io]
+iroh = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+iroh-base = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+iroh-dns = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+iroh-relay = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+
+# Complete the immutable OpenRTC 3.1 native dependency cohort.
+noq = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+noq-proto = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+hyper-util = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+reqwest013 = { package = "reqwest", git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }

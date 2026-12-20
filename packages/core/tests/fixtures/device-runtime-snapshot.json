@@ -1,0 +1,31 @@
+{
+  "deviceId": "desktop-1",
+  "updatedAt": "2026-08-09T12:00:00.000Z",
+  "engines": [
+    { "kind": "ollama", "name": "Ollama", "endpoint": "http://127.0.0.1:11434", "models": ["qwen"] }
+  ],
+  "installedModels": ["qwen"],
+  "hardware": { "ramBytes": 8589934592, "vramBytes": null, "gpu": null },
+  "envelopes": [{ "modelId": "qwen", "servedContextTokens": 4096 }],
+  "voiceModel": "omnivoice",
+  "ollama": {
+    "provider": "ollama",
+    "installed": true,
+    "serverReachable": true,
+    "models": ["qwen"],
+    "status": "ready"
+  },
+  "keepModelReady": false,
+  "inferenceHostingEnabled": false,
+  "installations": [
+    {
+      "runtime": "ollama",
+      "dataHome": "C:\\Assistant\\ollama",
+      "selected": { "ownership": "managed" },
+      "candidates": [{ "ownership": "existing", "executable": "C:\\Ollama\\ollama.exe" }]
+    }
+  ],
+  "backgroundService": { "supported": true, "enabled": false, "running": false, "ready": false },
+  "setup": null,
+  "canManageRuntimes": true
+}

@@ -1,0 +1,11 @@
+# Automatically generated command permission.
+
+[[permission]]
+identifier = "allow-assistant-desktop-harness-memory"
+description = "Enables the bounded Hermes-owned memory bridge."
+commands.allow = ["assistant_desktop_harness_memory"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-harness-memory"
+description = "Denies the Hermes memory bridge."
+commands.deny = ["assistant_desktop_harness_memory"]

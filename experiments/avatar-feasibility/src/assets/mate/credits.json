@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "credit": "Shiny / Mate Engine",
+  "publicationPermission": {
+    "basis": "Project owner confirmed permission to publish Mate animations on 2026-10-05 and requested default distribution in all builds on 2026-10-10",
+    "confirmedDate": "2026-10-10"
+  },
+  "motions": [
+    {
+      "file": "idle.fbx",
+      "source": "Mate idle",
+      "bytes": 3116944,
+      "sha256": "6e0f43c0dc0492cd2dcb49fc0267bffb2c8bda08238f5598ae3a2bf680bb88e1"
+    },
+    {
+      "file": "idle-alt.fbx",
+      "source": "Mate alternate idle",
+      "bytes": 2472256,
+      "sha256": "b0bf0cec317d5f69a5ade0cc032d65497dd5867c6d27ec423e7f9aa1aded1d87"
+    },
+    {
+      "file": "wave.fbx",
+      "source": "Mate wave",
+      "bytes": 2128896,
+      "sha256": "e9cae223ef7bbe82b2185c98cb86556bd41bcefa06107f9be6acda6dfa275ce5"
+    },
+    {
+      "file": "sitting.json",
+      "source": "PET_SIT_05",
+      "bytes": 522889,
+      "sha256": "aec9cc867cb81b7c2deaffc274c7b7703046108b27043b88c6fa022078b0673d"
+    },
+    {
+      "file": "sitting-alt.json",
+      "source": "PET_SIT_01",
+      "bytes": 430340,
+      "sha256": "4b342e409875d9a07e8a390c178c4e2839a221be0a2c0f1fc4cbe02f64a459ba"
+    },
+    {
+      "file": "lying.json",
+      "source": "BETA_PET_WINDOW_LAY",
+      "bytes": 2591840,
+      "sha256": "c80a1030bba6465c3dc88e3b90b82271d84e3a1f70cc98c83622ae874cf0d640"
+    },
+    {
+      "file": "lying-alt.json",
+      "source": "PET_SIT_06",
+      "bytes": 781656,
+      "sha256": "33899ac7011c12d7e7d96fb5a2896400f0a45539c257c08f0aacf7811581487a"
+    }
+  ]
+}

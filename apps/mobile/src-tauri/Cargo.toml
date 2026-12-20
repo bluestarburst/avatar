@@ -1,0 +1,53 @@
+[package]
+name = "assistant-mobile"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "assistant_mobile"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+assistant-conversation-store = { path = "../../../crates/conversation-store" }
+assistant-result-media-store = { path = "../../../crates/result-media-store" }
+assistant-harness-fleet-store = { path = "../../../crates/harness-fleet-store" }
+assistant-local-speech = { path = "../../../crates/local-speech" }
+assistant-native-transport-trust = { path = "../../../crates/native-transport-trust" }
+keyring = { version = "4.1.5", features = ["android-native-keyring-store"] }
+openrtc-tauri-plugin = { version = "=3.4.0", default-features = false, features = ["transport-webrtc", "transport-lan"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+tauri = { version = "2", features = [] }
+tauri-plugin-local-llm = { path = "../../../crates/tauri-plugin-local-llm" }
+tauri-plugin-local-audio = { path = "../../../crates/tauri-plugin-local-audio" }
+tauri-plugin-deep-link = "2.4.7"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "^2.5.3"
+tauri-plugin-in-app-browser = "1.0.1"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+apple-native-keyring-store = { version = "1.0.1", features = ["protected"] }
+keyring-core = "1.0.0"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+physical-device-debug = []
+
+# OpenRTC 3.1.0 transport-webrtc uses the preferred transport API from this
+# pinned Iroh revision. Keep the same standalone patch as OpenRTC's release.
+[patch.crates-io]
+tauri-plugin-in-app-browser = { path = "../vendor/tauri-plugin-in-app-browser" }
+iroh = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+iroh-base = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+iroh-dns = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+iroh-relay = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+
+# Complete the immutable OpenRTC 3.1 native dependency cohort.
+noq = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+noq-proto = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+hyper-util = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+reqwest013 = { package = "reqwest", git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }

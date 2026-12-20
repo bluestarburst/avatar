@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-fabric-pending-approvals"
+description = "Enables the assistant_desktop_fabric_pending_approvals command without any pre-configured scope."
+commands.allow = ["assistant_desktop_fabric_pending_approvals"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-fabric-pending-approvals"
+description = "Denies the assistant_desktop_fabric_pending_approvals command without any pre-configured scope."
+commands.deny = ["assistant_desktop_fabric_pending_approvals"]

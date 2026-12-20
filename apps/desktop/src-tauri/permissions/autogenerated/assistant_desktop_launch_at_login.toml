@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-launch-at-login"
+description = "Enables the assistant_desktop_launch_at_login command without any pre-configured scope."
+commands.allow = ["assistant_desktop_launch_at_login"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-launch-at-login"
+description = "Denies the assistant_desktop_launch_at_login command without any pre-configured scope."
+commands.deny = ["assistant_desktop_launch_at_login"]

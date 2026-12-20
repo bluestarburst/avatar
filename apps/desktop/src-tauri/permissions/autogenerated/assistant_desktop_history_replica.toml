@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-history-replica"
+description = "Enables the assistant_desktop_history_replica command without any pre-configured scope."
+commands.allow = ["assistant_desktop_history_replica"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-history-replica"
+description = "Denies the assistant_desktop_history_replica command without any pre-configured scope."
+commands.deny = ["assistant_desktop_history_replica"]

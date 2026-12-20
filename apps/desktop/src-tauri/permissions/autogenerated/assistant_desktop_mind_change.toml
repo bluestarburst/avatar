@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-mind-change"
+description = "Enables the assistant_desktop_mind_change command without any pre-configured scope."
+commands.allow = ["assistant_desktop_mind_change"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-mind-change"
+description = "Denies the assistant_desktop_mind_change command without any pre-configured scope."
+commands.deny = ["assistant_desktop_mind_change"]

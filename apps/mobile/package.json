@@ -1,0 +1,52 @@
+{
+  "name": "@assistant/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Avatar thin mobile Tauri companion app shell.",
+  "scripts": {
+    "build:workspace-deps": "pnpm --dir ../.. --filter '@assistant/mobile^...' run build",
+    "prebuild": "pnpm build:workspace-deps",
+    "build": "pnpm build:app",
+    "build:app": "vite build && tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "dev": "vite --host 127.0.0.1",
+    "native:prepare-speech": "node ../../scripts/prepare-mobile-speech.mjs",
+    "native:prepare-llm": "node ../../scripts/prepare-mobile-llm.mjs",
+    "tauri": "tauri",
+    "tauri:ios": "pnpm native:prepare-speech -- --ios && pnpm native:prepare-llm && tauri ios",
+    "tauri:android": "pnpm native:prepare-speech -- --android && tauri android"
+  },
+  "dependencies": {
+    "@assistant/beautiful-ui": "workspace:*",
+    "@fontsource-variable/inter": "^5.2.8",
+    "@fontsource-variable/jetbrains-mono": "^5.2.8",
+    "framer-motion": "^12.43.0",
+    "react-virtuoso": "^4.18.11",
+    "@assistant/core": "workspace:*",
+    "@assistant/ui": "workspace:*",
+    "@tauri-apps/api": "^2.11.1",
+    "@tauri-apps/plugin-deep-link": "^2.4.9",
+    "tauri-plugin-in-app-browser-api": "^1.0.0",
+    "lucide-react": "^1.23.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.18",
+    "@tauri-apps/cli": "^2.11.4",
+    "@testing-library/react": "^16.3.2",
+    "@testing-library/user-event": "^14.6.1",
+    "@types/node": "^20.0.0",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^4.6.0",
+    "happy-dom": "^20.10.6",
+    "tailwindcss": "^4.1.18",
+    "tsx": "^4.20.0",
+    "typescript": "^5.8.0",
+    "vite": "7.0.4",
+    "vitest": "4.0.18"
+  }
+}

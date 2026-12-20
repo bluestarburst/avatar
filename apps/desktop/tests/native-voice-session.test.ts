@@ -1,0 +1,136 @@
+import { expect, it, vi } from "vitest";
+import { createNativeVoiceSession } from "../src/nativeVoiceSession.js";
+
+it("hangs up during preparation without starting a microphone after cancellation", async () => {
+  let finish!: (value: { conversationId: string }) => void;
+  const conversation = new Promise<{ conversationId: string }>(resolve => { finish = resolve; });
+  const control = vi.fn(async () => ({ active: true }));
+  const session = createNativeVoiceSession({ control, ensureConversation: () => conversation,
+    sendPrompt: async () => undefined, stopPresentationSpeech() {} });
+  const start = session.start("pocket");
+  const stop = session.stop();
+  finish({ conversationId: "main" });
+  await Promise.all([start, stop]);
+  expect(control).not.toHaveBeenCalled();
+  expect(session.getSnapshot().active).toBe(false);
+});
+
+it("fences a submitted native start before waiting for model preparation to finish", async () => {
+  let rejectStart!: (error: Error) => void;
+  const starting = new Promise<never>((_resolve, reject) => { rejectStart = reject; });
+  const control = vi.fn(async (params: Record<string, unknown>) => params.action === "start" ? starting : { active: false });
+  const session = createNativeVoiceSession({ control, ensureConversation: async () => ({ conversationId: "main" }),
+    sendPrompt: async () => undefined, stopPresentationSpeech() {} });
+  const start = session.start("pocket");
+  await vi.waitFor(() => expect(control).toHaveBeenCalledOnce());
+  const stop = session.stop();
+  await vi.waitFor(() => expect(control).toHaveBeenCalledWith(expect.objectContaining({ action: "stop" })));
+  rejectStart(new Error("This voice start was cancelled"));
+  await Promise.all([start, stop]);
+  expect(session.getSnapshot()).toMatchObject({ active: false, pending: false });
+  expect(session.getSnapshot().error).toBeUndefined();
+});
+
+it("projects confirmed mute/audio controls and ignores transcripts after hang-up was requested", async () => {
+  const control = vi.fn(async (params: Record<string, unknown>) => ({ active: params.action !== "stop",
+    muted: params.action === "mute" ? params.enabled : false, speaker: params.action === "speaker" ? params.enabled : true }));
+  const sendPrompt = vi.fn(async () => undefined);
+  const session = createNativeVoiceSession({ control, ensureConversation: async () => ({ conversationId: "main" }),
+    sendPrompt, stopPresentationSpeech() {} });
+  await session.start("pocket");
+  await session.setMuted(true);
+  expect(session.getSnapshot().muted).toBe(true);
+  const id = session.getSnapshot().sessionId!;
+  session.applyEvent({ type: "voice.transcript", sessionId: id, payload: { text: "Muted speech" } });
+  expect(sendPrompt).not.toHaveBeenCalled();
+  await session.setSpeaker(false);
+  expect(session.getSnapshot().speaker).toBe(false);
+  const stop = session.stop();
+  session.applyEvent({ type: "voice.transcript", sessionId: id, payload: { text: "Too late" } });
+  await stop;
+  expect(sendPrompt).not.toHaveBeenCalled();
+  expect(session.getSnapshot().active).toBe(false);
+});
+
+it("delivers successive native transcripts to the same main chat without rearming capture or playing them twice", async () => {
+  const control = vi.fn(async (params: Record<string, unknown>) => ({ active: params.action === "start" }));
+  const ensureConversation = vi.fn(async () => ({ conversationId: "main-companion" }));
+  const sendPrompt = vi.fn(async () => undefined), stopPresentationSpeech = vi.fn();
+  const session = createNativeVoiceSession({ control, ensureConversation, sendPrompt, stopPresentationSpeech });
+  await session.start("pocket"); await session.start("omnivoice");
+  expect(stopPresentationSpeech).toHaveBeenCalledOnce();
+  const id = session.getSnapshot().sessionId!;
+  session.applyEvent({ type: "voice.transcript", sessionId: "stale", payload: { text: "Ignore me" } });
+  for (const text of ["Hello Teto", "Continue our conversation"]) {
+    session.applyEvent({ type: "voice.transcript", sessionId: id, payload: { text } });
+    session.applyEvent({ type: "voice.status", sessionId: id, payload: { state: "listening" } });
+  }
+  expect(sendPrompt.mock.calls).toEqual([["Hello Teto", "main-companion"], ["Continue our conversation", "main-companion"]]);
+  expect(control.mock.calls).toEqual([[{ action: "start", model: "pocket", session_id: id }]]);
+  expect(session.getSnapshot()).toMatchObject({ active: true, status: "Listening…" });
+  session.applyEvent({ type: "voice.transcript", sessionId: id, payload: { stop_phrase: true, text: "stop" } });
+  expect(sendPrompt).toHaveBeenCalledTimes(2);
+  expect(session.getSnapshot().active).toBe(false);
+});
+
+it("retains microphone ownership after disconnect or ambiguous start until the exact Stop is confirmed", async () => {
+  const control = vi.fn(async (_params: Record<string, unknown>): Promise<unknown> => { throw new Error("Connection lost"); });
+  const session = createNativeVoiceSession({ control, ensureConversation: async () => ({ conversationId: "main" }),
+    sendPrompt: async () => undefined, stopPresentationSpeech() {} });
+  await session.start("omnivoice");
+  const id = session.getSnapshot().sessionId!;
+  expect(session.getSnapshot()).toMatchObject({ active: true, pending: false });
+  session.applyEvent({ type: "gateway.disconnected" });
+  expect(session.getSnapshot().active).toBe(true);
+  control.mockResolvedValue({ active: false });
+  await session.stop();
+  expect(control).toHaveBeenLastCalledWith({ action: "stop", session_id: id });
+  expect(session.getSnapshot().active).toBe(false);
+});
+
+it("restores controls for an existing native capture without starting a new recorder", async () => {
+  const control = vi.fn(async () => ({ active: true, sessionId: "existing-capture" }));
+  const sendPrompt = vi.fn(async () => undefined);
+  const session = createNativeVoiceSession({ control, ensureConversation: async () => ({ conversationId: "main" }), sendPrompt, stopPresentationSpeech() {} });
+  await session.refresh();
+  session.applyEvent({ type: "voice.transcript", sessionId: "existing-capture", payload: { text: "Still here" } });
+  expect(sendPrompt).toHaveBeenCalledWith("Still here", "main");
+  expect(control.mock.calls).toEqual([[{ action: "status" }]]);
+});
+
+it("recovers the native capture identity when a missed status response preceded Start", async () => {
+  const control = vi.fn(async (params: Record<string, unknown>) => {
+    if (params.action === "status") return { active: true, sessionId: "native-owner" };
+    if (params.action === "stop" && params.session_id === "native-owner") return { active: false };
+    throw new Error("Hermes already owns voice");
+  });
+  const session = createNativeVoiceSession({ control, ensureConversation: async () => ({ conversationId: "main" }),
+    sendPrompt: async () => undefined, stopPresentationSpeech() {} });
+  await session.start("pocket");
+  expect(session.getSnapshot()).toMatchObject({ active: true, pending: false, sessionId: "native-owner" });
+  await session.stop();
+  expect(session.getSnapshot().active).toBe(false);
+});
+
+it("does not claim the microphone stopped without a native inactive acknowledgement", async () => {
+  const control = vi.fn(async () => ({ active: true }));
+  const session = createNativeVoiceSession({ control, ensureConversation: async () => ({ conversationId: "main" }),
+    sendPrompt: async () => undefined, stopPresentationSpeech() {} });
+  await session.start("pocket");
+  await session.stop();
+  expect(session.getSnapshot()).toMatchObject({ active: true, pending: false, status: "Could not confirm voice stopped" });
+  control.mockResolvedValue({ active: false });
+  await session.stop();
+  expect(session.getSnapshot().active).toBe(false);
+});
+
+it("stops native capture on delivery failure rather than listening without a working chat", async () => {
+  const control = vi.fn(async (params: Record<string, unknown>) => ({ active: params.action === "start" }));
+  const session = createNativeVoiceSession({ control, ensureConversation: async () => ({ conversationId: "main" }),
+    sendPrompt: async () => { throw new Error("Chat unavailable"); }, stopPresentationSpeech() {} });
+  await session.start("pocket"); const id = session.getSnapshot().sessionId!;
+  session.applyEvent({ type: "voice.transcript", sessionId: id, payload: { text: "Hello" } });
+  await vi.waitFor(() => expect(session.getSnapshot().active).toBe(false));
+  expect(control).toHaveBeenLastCalledWith({ action: "stop", session_id: id });
+  expect(session.getSnapshot().error).toContain("Chat unavailable");
+});

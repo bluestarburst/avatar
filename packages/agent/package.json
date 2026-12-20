@@ -1,0 +1,27 @@
+{
+  "name": "@assistant/agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first Assistant agent primitives for memory, skills, model routing, traces, and agent execution modes.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@assistant/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.8.0",
+    "vitest": "4.0.18",
+    "vite": "7.0.4"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  }
+}

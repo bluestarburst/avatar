@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-tts-preferences"
+description = "Enables the assistant_desktop_tts_preferences command without any pre-configured scope."
+commands.allow = ["assistant_desktop_tts_preferences"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-tts-preferences"
+description = "Denies the assistant_desktop_tts_preferences command without any pre-configured scope."
+commands.deny = ["assistant_desktop_tts_preferences"]

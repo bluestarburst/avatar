@@ -1,0 +1,7 @@
+/*
+ * Assistant desktop styles. The palette, type scale and control geometry are
+ * the shared design tokens in @assistant/ui/design.css, which mobile loads too.
+ */
+@import "@assistant/beautiful-ui/beautiful-ui.css";
+@import "@assistant/ui/design.css";
+@source "../**/*.{ts,tsx}";

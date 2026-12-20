@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-voice-call-speech-status"
+description = "Enables the assistant_desktop_voice_call_speech_status command without any pre-configured scope."
+commands.allow = ["assistant_desktop_voice_call_speech_status"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-voice-call-speech-status"
+description = "Denies the assistant_desktop_voice_call_speech_status command without any pre-configured scope."
+commands.deny = ["assistant_desktop_voice_call_speech_status"]

@@ -1,0 +1,58 @@
+type Cue = { face: "delight" | "concern" | "curious" | "warm"; motion: string };
+type Message = { messageId: string; text: string; role: string };
+
+export function reaction(text: string): Cue | undefined {
+  const line = text.slice(0, 384).split("```")[0].trim();
+  if (/\b(sorry|sad|worried|scared|upset|struggling|frustrated|disappointed|unfortunately|failed|not working|didn't work)\b|😢|😞/iu.test(line))
+    return { face: "concern", motion: "nod" };
+  if (/^(hi|hey|hello|good morning|good evening)\b|👋/iu.test(line))
+    return { face: "warm", motion: "wave" };
+  if (/\b(thanks|thank you|awesome|wonderful|amazing|congratulations|great job|it worked)\b|🎉|❤️|😊/iu.test(line))
+    return { face: "delight", motion: "clap" };
+  if (/\?\s*$|^(how|why|what|could you|can you)\b/iu.test(line))
+    return { face: "curious", motion: "think" };
+}
+
+// Only inspect the active tail. Never retain transcript text or replay history on load.
+export function conversationDirector() {
+  let conversation: string | undefined;
+  let last = "", reacted = "", length = 0, next = 0;
+  let history: Array<{ at: number; cue: Cue }> = [];
+  let queue: typeof history = [];
+  return {
+    observe(id: string | undefined, message: Message | undefined, now: number) {
+      if (id !== conversation || !message) {
+        conversation = id;
+        last = reacted = message?.messageId ?? "";
+        history = []; queue = []; next = 0;
+        return;
+      }
+      if (message.role !== "user" && message.role !== "assistant") return;
+      if (last !== message.messageId) {
+        last = message.messageId; length = 0; queue = [];
+      }
+      if (last === reacted || now < next || !message.text || length >= 384) return;
+      if (length && message.text.length < length + 16 && !/[?!.]$/.test(message.text)) return;
+      length = message.text.length;
+      const cue = reaction(message.text);
+      if (!cue) return;
+      reacted = last;
+      next = now + 2;
+      history.push({ at: now, cue });
+      if (history.length > 12) history.shift();
+      return cue;
+    },
+    replay(now: number) {
+      let at = now;
+      queue = history.map(({ cue, at: original }, i) => {
+        if (i) at += Math.min(4, Math.max(2, original - history[i-1].at));
+        return { at, cue };
+      });
+      return queue.length;
+    },
+    take(now: number) {
+      if (queue.length && queue[0].at <= now) return queue.shift()?.cue;
+    },
+    stop() { queue = []; },
+  };
+}

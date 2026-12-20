@@ -1,0 +1,17 @@
+/* Independent entry only. No full chatbot stylesheet dependency. */
+html:has(body[data-avatar-frontend="true"]),
+body[data-avatar-frontend="true"],
+body[data-avatar-frontend="true"] #app {
+  margin:0;
+  background:transparent!important;
+  background-image:none!important;
+}
+body[data-avatar-frontend="true"] {overflow:hidden;}
+body[data-avatar-frontend="true"] .avatar-extension {position:relative;right:auto;bottom:auto;width:100%;max-width:1260px;margin:auto;}
+
+/* Reserve the maximum 3x canvas. Model scale changes leave these bounds stable. */
+body[data-avatar-frontend="true"] .avatar-minimal .stage {width:1188px;max-width:100%;align-self:center;}
+
+/* Preserve 440px above the maximum-sized stage so lying avatars still have
+   room for expanded chat history near the bottom of the display. */
+body[data-avatar-frontend="true"] .avatar-minimal .companion {padding-top:476px;}

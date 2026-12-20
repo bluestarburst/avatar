@@ -1,0 +1,23 @@
+name: Client checks
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  client:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+      - run: node scripts/check-public.mjs
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run setup
+      - run: pnpm build:packages
+      - run: node --test scripts/tests/desktop-debug-plan.test.mjs scripts/tests/desktop-release-build-gates.test.mjs
+      - run: pnpm --filter @assistant/ui exec vitest run tests/account-gate.test.tsx
+      - run: pnpm --filter @assistant/desktop run build:app
+      - run: pnpm --filter @assistant/avatar-web build

@@ -1,0 +1,16 @@
+[package]
+name = "assistant-result-media-store"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+cap-std = "=4.0.3"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+serde_json = "1"

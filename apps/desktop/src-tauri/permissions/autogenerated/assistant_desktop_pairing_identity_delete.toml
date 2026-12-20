@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-pairing-identity-delete"
+description = "Enables the assistant_desktop_pairing_identity_delete command without any pre-configured scope."
+commands.allow = ["assistant_desktop_pairing_identity_delete"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-pairing-identity-delete"
+description = "Denies the assistant_desktop_pairing_identity_delete command without any pre-configured scope."
+commands.deny = ["assistant_desktop_pairing_identity_delete"]

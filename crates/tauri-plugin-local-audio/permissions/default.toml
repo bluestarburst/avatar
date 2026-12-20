@@ -1,0 +1,11 @@
+[default]
+description = "Allow explicitly started speech capture iOS call controls, and speech playback session setup in the Assistant UI."
+permissions = [
+  "allow-call-control",
+  "allow-prepare-playback",
+  "allow-register-listener",
+  "allow-remove-listener",
+  "allow-start-capture",
+  "allow-stop-capture",
+  "allow-cancel-capture",
+]

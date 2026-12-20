@@ -1,0 +1,16 @@
+[package]
+name = "tauri-plugin-local-audio"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77.2"
+license = "MIT OR Apache-2.0"
+links = "tauri-plugin-local-audio"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = "2.11.3"
+thiserror = "2"
+
+[build-dependencies]
+tauri-plugin = { version = "2.6.3", features = ["build"] }

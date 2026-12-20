@@ -1,0 +1,49 @@
+.assistant-avatar-host { font-family: ui-rounded, "SF Pro Rounded", system-ui, sans-serif; color: #273e38; font-size: 16px; --mint: #e3f5ec; --plum: #59465f; --ink: #273e38; }
+.assistant-avatar-host * { box-sizing: border-box; }
+.assistant-avatar-host .companion { position: relative; display: flex; flex-direction: column; align-items: center; padding: 20px; }
+.assistant-avatar-host .bubble { position: relative; display: flex; gap: 10px; align-items: center; border-radius: 22px 22px 22px 6px; padding: 14px 20px; background: var(--mint); color: var(--ink); box-shadow: 0 4px 16px #263a3420; }
+.assistant-avatar-host .status-dot { width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: #35775d; }
+.assistant-avatar-host[data-phase="approval"] .status-dot { background: #956126; }
+.assistant-avatar-host[data-phase="error"] .status-dot { background: #a43c52; }
+.assistant-avatar-host .stage { height: 370px; width: 100%; }
+.assistant-avatar-host .stage canvas { display: block; width: 100%; height: 100%; }
+.assistant-avatar-host .empty-model { position: absolute; top: 154px; padding: 16px; text-align: center; max-width: 250px; color: var(--ink); background: #fffffff2; border-radius: 24px; }
+.assistant-avatar-host .empty-model[hidden], .assistant-avatar-host [hidden] { display: none !important; }
+.assistant-avatar-host .empty-model p { margin: 12px 0; }
+.assistant-avatar-host .model-outline { font-size: 64px; line-height: 1; color: #6b9685; }
+.assistant-avatar-host .hint { font-size: 14px; line-height: 1.5; }
+.assistant-avatar-host .notice { min-height: 22px; font-size: 14px; line-height: 1.5; text-align: center; background: #ffffffed; border-radius: 8px; margin: 0 0 8px; }
+.assistant-avatar-host .controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.assistant-avatar-host button:not([data-avatar-approval-card] *), .assistant-avatar-host .model-button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 16px; border: 1px solid #d7d6da; background: #fff; color: var(--plum); border-radius: 15px; font: inherit; cursor: pointer; }
+.assistant-avatar-host button:not([data-avatar-approval-card] *):hover, .assistant-avatar-host .model-button:hover { background: #f1edf3; }
+.assistant-avatar-host button:not([data-avatar-approval-card] *):focus-visible, .assistant-avatar-host input:focus-visible, .assistant-avatar-host select:focus-visible, .assistant-avatar-host .model-button:focus-within { outline: 3px solid #76578b; outline-offset: 3px; }
+.assistant-avatar-host .model-button { position: relative; overflow: hidden; background: var(--plum); color: white; border-color: var(--plum); }
+.assistant-avatar-host .model-button:hover { background: #483550; }
+.assistant-avatar-host .model-button input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.assistant-avatar-host .prompt { width: 100%; display: flex; gap: 8px; margin-top: 12px; }
+.assistant-avatar-host .prompt input { width: 0; flex: 1; border: 1px solid #cecfd1; border-radius: 15px; padding: 12px 14px; min-height: 44px; font: inherit; color: var(--ink); background: white; }
+.assistant-avatar-host .prompt button { background: var(--plum); color: white; }
+.assistant-avatar-host .prompt button:disabled { opacity: .6; cursor: wait; }
+.assistant-avatar-host .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+@media (prefers-reduced-motion: reduce) { .assistant-avatar-host *, .assistant-avatar-host *::before, .assistant-avatar-host *::after { animation: none !important; transition: none !important; } }
+.avatar-minimal .avatar-approval-review,.avatar-minimal .avatar-approval {position:fixed;z-index:25;background:#242424f2;color:#f7f7f7;border:1px solid #ffffff28;box-shadow:0 6px 24px #0003;backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);}
+.avatar-minimal .avatar-approval-review {min-height:36px;padding:6px 12px;font-size:13px;border-radius:20px;}
+.avatar-minimal .avatar-approval {display:flex;flex-direction:column;gap:10px;box-sizing:border-box;padding:12px;border-radius:18px;overflow:auto;font-size:14px;}
+.avatar-minimal .avatar-approval > header {display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.avatar-minimal .avatar-approval button:not([data-avatar-approval-card] *) {min-height:36px;padding:6px 12px;border:1px solid #ffffff28;color:inherit;background:#343434;border-radius:12px;font:inherit;}
+.avatar-minimal .avatar-approval button:not([data-avatar-approval-card] *):hover {background:#494151;}
+.avatar-minimal .avatar-approval button:not([data-avatar-approval-card] *):disabled {opacity:.5;cursor:default;}
+.avatar-minimal .avatar-approval [data-approval-dismiss] {min-width:36px;padding:4px;}
+.avatar-minimal .avatar-approval h3:not([data-avatar-approval-card] *) {font-size:15px;margin:0 0 8px;}
+.avatar-minimal .avatar-approval p:not([data-avatar-approval-card] *) {margin:0;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.4;}
+.avatar-minimal .avatar-approval [data-approval-feedback]:empty {display:none;}
+.avatar-minimal .avatar-approval [data-approval-feedback] {color:#dcc5ff;font-size:12px;}
+.avatar-minimal .avatar-approval .approval-actions {display:flex;flex-wrap:wrap;gap:8px;}
+.avatar-minimal .avatar-approval .approval-actions button {flex:1;}
+.avatar-minimal .avatar-approval [data-approval-allow] {background:#68547b;}
+
+/* Shared cards keep their component tokens; legacy overlay rules do not restyle them. */
+.avatar-minimal .avatar-approval[data-shared-card] {background:var(--surface);color:var(--foreground);border-color:var(--border);}
+.avatar-minimal [data-avatar-approval-card] {--ink:var(--foreground);--ink-2:var(--muted-foreground);}
+.avatar-minimal .avatar-approval[data-shared-card] > header button,.avatar-minimal .avatar-approval[data-shared-card] > [data-approval-full] {background:var(--secondary);color:var(--secondary-foreground);border-color:var(--border);}
+.avatar-minimal .avatar-approval[data-shared-card] [data-approval-feedback] {color:var(--muted-foreground);}

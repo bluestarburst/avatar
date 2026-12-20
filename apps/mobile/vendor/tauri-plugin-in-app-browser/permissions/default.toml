@@ -1,0 +1,8 @@
+[default]
+description = "Default permissions for the plugin"
+permissions = [
+  "allow-open-safari",
+  "allow-open-auth-session",
+  "allow-close-safari",
+  "allow-open-chrome",
+]

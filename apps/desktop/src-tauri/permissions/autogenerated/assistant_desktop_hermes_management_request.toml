@@ -1,0 +1,11 @@
+# Automatically generated command permission.
+
+[[permission]]
+identifier = "allow-assistant-desktop-hermes-management-request"
+description = "Enables the allowlisted owner-bound Hermes loopback management proxy."
+commands.allow = ["assistant_desktop_hermes_management_request"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-hermes-management-request"
+description = "Denies the Hermes management proxy."
+commands.deny = ["assistant_desktop_hermes_management_request"]

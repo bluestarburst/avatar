@@ -1,0 +1,63 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Avatar",
+  "version": "0.3.1",
+  "identifier": "app.openrtc.avatar.desktop",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "beforeBuildCommand": "pnpm build",
+    "devUrl": "http://127.0.0.1:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: data: blob: https:; font-src 'self' data:; connect-src 'self' blob: ipc: http://ipc.localhost https: wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+    },
+    "windows": [
+      {
+        "title": "Avatar",
+        "width": 1180,
+        "height": 760
+      }
+    ],
+    "macOSPrivateApi": true
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "targets": "all",
+    "resources": {
+      "../../../packages/beautiful-ui/src/LICENSE": "licenses/BEAUTIFUL-UI-LICENSE",
+      "../../../packages/ui/LICENSE.AI-ELEMENTS": "licenses/AI-ELEMENTS-LICENSE",
+      "../../../packages/ui/LICENSE.T3-CODE": "licenses/T3-CODE-LICENSE",
+      "../../../docs/ui-component-provenance.md": "licenses/UI-COMPONENT-PROVENANCE.md",
+      "resources/agent-skills/": "agent-skills/"
+    },
+    "externalBin": [
+      "binaries/uv",
+      "binaries/rg",
+      "binaries/fabric"
+    ],
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico",
+      "icons/icon.icns"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhFNEI1NkExQUIyRUFFQzYKUldUR3JpNnJvVlpMam5FeFU1Y0c2QnRyQ0E2OHd3Z1hYWlV0N0RhZUNoaTZYUmtUNzZ3Um1CU0UK",
+      "endpoints": [
+        "https://github.com/bluestarburst/openrtc-assistant-releases/releases/latest/download/latest.json"
+      ]
+    },
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "openrtc-avatar",
+          "openrtc-assistant"
+        ]
+      }
+    }
+  }
+}

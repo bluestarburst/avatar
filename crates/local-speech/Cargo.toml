@@ -1,0 +1,21 @@
+[package]
+name = "assistant-local-speech"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+bzip2 = "0.6"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+tar = "0.4"
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["fs", "io-util"] }
+
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+sherpa-onnx = "1.13.4"
+
+[dev-dependencies]
+tempfile = "3"

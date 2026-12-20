@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-mobile-e2e-event"
+description = "Enables the assistant_mobile_e2e_event command without any pre-configured scope."
+commands.allow = ["assistant_mobile_e2e_event"]
+
+[[permission]]
+identifier = "deny-assistant-mobile-e2e-event"
+description = "Denies the assistant_mobile_e2e_event command without any pre-configured scope."
+commands.deny = ["assistant_mobile_e2e_event"]

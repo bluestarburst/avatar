@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-e2e-runtime-config"
+description = "Enables the assistant_desktop_e2e_runtime_config command without any pre-configured scope."
+commands.allow = ["assistant_desktop_e2e_runtime_config"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-e2e-runtime-config"
+description = "Denies the assistant_desktop_e2e_runtime_config command without any pre-configured scope."
+commands.deny = ["assistant_desktop_e2e_runtime_config"]

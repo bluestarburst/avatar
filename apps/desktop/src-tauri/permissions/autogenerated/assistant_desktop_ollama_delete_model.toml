@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-ollama-delete-model"
+description = "Enables the assistant_desktop_ollama_delete_model command without any pre-configured scope."
+commands.allow = ["assistant_desktop_ollama_delete_model"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-ollama-delete-model"
+description = "Denies the assistant_desktop_ollama_delete_model command without any pre-configured scope."
+commands.deny = ["assistant_desktop_ollama_delete_model"]

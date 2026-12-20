@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+# /app/ stays crawlable so engines can read its noindex directive.
+Sitemap: https://avatar.openrtc.app/sitemap.xml

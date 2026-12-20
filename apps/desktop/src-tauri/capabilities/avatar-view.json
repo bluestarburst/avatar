@@ -1,0 +1,39 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "avatar-view",
+  "description": "Avatar mode overlay: local persona presentation, shared native setup progress and bounded setup retry. No raw harness, store, identity or network IPC.",
+  "windows": [
+    "avatar"
+  ],
+  "platforms": [
+    "macOS",
+    "windows"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:event:allow-emit-to",
+    "core:window:allow-cursor-position",
+    "assistant-avatar-overlay:allow-attach",
+    "assistant-avatar-overlay:allow-resize",
+    "assistant-avatar-overlay:allow-set-regions",
+    "assistant-avatar-overlay:allow-move-by",
+    "assistant-avatar-overlay:allow-dispose",
+    "assistant-avatar-overlay:allow-set-visible",
+    "assistant-avatar-overlay:allow-read-selected-model",
+    "assistant-avatar-overlay:allow-read-selected-animation",
+    "assistant-avatar-overlay:allow-placement",
+    "assistant-avatar-overlay:allow-settings-menu",
+    "assistant-avatar-overlay:allow-settings-action",
+    "assistant-avatar-overlay:allow-stop-guidance",
+    "assistant-avatar-overlay:allow-desktop-control",
+    "assistant-avatar-overlay:allow-guidance-goal",
+    "allow-assistant-desktop-setup-status",
+    "allow-assistant-desktop-setup-export",
+    "allow-assistant-desktop-setup-prepare",
+    "allow-assistant-desktop-open-report",
+    "allow-assistant-desktop-ctl-ui-reply",
+    "allow-assistant-desktop-activity-mark",
+    "allow-assistant-desktop-mind-style"
+  ]
+}

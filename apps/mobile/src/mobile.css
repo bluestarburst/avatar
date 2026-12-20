@@ -1,0 +1,419 @@
+/*
+ * Mobile styles. Colors, type and controls come from the shared design tokens
+ * (t3code's palette), the same ones desktop uses; this file only adapts layout
+ * for a phone: safe areas, touch targets and the floating composer.
+ */
+@import "@assistant/beautiful-ui/beautiful-ui.css";
+@import "@assistant/ui/design.css";
+
+.mobile-app-document {
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+
+.mobile-app-document,
+.mobile-app-document body,
+.mobile-app-document #app {
+  background: var(--page);
+  height: var(--mobile-full-height, 100dvh);
+  overflow: hidden;
+}
+
+.mobile-app-document #app {
+  position: relative;
+}
+
+.mobile-app-viewport {
+  position: absolute;
+  inset-inline: 0;
+  top: var(--mobile-visible-top, 0px);
+  height: var(--mobile-visible-height, 100dvh);
+  max-height: var(--mobile-visible-height, 100dvh);
+}
+
+.mobile-beautiful-header {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 30;
+  justify-content: space-between;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 6px);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 12px);
+  padding-bottom: 12px;
+  padding-left: calc(env(safe-area-inset-left, 0px) + 12px);
+}
+
+.mobile-beautiful-header .conversation-header-leading {
+  flex: none;
+  pointer-events: auto;
+}
+
+.mobile-beautiful-header .conversation-header-title,
+.mobile-beautiful-header .conversation-header-sync {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.mobile-beautiful-header .conversation-header-actions {
+  flex: none;
+  pointer-events: auto;
+}
+
+/* A quiet icon button, as in T3 Code; the transcript fades out beneath it. */
+.mobile-beautiful-header .conversation-header-actions > button {
+  border-radius: 9999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+}
+
+.mobile-main-stage {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 62px);
+}
+
+.mobile-main-stage-chat {
+  padding-top: 0;
+}
+
+/* Fade scrolling content out under the status bar and the floating header, so text never runs
+ * into the preferences button. The viewport keeps its size. */
+.mobile-main-stage-chat [aria-label="Messages"] {
+  --mobile-chat-fade: linear-gradient(to bottom,
+    transparent calc(env(safe-area-inset-top, 0px) + 20px),
+    #000 calc(env(safe-area-inset-top, 0px) + 72px));
+  -webkit-mask-image: var(--mobile-chat-fade);
+  mask-image: var(--mobile-chat-fade);
+  /* Chat history scrolls only vertically; wide content wraps or scrolls inside its own block. */
+  overscroll-behavior-x: none;
+}
+
+.mobile-chat-transcript-content {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 74px);
+}
+
+.mobile-chat-top-spacer {
+  height: calc(env(safe-area-inset-top, 0px) + 74px);
+}
+
+.mobile-main-stage-chat .welcome-conversation-content {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 74px);
+}
+
+/* The composer pill floats 6px above the home indicator (or 6px above a 12px floor), and 6px
+ * above the keyboard, as T3 Code's composer does. */
+.mobile-main-stage section[aria-label="Avatar chat"] > div:last-child {
+  padding-bottom: calc(max(env(safe-area-inset-bottom, 0px), 12px) - 6px);
+}
+
+.mobile-app-viewport[data-keyboard-open="true"] .mobile-main-stage section[aria-label="Avatar chat"] > div:last-child {
+  padding-top: 8px;
+  padding-bottom: 6px;
+}
+
+.mobile-app-viewport[data-keyboard-open="true"] .welcome-conversation-content {
+  justify-content: flex-end;
+  padding-top: 8px;
+  padding-bottom: 4px;
+}
+
+.mobile-app-viewport[data-keyboard-open="true"] .welcome-conversation-suggestions {
+  display: none;
+}
+
+.mobile-app-viewport[data-keyboard-open="true"] .welcome-conversation-content > .home-reveal.relative {
+  margin-top: 28px;
+}
+
+.mobile-main-stage > main {
+  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+}
+
+.mobile-drawer-navigation {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.mobile-drawer-navigation button {
+  width: 100%;
+  justify-content: center;
+  padding-inline: 0;
+}
+
+/* -- composer -----------------------------------------------------------
+ * Layout, sizing and motion follow T3 Code's mobile composer (MIT; see
+ * docs/ui-component-provenance.md): a 44px glass pill that grows into a card,
+ * four lines of text before it scrolls, a 220ms height ease, and a soft
+ * floating shadow. Colours stay Avatar's own tokens. 16px text keeps focus
+ * from zooming the page. */
+.mobile-app-document .assistant-composer {
+  --composer-control: 36px;
+  --composer-line: 22px;
+  --composer-transition-ms: 220;
+}
+
+.mobile-app-document .assistant-composer .composer-field {
+  padding: 3px;
+  border-radius: 9999px;
+  border-color: color-mix(in srgb, var(--line) 80%, transparent);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+  box-shadow: 0 6px 28px rgb(0 0 0 / 0.15);
+  transition: border-color 150ms ease-out, border-radius 220ms ease-in-out;
+}
+
+
+.mobile-app-document.dark .assistant-composer .composer-field {
+  box-shadow: 0 6px 28px rgb(0 0 0 / 0.35);
+}
+
+/* One line: the prompt and the buttons share the pill's centre line, whatever height WebKit
+ * measures for the textarea. */
+.mobile-app-document .assistant-composer .composer-field:not([data-expanded="true"]) {
+  align-items: center;
+}
+
+.mobile-app-document .assistant-composer .composer-field[data-expanded="true"] {
+  border-radius: 22px;
+  row-gap: 2px;
+}
+
+.mobile-app-document .assistant-composer .composer-input {
+  font-size: 16px;
+  max-height: min(calc(var(--composer-line) * 4 + 8px), calc(var(--mobile-visible-height, 100dvh) * 0.4));
+}
+
+.mobile-app-document .assistant-composer .composer-field[data-expanded="true"] .composer-input {
+  padding: 6px 10px 2px;
+}
+
+/* Quiet secondary controls; the accent stays on send and call. Stop reads as the primary action. */
+.mobile-app-document .assistant-composer .composer-button:not(.composer-accent) {
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.mobile-app-document .assistant-composer .composer-stop:not(:disabled) {
+  background: var(--ink);
+  color: var(--page);
+}
+
+.mobile-app-document .assistant-composer .composer-button svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Composer buttons are circles inside the 44px pill, which is their touch target; the page-wide 44px
+ * button minimum would stretch them into ovals. */
+.mobile-app-document .assistant-composer .composer-button {
+  min-height: 0;
+}
+
+/* -- message feed --------------------------------------------------------
+ * Spacing and grouping follow T3 Code's thread feed: rows sit close within a
+ * turn, a new turn opens with more room, user messages are 20px-radius
+ * bubbles up to 85% wide, and replies run full width. */
+.mobile-app-document .beautiful-message {
+  padding-block: 4px;
+}
+
+.mobile-app-document [data-role="assistant"] + [data-role="user"] .beautiful-message {
+  padding-top: 16px;
+}
+
+.mobile-app-document [data-role="user"] + [data-role="assistant"] .beautiful-message {
+  padding-top: 10px;
+}
+
+.mobile-app-document .beautiful-message[aria-label="user message"] .rounded-card {
+  border-radius: 20px;
+  padding: 10px 14px;
+}
+
+.mobile-app-document .beautiful-message .message-actions {
+  margin-top: 0;
+  margin-inline-start: -12px;
+}
+
+/* Scroll to the latest message: a 44px glass button above the composer. */
+.mobile-scroll-to-end {
+  position: absolute;
+  z-index: 20;
+  left: 50%;
+  bottom: calc(var(--assistant-composer-height, 0px) + 12px);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  translate: -50% 0;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  color: var(--ink);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.14);
+  animation: mobile-scroll-to-end-in 220ms ease-out;
+}
+
+@keyframes mobile-scroll-to-end-in {
+  from { opacity: 0; translate: -50% 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-scroll-to-end { animation: none; }
+}
+
+.mobile-app-document .beautiful-message button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+/* Copy and read-aloud sit close together under a reply, as on desktop. */
+.mobile-app-document .beautiful-message .message-actions button {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  color: var(--ink-3);
+}
+
+.mobile-app-document .button--primary:is(:disabled, [aria-disabled="true"]) {
+  background: var(--hover-2);
+  color: var(--ink-2);
+  opacity: 1;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.mobile-bottom-sheet-viewport {
+  bottom: auto;
+  height: var(--mobile-visible-height, 100dvh);
+}
+
+.mobile-bottom-sheet {
+  max-height: min(88dvh, calc(var(--mobile-visible-height, 100dvh) - env(safe-area-inset-top)));
+}
+
+.mobile-side-sheet {
+  padding-top: max(16px, env(safe-area-inset-top));
+  padding-right: max(16px, env(safe-area-inset-right));
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  padding-left: max(16px, env(safe-area-inset-left));
+}
+
+.mobile-beautiful-drawer [data-slot="drawer-dialog"] {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  padding: 0 0 env(safe-area-inset-bottom, 0px);
+  margin: 0;
+  border-radius: 0;
+  background: var(--sidebar);
+}
+
+.mobile-beautiful-drawer [data-slot="drawer-header"] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 8px);
+}
+
+.mobile-beautiful-drawer [data-slot="drawer-body"] {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+}
+
+.mobile-beautiful-drawer [data-slot="drawer-close-trigger"] {
+  position: static;
+  inset: auto;
+  margin-inline-start: auto;
+  transform: none;
+  translate: none;
+  color: var(--ink-2);
+}
+
+.mobile-beautiful-drawer [data-slot="drawer-close-trigger"]:hover {
+  color: var(--ink);
+}
+
+@media (max-height: 620px) {
+  .mobile-app-document .home-reveal {
+    margin-top: 12px;
+  }
+}
+
+/* Auth must remain scrollable above the iPhone keyboard and in landscape. */
+.mobile-app-document .assistant-auth-page {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  align-items: safe center;
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+}
+
+.mobile-app-document button,
+.mobile-app-document [role="button"],
+.mobile-app-document input:not([data-slot="switch"]) {
+  min-height: 44px;
+}
+
+.mobile-app-document input {
+  font-size: 16px;
+}
+
+.mobile-app-document :where(.mobile-bottom-sheet, .mobile-side-sheet) {
+  overflow-wrap: anywhere;
+}
+
+.mobile-app-document .button--icon-only {
+  min-width: 44px;
+}
+
+/* Settings rows grow with their title and description. design.css is imported unlayered here, so its
+ * fixed .button height would otherwise win over the settings layout's layered height: auto. */
+.mobile-app-document .assistant-settings-row.button {
+  height: auto;
+  min-height: 3.5rem;
+  padding-block: 0.75rem;
+}
+
+/* Settings is a full-height navigation surface, not a stack of narrow sheets. */
+.mobile-settings-overlay {
+  position: fixed !important;
+  inset: var(--mobile-visible-top, 0px) 0 auto !important;
+  height: var(--mobile-visible-height, 100dvh) !important;
+  width: 100% !important;
+  padding: 0 !important;
+}
+.mobile-settings-dialog {
+  width: 100% !important;
+  max-width: none !important;
+  height: 100% !important;
+  max-height: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  gap: 0 !important;
+  border-radius: 0 !important;
+  overflow: hidden !important;
+}
+
+/* Chat diagnostics sit beside the preferences button, above the transcript. */
+.mobile-chat-diagnostics {
+  position: absolute;
+  z-index: 31;
+  top: calc(env(safe-area-inset-top, 0px) + 14px);
+  left: calc(env(safe-area-inset-left, 0px) + 68px);
+  right: calc(env(safe-area-inset-right, 0px) + 12px);
+  display: flex;
+  min-width: 0;
+  pointer-events: none;
+}

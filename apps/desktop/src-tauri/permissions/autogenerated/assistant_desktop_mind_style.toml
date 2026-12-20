@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-mind-style"
+description = "Enables the assistant_desktop_mind_style command without any pre-configured scope."
+commands.allow = ["assistant_desktop_mind_style"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-mind-style"
+description = "Denies the assistant_desktop_mind_style command without any pre-configured scope."
+commands.deny = ["assistant_desktop_mind_style"]

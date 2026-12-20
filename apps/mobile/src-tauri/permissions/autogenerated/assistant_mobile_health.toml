@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-mobile-health"
+description = "Enables the assistant_mobile_health command without any pre-configured scope."
+commands.allow = ["assistant_mobile_health"]
+
+[[permission]]
+identifier = "deny-assistant-mobile-health"
+description = "Denies the assistant_mobile_health command without any pre-configured scope."
+commands.deny = ["assistant_mobile_health"]

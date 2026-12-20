@@ -1,0 +1,125 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { Settings2 } from "lucide-react";
+import IceCreamHarness from "@assistant/beautiful-ui/site/IceCreamHarness";
+import { LivePromptBar } from "@assistant/beautiful-ui/primitives/LivePromptBar";
+import { Button, ConversationHeader } from "@assistant/ui";
+import { MobileApprovalCenter, MobileConversation, type MobileConversationMessage } from "./MobileApp.js";
+
+/**
+ * Fixture chat stages for the browser preview (`mobile-preview.html?scenario=…`). They render the
+ * real conversation, composer and approval components with canned messages, so the chat can be
+ * checked at phone width with no account, host or network.
+ */
+export type ChatPreviewScenario = "streaming" | "long" | "keyboard" | "approval";
+
+export function ChatPreview({ scenario }: { scenario: ChatPreviewScenario }) {
+  const [draft, setDraft] = useState(scenario === "keyboard"
+    ? "Can you compare the two plans and tell me which one keeps the weekend free? I also want to know"
+    : "");
+  const busy = scenario === "streaming";
+  useEffect(() => {
+    // Headless captures cannot tap: focus the draft for "keyboard", and with `&scrolled` read back up the history.
+    const timer = setTimeout(() => {
+      if (scenario === "keyboard") document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message to Avatar"]')?.focus();
+      if (new URLSearchParams(location.search).has("scrolled")) {
+        const region = document.querySelector<HTMLElement>('[aria-label="Messages"]');
+        const scroller = region?.querySelector<HTMLElement>("[data-virtuoso-scroller]") ?? region;
+        scroller?.scrollBy({ top: -900 });
+      }
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [scenario]);
+  const messages = scenario === "long" ? longHistory() : scenario === "streaming" ? streamingTurn() : shortHistory();
+  return (
+    <div className="assistant-focused mobile-app-viewport flex min-h-0 flex-col bg-page text-ink"
+      data-keyboard-open={scenario === "keyboard" ? "true" : undefined}>
+      <ConversationHeader className="mobile-beautiful-header" title="Avatar" syncState="current"
+        actions={<Button variant="ghost" size="icon" aria-label="Avatar preferences"><Settings2 className="size-5" aria-hidden="true" /></Button>} />
+      <div className="mobile-main-stage mobile-main-stage-chat flex min-h-0 flex-1 flex-col">
+        <IceCreamHarness
+          approval={scenario === "approval" ? <MobileApprovalCenter approvals={[{
+            permissionRequestId: "preview-approval",
+            title: "Run a command on Studio Desktop",
+            description: "Avatar wants to list the files in your Downloads folder.",
+            command: "ls ~/Downloads",
+            allowSession: true,
+            allowAlways: true,
+          }]} onDecision={async () => undefined} /> : null}
+          composer={<LivePromptBar
+            value={draft}
+            formAriaLabel="Message composer"
+            disabled={false}
+            placeholder="Message Avatar"
+            canSend
+            onChange={setDraft}
+            onKeyDown={() => undefined}
+            onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); setDraft(""); }}
+            onStop={busy ? () => undefined : undefined}
+            mic={{ label: "Start local speech recording", active: false, disabled: false, onPress: () => undefined }}
+            call={{ label: "Start call", active: false, disabled: false, onPress: () => undefined }}
+          />}>
+          <MobileConversation
+            messages={messages}
+            showThinking
+            busy={busy}
+            hasActiveConversation
+            onSpeak={() => undefined}
+            onStopSpeaking={() => undefined}
+          />
+        </IceCreamHarness>
+      </div>
+    </div>
+  );
+}
+
+const REPLIES = [
+  "Sure. The first plan moves the dentist to Thursday, so Saturday stays open.",
+  "Here is the short version:\n\n- **Plan A** keeps the weekend free.\n- **Plan B** finishes a day earlier but uses Saturday morning.",
+  "I checked your calendar again. Nothing else overlaps with Friday evening.",
+  "Done. I added a reminder for 8 AM on Thursday.",
+];
+const PROMPTS = [
+  "Which plan keeps my weekend free?",
+  "Summarise both plans for me.",
+  "Does anything clash with Friday evening?",
+  "Remind me about the dentist.",
+];
+
+function turn(index: number): MobileConversationMessage[] {
+  return [
+    { id: `user-${index}`, role: "user", text: PROMPTS[index % PROMPTS.length]!, status: "final" },
+    { id: `assistant-${index}`, role: "assistant", text: REPLIES[index % REPLIES.length]!, status: "final" },
+  ];
+}
+
+function shortHistory(): MobileConversationMessage[] {
+  return [...turn(0), ...turn(1)];
+}
+
+function longHistory(): MobileConversationMessage[] {
+  const messages = Array.from({ length: 130 }, (_, index) => turn(index)).flat();
+  messages.splice(messages.length - 2, 0, {
+    id: "user-long",
+    role: "user",
+    text: Array.from({ length: 14 }, (_, line) => `Line ${line + 1} of a long pasted note about the trip itinerary and who is driving.`).join("\n"),
+    status: "final",
+  });
+  return messages;
+}
+
+function streamingTurn(): MobileConversationMessage[] {
+  const id = "assistant-live";
+  return [
+    ...shortHistory(),
+    { id: "user-live", role: "user", text: "Plan a quiet Sunday for me.", status: "final" },
+    {
+      id, role: "assistant", text: "", status: "streaming",
+      parts: [
+        { kind: "reasoning", partId: "r1", messageId: id, ordinal: 0, status: "streaming", collapsed: false,
+          text: "They asked for a quiet day. Keep it short: a slow morning, one outing, an early night." },
+        { kind: "text", partId: "t1", messageId: id, ordinal: 1, status: "streaming",
+          text: "Here's a calm Sunday:\n\n1. **Slow breakfast** at home, no alarms.\n2. A walk along the river around 11" },
+      ],
+    },
+  ];
+}

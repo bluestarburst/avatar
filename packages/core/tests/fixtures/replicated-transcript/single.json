@@ -1,0 +1,122 @@
+{
+  "contract": "assistant.replicated-transcript/1",
+  "conversationId": "01938f2a-6c00-7a00-8000-0000000000c0",
+  "accountWorkspaceId": "acct-ws-01938f00-0000-7000-8000-000000000001",
+  "projectionDigest": "04538ded4d32a58202fbe40a849470a0c5ca5bd50ff11d6c46b453362308e567",
+  "completeness": "complete",
+  "pendingParentCount": 0,
+  "items": [
+    {
+      "kind": "message",
+      "key": "msg:01938f2a-7000-7000-8000-000000000001",
+      "message": {
+        "messageId": "01938f2a-7000-7000-8000-000000000001",
+        "nodeId": "01938f2a-7000-7000-8000-000000000001",
+        "role": "user",
+        "authorDeviceId": "dev-mac-studio",
+        "authorDeviceName": "Mac Studio",
+        "executorDeviceId": "dev-mac-studio",
+        "executorDeviceName": "Mac Studio",
+        "runId": "01938f2a-7100-7000-8000-000000000001",
+        "runState": "complete",
+        "status": "final",
+        "text": "Plan a three-day trip to Lisbon in March.",
+        "parts": [
+          {
+            "kind": "text",
+            "partId": "p0",
+            "text": "Plan a three-day trip to Lisbon in March."
+          }
+        ],
+        "finishReason": null,
+        "createdAt": "2026-11-20T09:00:00.000Z",
+        "displayOrdinal": 1,
+        "admission": "sequenced"
+      }
+    },
+    {
+      "kind": "message",
+      "key": "msg:01938f2a-7200-7000-8000-000000000001",
+      "message": {
+        "messageId": "01938f2a-7200-7000-8000-000000000001",
+        "nodeId": "01938f2a-7000-7000-8000-000000000001",
+        "role": "assistant",
+        "authorDeviceId": "dev-mac-studio",
+        "authorDeviceName": "Mac Studio",
+        "executorDeviceId": "dev-mac-studio",
+        "executorDeviceName": "Mac Studio",
+        "runId": "01938f2a-7100-7000-8000-000000000001",
+        "runState": "complete",
+        "status": "final",
+        "text": "Here is a three-day Lisbon plan: Alfama and the castle on day one, Belém on day two, Sintra on day three.",
+        "parts": [
+          {
+            "kind": "text",
+            "partId": "p0",
+            "text": "Here is a three-day Lisbon plan: Alfama and the castle on day one, Belém on day two, Sintra on day three."
+          }
+        ],
+        "finishReason": "stop",
+        "createdAt": "2026-11-20T09:00:41.000Z",
+        "displayOrdinal": 2,
+        "admission": null
+      }
+    },
+    {
+      "kind": "message",
+      "key": "msg:01938f2a-7000-7000-8000-000000000002",
+      "message": {
+        "messageId": "01938f2a-7000-7000-8000-000000000002",
+        "nodeId": "01938f2a-7000-7000-8000-000000000002",
+        "role": "user",
+        "authorDeviceId": "dev-iphone",
+        "authorDeviceName": "iPhone",
+        "executorDeviceId": "dev-mac-studio",
+        "executorDeviceName": "Mac Studio",
+        "runId": "01938f2a-7100-7000-8000-000000000002",
+        "runState": "complete",
+        "status": "final",
+        "text": "Swap Sintra for Cascais.",
+        "parts": [
+          {
+            "kind": "text",
+            "partId": "p0",
+            "text": "Swap Sintra for Cascais."
+          }
+        ],
+        "finishReason": null,
+        "createdAt": "2026-11-20T09:05:00.000Z",
+        "displayOrdinal": 3,
+        "admission": "sequenced"
+      }
+    },
+    {
+      "kind": "message",
+      "key": "msg:01938f2a-7200-7000-8000-000000000002",
+      "message": {
+        "messageId": "01938f2a-7200-7000-8000-000000000002",
+        "nodeId": "01938f2a-7000-7000-8000-000000000002",
+        "role": "assistant",
+        "authorDeviceId": "dev-mac-studio",
+        "authorDeviceName": "Mac Studio",
+        "executorDeviceId": "dev-mac-studio",
+        "executorDeviceName": "Mac Studio",
+        "runId": "01938f2a-7100-7000-8000-000000000002",
+        "runState": "complete",
+        "status": "final",
+        "text": "Updated: day three is now Cascais by train from Cais do Sodré.",
+        "parts": [
+          {
+            "kind": "text",
+            "partId": "p0",
+            "text": "Updated: day three is now Cascais by train from Cais do Sodré."
+          }
+        ],
+        "finishReason": "stop",
+        "createdAt": "2026-11-20T09:05:30.000Z",
+        "displayOrdinal": 4,
+        "admission": null
+      }
+    }
+  ]
+}

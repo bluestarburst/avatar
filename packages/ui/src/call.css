@@ -1,0 +1,71 @@
+/* Familiar FaceTime-style call actions, adapted to the app's shared palette. */
+.assistant-call {
+  --assistant-call-portrait-size: 48px;
+  color: var(--foreground); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 28px;
+  padding: 24px; width: min(340px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto; overscroll-behavior: contain;
+  box-shadow: 0 16px 48px #0002; -webkit-app-region: no-drag;
+}
+.assistant-call__identity { display: grid; grid-template-columns: var(--assistant-call-portrait-size) minmax(0, 1fr) 5ch; align-items: center; gap: 12px; min-width: 0; min-height: 48px; }
+.assistant-call__name { min-width: 0; }
+.assistant-call__identity h2 { margin: 0; font-size: 20px; line-height: 24px; font-weight: 600; letter-spacing: -.03em; }
+.assistant-call__identity p { margin: 4px 0 0; height: 20px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted-foreground); font-size: 13px; }
+.assistant-call__portrait { display: grid; place-items: center; flex: 0 0 48px; height: 48px; border-radius: 50%; background: var(--accent); color: var(--accent-foreground); font-size: 24px; font-weight: 500; }
+.assistant-call__duration { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+.assistant-call__portrait > svg { width: 22px; height: 22px; }
+.assistant-call__bars { display: flex; align-items: center; justify-content: center; gap: 3px; height: 24px; width: 28px; }
+.assistant-call__bars i { width: 3px; height: 12px; border-radius: 2px; background: currentColor; transform: scaleY(.35); }
+.assistant-call[data-phase="listening"] .assistant-call__bars { animation: assistant-call-breathe 2.4s ease-in-out infinite; }
+.assistant-call:is([data-phase="processing"], [data-phase="thinking"], [data-phase="speaking"]) .assistant-call__bars i { animation: assistant-call-bars 1.1s ease-in-out infinite; }
+.assistant-call .assistant-call__bars i:nth-child(2) { animation-delay: .12s; }
+.assistant-call .assistant-call__bars i:nth-child(3) { animation-delay: .24s; }
+.assistant-call .assistant-call__bars i:nth-child(4) { animation-delay: .36s; }
+.assistant-call .assistant-call__bars i:nth-child(5) { animation-delay: .48s; }
+@keyframes assistant-call-breathe { 50% { opacity: .45; } }
+@keyframes assistant-call-bars { 50% { transform: scaleY(1.5); } }
+.assistant-call .assistant-call__bars[data-metered] { animation: none; }
+.assistant-call .assistant-call__bars[data-metered] i { transform: scaleY(calc(.25 + var(--assistant-call-level) * 1.75)); transition: transform .1s linear; }
+.assistant-call .assistant-call__bars[data-metered] i:nth-child(odd) { transform: scaleY(calc(.25 + var(--assistant-call-level) * 1.1)); }
+.assistant-call__loading { width: 24px; height: 24px; animation: assistant-call-spin 1s linear infinite; }
+@keyframes assistant-call-spin { to { transform: rotate(360deg); } }
+.assistant-call__controls { display: flex; justify-content: space-between; gap: 16px; margin-top: 24px; }
+.assistant-call__controls > div { display: grid; justify-items: center; gap: 8px; }
+.assistant-call__controls button { display: grid; place-items: center; width: 56px; height: 56px; border: 0; border-radius: 50%; background: var(--secondary); color: var(--foreground); cursor: pointer; transition: background .16s, transform .16s; }
+.assistant-call__controls button:hover { background: var(--accent); }
+.assistant-call__controls button:active { transform: scale(.94); }
+.assistant-call__controls button:focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
+.assistant-call__controls button:disabled { opacity: .45; cursor: wait; }
+.assistant-call__controls button[aria-pressed="true"] { background: var(--foreground); color: var(--background); }
+.assistant-call__controls button.assistant-call__end { background: var(--destructive); color: var(--destructive-foreground); }
+.assistant-call__controls svg { width: 22px; height: 22px; }
+.assistant-call__controls span { font-size: 12px; color: var(--muted-foreground); }
+.assistant-call__error { margin: 16px 0 0; color: var(--destructive); font-size: 13px; overflow-wrap: anywhere; }
+.assistant-call__detail { margin: 16px 0 0; color: var(--muted-foreground); font-size: 12px; }
+.assistant-call__dismiss { min-height: 44px; margin-top: 12px; padding: 8px 12px; border-radius: 12px; cursor: pointer; background: var(--secondary); color: var(--foreground); }
+.assistant-call__dismiss:focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
+.assistant-call--compact { padding: 16px; border-radius: 24px; width: 292px; }
+.assistant-call--compact .assistant-call__controls { margin-top: 16px; }
+.assistant-call--compact .assistant-call__controls button { width: 48px; height: 48px; }
+.assistant-call-dock .assistant-call--compact { --assistant-call-portrait-size: 40px; padding: 14px; border-radius: 22px; width: min(280px, calc(100vw - 32px)); }
+.assistant-call-dock .assistant-call--compact .assistant-call__identity { gap: 8px; min-height: 40px; }
+.assistant-call-dock .assistant-call--compact .assistant-call__identity h2 { font-size: 18px; line-height: 22px; }
+.assistant-call-dock .assistant-call--compact .assistant-call__identity p { margin-top: 2px; height: 18px; line-height: 18px; font-size: 12px; }
+.assistant-call-dock .assistant-call--compact .assistant-call__portrait { height: 40px; }
+.assistant-call-dock .assistant-call--compact .assistant-call__controls { margin-top: 12px; }
+.assistant-call-dock .assistant-call--compact .assistant-call__controls > div { gap: 6px; }
+.assistant-call-dock .assistant-call--compact .assistant-call__controls button { width: 44px; height: 44px; }
+.assistant-call-dock .assistant-call--compact .assistant-call__controls svg { width: 20px; height: 20px; }
+.assistant-call[data-movable] .assistant-call__identity { grid-template-columns: var(--assistant-call-portrait-size) minmax(0, 1fr) 5ch 12px; cursor: grab; touch-action: none; user-select: none; border-radius: 10px; }
+.assistant-call[data-dragging] .assistant-call__identity { cursor: grabbing; }
+.assistant-call[data-movable] .assistant-call__identity:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; }
+.assistant-call__grip { width: 12px; height: 18px; color: var(--muted-foreground); }
+.assistant-call-dock { --assistant-call-drag-top: 64px; position: fixed; z-index: 70; right: max(20px, env(safe-area-inset-right)); top: calc(64px + env(safe-area-inset-top)); }
+.assistant-call-dock .assistant-call { max-height: calc(100dvh - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+@media (max-width: 600px) {
+  .assistant-call-dock { --assistant-call-drag-top: 80px; left: 16px; right: 16px; top: calc(80px + env(safe-area-inset-top)); }
+  .assistant-call-dock .assistant-call { width: 100%; max-height: calc(100dvh - 100px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  .assistant-call-dock .assistant-call--compact { width: min(280px, calc(100vw - 32px)); }
+}
+@media (prefers-reduced-motion: reduce) { .assistant-call__controls button { transition: none; } .assistant-call__loading, .assistant-call__bars, .assistant-call .assistant-call__bars i { animation: none; transition: none; } }

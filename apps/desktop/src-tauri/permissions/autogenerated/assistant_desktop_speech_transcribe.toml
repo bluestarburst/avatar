@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-speech-transcribe"
+description = "Enables the assistant_desktop_speech_transcribe command without any pre-configured scope."
+commands.allow = ["assistant_desktop_speech_transcribe"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-speech-transcribe"
+description = "Denies the assistant_desktop_speech_transcribe command without any pre-configured scope."
+commands.deny = ["assistant_desktop_speech_transcribe"]

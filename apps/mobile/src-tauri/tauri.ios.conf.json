@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBuildCommand": "pnpm build && node ../../scripts/prepare-ios-native-auth.mjs"
+  },
+  "plugins": {
+    "deep-link": {
+      "mobile": [
+        {
+          "scheme": [
+            "openrtc-avatar",
+            "openrtc-assistant",
+            "com.googleusercontent.apps.624882169377-3mre9l207ttl01iaqurqhae720u1qh71"
+          ],
+          "appLink": false
+        },
+        {
+          "host": "openrtc.app",
+          "appLink": true
+        }
+      ]
+    }
+  }
+}

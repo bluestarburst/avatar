@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-openrtc-sign-transport-trust-challenge"
+description = "Enables the openrtc_sign_transport_trust_challenge command without any pre-configured scope."
+commands.allow = ["openrtc_sign_transport_trust_challenge"]
+
+[[permission]]
+identifier = "deny-openrtc-sign-transport-trust-challenge"
+description = "Denies the openrtc_sign_transport_trust_challenge command without any pre-configured scope."
+commands.deny = ["openrtc_sign_transport_trust_challenge"]

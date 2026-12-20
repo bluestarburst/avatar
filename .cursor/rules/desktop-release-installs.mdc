@@ -1,0 +1,45 @@
+---
+description: Hard gates for Avatar desktop rebuild/install — never skip
+alwaysApply: true
+---
+
+# Desktop release installs — mandatory
+
+Any task that rebuilds, packages, replaces, or relaunches Avatar desktop
+(Windows `%LOCALAPPDATA%\Avatar`, macOS `/Applications/Avatar.app`, or a
+prod/clean worktree `tauri build`) is a **release install**. Follow
+`AGENTS.md` → **Desktop rebuild / install — mandatory**. Do not improvise.
+
+## Forbidden shortcuts (blank/broken UI)
+
+- Never install `target/debug` or `Avatar Dev.app` into `/Applications/Avatar.app`.
+- Never copy only `Contents/MacOS/*` over an installed app (drops the Vite UI).
+- Never rebuild without repo-root `.env` `VITE_OPENRTC_API_KEY`.
+- macOS debug: `pnpm debug:desktop:native` → `Avatar Dev.app` only (separate
+  bundle id `app.openrtc.avatar.desktop.dev`). Leaves Applications alone.
+- macOS release install: `pnpm desktop:install:macos -- --from-workspace`
+  (or the release `.app` path). It refuses debug paths, missing `index.html`,
+  and binaries without a baked `pk_live_`/`pk_test_` key.
+
+## Before replacing a binary
+
+1. Backup the current install first (the install script does this).
+2. Confirm `apps/desktop/src-tauri/build.rs` bakes
+   `VITE_ASSISTANT_MANAGED_SETUP_VERSION=1` and
+   `ASSISTANT_HERMES_NATIVE_HARNESS_VERSION=1` (release panics if managed
+   setup is explicitly `0`). Shell exports alone are not enough.
+3. Confirm Fabric/uv/rg sidecars exist under
+   `apps/desktop/src-tauri/binaries/` (`pnpm hermes:bootstrap-sidecars`,
+   `pnpm fabric:bootstrap-sidecar`, or copy known-good triples).
+4. **Do not wipe** Hermes app data. Especially never leave
+   `hermes/home/profiles/assistant-companion` empty or under `.deleted/` —
+   setup then returns `404: Profile 'assistant-companion' does not exist` and
+   the UI shows Setup paused / Conversation could not be loaded. Never install
+   a pre-rename `assistant-teto` binary on a companion-migrated machine.
+
+## After install
+
+Confirm `BUILD_COMMIT.txt` / `install-info.txt`, relaunch, confirm the window
+paints, `avatar ui state` answers, Hermes ready + a conversation loads. If
+Setup pauses with that 404, restore `assistant-companion` from backup before
+re-debugging build flags.

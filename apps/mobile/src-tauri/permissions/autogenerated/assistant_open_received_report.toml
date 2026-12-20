@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-open-received-report"
+description = "Enables the assistant_open_received_report command without any pre-configured scope."
+commands.allow = ["assistant_open_received_report"]
+
+[[permission]]
+identifier = "deny-assistant-open-received-report"
+description = "Denies the assistant_open_received_report command without any pre-configured scope."
+commands.deny = ["assistant_open_received_report"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-mobile-tts-resources"
+description = "Enables the assistant_mobile_tts_resources command without any pre-configured scope."
+commands.allow = ["assistant_mobile_tts_resources"]
+
+[[permission]]
+identifier = "deny-assistant-mobile-tts-resources"
+description = "Denies the assistant_mobile_tts_resources command without any pre-configured scope."
+commands.deny = ["assistant_mobile_tts_resources"]

@@ -1,0 +1,11 @@
+# Automatically generated command permission.
+
+[[permission]]
+identifier = "allow-assistant-mobile-harness-store"
+description = "Enables the owner-bound Assistant harness fleet store command."
+commands.allow = ["assistant_mobile_harness_store"]
+
+[[permission]]
+identifier = "deny-assistant-mobile-harness-store"
+description = "Denies the Assistant harness fleet store command."
+commands.deny = ["assistant_mobile_harness_store"]

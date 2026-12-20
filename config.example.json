@@ -1,0 +1,30 @@
+{
+  "deviceId": "desk-mini-01",
+  "displayName": "Desk Mini",
+  "openrtc": {
+    "credentialSource": "env",
+    "transport": "hosted"
+  },
+  "policy": {
+    "allowShell": false,
+    "allowFilesystemRoots": ["~/Documents/assistant-shared"],
+    "allowCamera": "ask",
+    "allowMicrophone": "ask",
+    "allowComputerUse": "ask",
+    "allowBrowserUse": "ask",
+    "requireHumanApprovalFor": ["shell.exec", "filesystem.write", "computer.use", "camera.stream", "microphone.stream"]
+  },
+  "llm": {
+    "preferred": "local",
+    "localProvider": "ollama",
+    "cloudProvider": "bring-your-own-key",
+    "hermes": {
+      "provider": "ollama",
+      "model": "qwen3.5:9b",
+      "baseUrl": "http://127.0.0.1:11434/v1",
+      "apiKeyEnv": "OPENAI_API_KEY",
+      "contextLength": 65536,
+      "ollamaNumCtx": 65536
+    }
+  }
+}
