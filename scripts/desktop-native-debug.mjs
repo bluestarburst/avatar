@@ -22,6 +22,9 @@ const credentialDirectory = resolve(
 );
 mkdirSync(credentialDirectory, { recursive: true, mode: 0o700 });
 env.ASSISTANT_DEV_CREDENTIAL_DIR = credentialDirectory;
+env.ASSISTANT_CTL_SOCKET ??= process.platform === "win32"
+  ? "\\\\.\\pipe\\openrtc-avatar-dev-ctl"
+  : join(credentialDirectory, "control.sock");
 assertNoCompetingDesktopHost();
 
 const debugArguments = process.argv.slice(2);

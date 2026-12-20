@@ -48,6 +48,28 @@ class ModelContracts(unittest.TestCase):
         self.config = {'version': 1, 'enabled': True, 'companionModel': 'qwen3.5:0.8b', 'workerModel': 'qwen3.5:4b', 'checkIns': {'enabled': False}}
         self.assertEqual(self.companion.configure_profiles(self.config, self.companion.COMPANION_PERSONA)['status'], 'ok')
 
+    def test_sync_router_preserves_non_model_endpoints_and_other_profiles(self):
+        from hermes_cli.config import read_user_config_raw, save_config
+        from hermes_cli.web_server_profiles import _config_profile_scope
+        from hermes_local_runtime import sync_llamacpp_loopback_ports
+        live = 'http://127.0.0.1:18435/v1'
+        stale = 'http://127.0.0.1:18434/v1'
+        with _config_profile_scope('default'):
+            save_config({'model': {'provider': 'ollama', 'base_url': stale}}, merge_existing=True)
+        with _config_profile_scope('assistant-companion'):
+            save_config({'providers': {'custom': {'base_url': stale}},
+                         'model': {'provider': 'llamacpp', 'base_url': stale}}, merge_existing=True)
+        self.assertEqual(sync_llamacpp_loopback_ports(live), 1)
+        self.assertEqual(sync_llamacpp_loopback_ports(live), 0)
+        with _config_profile_scope('default'):
+            self.assertEqual(read_user_config_raw()['model']['base_url'], stale)
+        with _config_profile_scope('assistant-companion'):
+            raw = read_user_config_raw()
+            self.assertEqual(raw['model']['base_url'], live)
+            self.assertEqual(raw['providers']['custom']['base_url'], stale)
+            save_config({'model': {'base_url': 'https://models.example.org/v1'}}, merge_existing=True)
+        self.assertEqual(sync_llamacpp_loopback_ports(live), 0)
+
     def restore(self):
         for key, value in self.env.items():
             if value is None: os.environ.pop(key, None)

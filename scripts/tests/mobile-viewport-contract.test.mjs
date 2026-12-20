@@ -39,7 +39,7 @@ test("mobile owns one dynamic viewport without disabling accessible zoom", async
   // The rendered root and transcript own the class/scrolling contract in
   // mobile-ui.test.tsx. Class ordering in JSX is not viewport behavior.
   assert.match(mobileCss, /\.mobile-beautiful-header\s*\{[^}]*padding-top: calc\(env\(safe-area-inset-top, 0px\) \+ 6px\);/su);
-  assert.match(mobileCss, /\.mobile-main-stage section\[aria-label="Avatar chat"\] > div:last-child\s*\{[^}]*padding-bottom: max\(6px, calc\(env\(safe-area-inset-bottom, 0px\) \/ 2\)\);/su);
-  assert.match(mobileCss, /\[data-keyboard-open="true"\] \.mobile-main-stage section\[aria-label="Avatar chat"\] > div:last-child\s*\{[^}]*padding-bottom: 4px;/su);
+  assert.match(mobileCss, /\.mobile-main-stage section\[aria-label="Avatar chat"\] > div:last-child\s*\{[^}]*padding-bottom: calc\(max\(env\(safe-area-inset-bottom, 0px\), 12px\) - 6px\);/su);
+  assert.match(mobileCss, /\[data-keyboard-open="true"\] \.mobile-main-stage section\[aria-label="Avatar chat"\] > div:last-child\s*\{[^}]*padding-bottom: 6px;/su);
   assert.doesNotMatch(app, /\bh-svh\b/u);
 });

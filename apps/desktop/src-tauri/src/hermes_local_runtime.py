@@ -5,9 +5,7 @@ math, downloads, the router-mode llama-server and its per-model presets.
 Assistant reaches it only through the dashboard's own ``/api/local-models/*``
 routes, over loopback, with the dashboard session token Hermes was started
 with. The serving endpoint is Hermes' built-in ``llamacpp`` provider.
-Nothing here reads Hermes internals. Profile ``config.yaml`` (a Hermes-
-documented file) may be rewritten only to keep a stale loopback ``base_url``
-on the live router port after a restart.
+The model adapter updates stale router addresses through Hermes profile settings.
 """
 
 import asyncio
@@ -18,12 +16,11 @@ import subprocess
 import sys
 import threading
 import time
-from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 import urllib.error
 import urllib.request
 
-from hermes_models import AdapterValidationError, bind_model_settings
+from hermes_models import AdapterValidationError, bind_model_settings, sync_router_profiles
 
 PROVIDER = 'llamacpp'
 API = '/api/local-models'
@@ -567,35 +564,9 @@ def sync_llamacpp_loopback_ports(base_url=None):
     endpoint = (base_url or (managed_endpoint() or {}).get('base_url') or '').strip().rstrip('/')
     if not endpoint or not loopback_base_url(endpoint):
         return 0
-    live = urlsplit(endpoint)
-    live_port = live.port or (443 if live.scheme == 'https' else 80)
-    root = Path(os.environ['ASSISTANT_HERMES_ROOT']) if os.environ.get('ASSISTANT_HERMES_ROOT') else None
-    if root is None:
+    if not os.environ.get('ASSISTANT_HERMES_ROOT'):
         return 0
-    changed = 0
-    paths = [root / 'config.yaml']
-    paths.extend(root / 'profiles' / name / 'config.yaml'
-                 for name in sorted({item for names in WORKLOAD_PROFILES.values() for item in names}))
-    for path in paths:
-        if not path.is_file():
-            continue
-        text = path.read_text(encoding='utf-8')
-        provider = re.search(r'(?m)^model:\n(?:  .*\n)*?  provider:\s*(\S+)', text)
-        if provider is None or provider.group(1).strip('\'"').lower() not in {PROVIDER, 'llama-cpp', 'llama.cpp'}:
-            continue
-        match = re.search(r'(?m)^(  base_url:\s*)(\S+)\s*$', text)
-        if match is None:
-            continue
-        current = match.group(2).strip('\'"')
-        if not loopback_base_url(current):
-            continue
-        parsed = urlsplit(current)
-        port = parsed.port or (443 if parsed.scheme == 'https' else 80)
-        if port == live_port and current.rstrip('/') == endpoint:
-            continue
-        path.write_text(text[:match.start(2)] + endpoint + text[match.end(2):], encoding='utf-8')
-        changed += 1
-    return changed
+    return sync_router_profiles(endpoint, loopback_base_url)
 
 
 def assign_profile_model(profile, model_id, *_args, **_kwargs):

@@ -959,7 +959,10 @@ impl Drop for DesktopInstanceLock {
 
 #[cfg(feature = "standalone")]
 pub fn run() {
-    run_standalone(tauri::generate_context!(), NativeProductIdentity::default());
+    let context = tauri::generate_context!();
+    let identity = NativeProductIdentity::standalone(&context.config().identifier)
+        .expect("invalid standalone product context");
+    run_standalone(context, identity);
 }
 
 #[cfg(feature = "standalone")]
@@ -1093,7 +1096,9 @@ pub fn run_with_native_composition(
                 if let Some(window) = app.get_webview_window("main") { let _ = window.hide(); }
             }
             if std::env::var("VITE_ASSISTANT_E2E").ok().as_deref() != Some("1") {
-                tauri::async_runtime::spawn(t3_hermes::refresh(app.handle().clone()));
+                if !native_product_identity::current().is_development() {
+                    tauri::async_runtime::spawn(t3_hermes::refresh(app.handle().clone()));
+                }
                 tauri::async_runtime::spawn(developer_api::restore(app.handle().clone()));
                 tauri::async_runtime::spawn(inference_client::restore(app.handle().clone()));
                 // `present` waits on the main thread, so never restore from it.

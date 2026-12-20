@@ -31,6 +31,22 @@ impl Default for NativeProductIdentity {
     }
 }
 impl NativeProductIdentity {
+    pub(crate) const DEVELOPMENT_ID: &'static str = "app.openrtc.avatar.desktop.dev";
+
+    #[cfg(feature = "standalone")]
+    pub(crate) fn standalone(identifier: &str) -> Result<Self, String> {
+        if cfg!(debug_assertions) && identifier == Self::DEVELOPMENT_ID {
+            return Self::namespaced(identifier, 7367, 7368);
+        }
+        let baseline = Self::default();
+        baseline.validate_identifier(identifier)?;
+        Ok(baseline)
+    }
+
+    pub(crate) fn is_development(&self) -> bool {
+        cfg!(debug_assertions) && self.bundle_identifier == Self::DEVELOPMENT_ID
+    }
+
     /// Derive isolated services from a reviewed bundle ID and two explicit loopback ports.
     pub fn namespaced(
         bundle_identifier: &str,
@@ -118,6 +134,10 @@ impl NativeProductIdentity {
                 "ASSISTANT_E2E_HARNESS_DIR",
                 "ASSISTANT_NATIVE_APP_E2E_OPENRTC_DATA_DIR",
             ] {
+                // The contributor launcher supplies a dedicated, owner-only key directory.
+                if variable == "ASSISTANT_DEV_CREDENTIAL_DIR" && self.is_development() {
+                    continue;
+                }
                 if present(variable) {
                     return Err(format!("Derivative cannot share credential or runtime directory overrides: {variable}"));
                 }
@@ -157,6 +177,17 @@ pub(crate) fn admin_url(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(all(feature = "standalone", debug_assertions))]
+    fn contributor_build_uses_its_own_services_and_rejects_test_overrides() {
+        let dev = NativeProductIdentity::standalone(NativeProductIdentity::DEVELOPMENT_ID).unwrap();
+        assert!(dev.is_development());
+        assert!(!dev.is_baseline());
+        assert_ne!(dev.openrtc_service, NativeProductIdentity::default().openrtc_service);
+        assert!(dev.validate_directory_overrides(|key| key == "ASSISTANT_DEV_CREDENTIAL_DIR").is_ok());
+        assert!(dev.validate_directory_overrides(|key| key == "ASSISTANT_E2E_HARNESS_DIR").is_err());
+        assert!(NativeProductIdentity::standalone("app.openrtc.avatar.other").is_err());
+    }
     #[test]
     fn baseline_identity_is_unchanged() {
         let baseline = NativeProductIdentity::default();

@@ -514,6 +514,24 @@ def resolve_profile_reference(selection, connections):
     return validate_reference(model_ref(connection['provider'], selection['model'], connection['id']))
 
 
+def sync_router_profiles(endpoint, is_loopback):
+    """Merge only the managed model URL, preserving unrelated profile services."""
+    from hermes_cli.config import read_user_config_raw, save_config
+    from hermes_cli.web_server_profiles import _config_profile_scope
+
+    changed = 0
+    for profile in scoped_profiles():
+        with _config_profile_scope(profile):
+            model = read_user_config_raw().get('model')
+            if not isinstance(model, dict) or str(model.get('provider')).lower() not in {'llamacpp', 'llama.cpp', 'llama-cpp'}:
+                continue
+            current = model.get('base_url')
+            if isinstance(current, str) and current != endpoint and is_loopback(current):
+                save_config({'model': {'base_url': endpoint}}, merge_existing=True)
+                changed += 1
+    return changed
+
+
 def bind_model_settings(profile, provider):
     """The profile settings that follow from which provider serves its main model.
 

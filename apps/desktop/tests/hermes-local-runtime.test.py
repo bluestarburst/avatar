@@ -29,6 +29,7 @@ def install_stubs(endpoint):
     models = ModuleType('hermes_models')
     models.AdapterValidationError = AdapterValidationError
     models.bind_model_settings = lambda profile, provider: None
+    models.sync_router_profiles = mock.Mock(return_value=1)
     companion = ModuleType('hermes_companion')
     companion.qualified_release = lambda: True
     provider = ModuleType('hermes_cli.runtime_provider')
@@ -415,20 +416,14 @@ class LocalRuntimeOverPublicApi(unittest.TestCase):
         with self.assertRaises(AdapterValidationError):
             self.runtime.bind_dashboard('http://192.168.1.4:9119')
 
-    def test_sync_rewrites_stale_llamacpp_loopback_ports(self):
-        import tempfile
-        root = Path(tempfile.mkdtemp())
-        profile = root / 'profiles' / 'assistant-companion'
-        profile.mkdir(parents=True)
-        stale = profile / 'config.yaml'
-        stale.write_text(
-            "model:\n  default: Qwen4\n  provider: llamacpp\n  base_url: http://127.0.0.1:18434/v1\n  api_mode: chat_completions\n",
-            encoding='utf-8',
-        )
-        with mock.patch.dict(os.environ, {'ASSISTANT_HERMES_ROOT': str(root)}):
-            changed = self.runtime.sync_llamacpp_loopback_ports(self.endpoint['base_url'])
-        self.assertEqual(changed, 1)
-        self.assertIn(self.endpoint['base_url'].rstrip('/'), stale.read_text(encoding='utf-8'))
+    def test_sync_only_hands_a_valid_loopback_router_to_the_profile_adapter(self):
+        sync = self.runtime.sync_router_profiles
+        sync.reset_mock()
+        with mock.patch.dict(os.environ, {'ASSISTANT_HERMES_ROOT': 'test-home'}):
+            self.assertEqual(self.runtime.sync_llamacpp_loopback_ports('https://example.org/v1'), 0)
+            sync.assert_not_called()
+            self.assertEqual(self.runtime.sync_llamacpp_loopback_ports(self.endpoint['base_url']), 1)
+            sync.assert_called_once_with(self.endpoint['base_url'], self.runtime.loopback_base_url)
 
 
 class SourceUsesOnlyPublicEdges(unittest.TestCase):

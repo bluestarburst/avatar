@@ -43,6 +43,13 @@ are in [docs/testing-strategy.md](docs/testing-strategy.md).
   `https://avatar.openrtc.app` (and local Vite origins used in development) or
   browser assertion exchange returns 403. Desktop and web ship without a character model.
 
+## Contributor desktop
+
+The debug launcher selects the app.openrtc.avatar.desktop.dev identifier and a
+separate control endpoint. Rust selects the matching namespaced services only
+in debug builds. The contributor app skips automatic T3 configuration refresh
+and updater registration. Official release builds require the production identity.
+
 ## Replicated history
 
 - **Threads.** Each agent has a main thread, `thread:<agentId>` (the agent id
@@ -323,7 +330,7 @@ To retire or rename a profile:
   frozen homes on runtime prepare so turns are not stuck on
   `launch_credentials_unavailable[home]`. The llama.cpp router may also rebind
   its loopback port; `hermes_local_runtime.sync_llamacpp_loopback_ports` keeps
-  profile `model.base_url` values on the live port.
+  profile `model.base_url` values on the live port through the model adapter’s scoped Hermes configuration merge. Other providers and non-model endpoints are preserved.
 - Assistant reaches Hermes only through public edges: ACP over stdio
   (`hermes acp`); the Gateway JSON-RPC socket on `hermes serve` (`/api/ws`);
   dashboard REST routes; the API server; the `hermes` CLI; the files Hermes

@@ -99,7 +99,12 @@ identity and ports. The launcher still refuses to start while another copy is
 running. For live reload use
 `pnpm debug:desktop:live`. That runs Tauri's bare `assistant-desktop` process
 with its raw development icon. Passing Tauri dev flags to the native command
-also selects live reload. Other platforms keep their usual native dev launch.
+also selects live reload. Windows and Linux use the same development identifier during live reload.
+For CLI calls to the development host set ASSISTANT_CTL_SOCKET to
+`\\.\pipe\openrtc-avatar-dev-ctl` on Windows or the absolute path to
+`control.sock` in the debug credential directory on Unix. An explicit override
+must match in both processes. Development startup skips automatic T3 provider
+refresh so it cannot replace the installed app's provider paths.
 
 Official maintainers with the private Fabric sidecar only. To replace the real `/Applications/Avatar.app` install, build a **release**
 bundle (with repo-root `.env` and a Vite `build:app`), then:
