@@ -2,12 +2,25 @@ import type { AssistantPresentationSnapshot } from '../../../packages/core/src/p
 import type { SettingsMenuItem } from './nativeOverlay.js';
 
 type Rect = {x:number;y:number;width:number;height:number};
+type Point = {x:number;y:number};
 export type StageCue = {x:number;y:number;wide:boolean;beat:number;energy:number};
 type Reply = {id:string;message:string;text:string};
 type Page = {text:string;code:boolean};
 
-// The stage only receives completed text from the foreground conversation.
-// No Markdown execution, link fetching, tool calls, speech or automatic launch.
+export type CanvasMark =
+  | {kind:'stroke';points:Point[];color?:string;width?:number;opacity?:number}
+  | {kind:'arrow';from:Point;to:Point;bend?:number;color?:string;width?:number;opacity?:number}
+  | {kind:'ring';x:number;y:number;radius:number;color?:string;width?:number;opacity?:number}
+  | {kind:'rect';x:number;y:number;width:number;height:number;radius?:number;color?:string;fill?:string;strokeWidth?:number;opacity?:number}
+  | {kind:'text';x:number;y:number;text:string;size?:number;mono?:boolean;color?:string;align?:CanvasTextAlign;maxWidth?:number;opacity?:number};
+
+const finite=(...values:number[])=>values.every(Number.isFinite);
+const safeColor=(color:string|undefined,fallback:string)=>
+  typeof color==='string' && color.length<=48 && /^[#(),.%\s0-9a-zA-Z-]+$/.test(color) ? color : fallback;
+
+// The stage only receives completed text from the foreground conversation or
+// pure inert vector marks. No Markdown execution, link fetching, tool calls,
+// speech or automatic launch.
 export function latestReply(s:AssistantPresentationSnapshot):Reply | undefined {
   const id=s.workspace.activeConversationId;
   if (!id || s.activity.phase!=='idle') return;
@@ -44,9 +57,11 @@ export function pages(text:string):Page[] {
   return result;
 }
 
+// Optional open-space placement clear of Avatar. Callers using draw() directly
+// can paint anywhere on the screen canvas without going through layout().
 export function layout(view:Rect, actor:Rect, wide:boolean) {
-  if (![view,actor].every(r=>[r.x,r.y,r.width,r.height].every(Number.isFinite)&&r.width>0&&r.height>0)) return;
-  const pad=16;
+  if (![view,actor].every(r=>finite(r.x,r.y,r.width,r.height)&&r.width>0&&r.height>0)) return;
+  const pad=24;
   const right=actor.x+actor.width, bottom=actor.y+actor.height;
   const slots=[
     {x:right,y:view.y,width:view.x+view.width-right,height:view.height},
@@ -54,19 +69,115 @@ export function layout(view:Rect, actor:Rect, wide:boolean) {
     {...view,height:actor.y-view.y},
     {...view,y:bottom,height:view.y+view.height-bottom},
   ].map(r=>({x:Math.max(view.x,r.x),y:Math.max(view.y,r.y),width:Math.min(view.width,r.width),height:Math.min(view.height,r.height)}))
-    .filter(r=>r.width>=300&&r.height>=285)
-    .sort((a,b)=>Math.min(680,b.width)*Math.min(520,b.height)-Math.min(680,a.width)*Math.min(520,a.height));
+    .filter(r=>r.width>=300&&r.height>=260)
+    .sort((a,b)=>Math.min(720,b.width)*Math.min(520,b.height)-Math.min(720,a.width)*Math.min(520,a.height));
   const slot=slots[0];
   if(!slot)return;
-  const width=Math.min(slot.width-2*pad,wide?680:380);
-  const height=Math.min(slot.height-2*pad,wide?480:320);
+  const width=Math.min(slot.width-2*pad,wide?720:420);
+  const height=Math.min(slot.height-2*pad,wide?460:300);
   const onRight=slot.x>=right, onLeft=slot.x+slot.width<=actor.x;
-  const gap=Math.min(slot.width-width-pad,wide?96:42);
+  const gap=Math.min(slot.width-width-pad,wide?72:36);
   const x=onRight ? slot.x+gap : onLeft ? slot.x+slot.width-width-gap : slot.x+(slot.width-width)/2;
   const y=onRight||onLeft
-    ? Math.max(slot.y+pad,Math.min(slot.y+slot.height-height-pad,actor.y+actor.height*.24-height/2))
+    ? Math.max(slot.y+pad,Math.min(slot.y+slot.height-height-pad,actor.y+actor.height*.26-height/2))
     : slot.y+(slot.height-height)/2;
   return {x,y,width,height};
+}
+
+function drawArrow(ctx:CanvasRenderingContext2D, from:Point, to:Point, bend:number, color:string, width:number) {
+  const dx=to.x-from.x, dy=to.y-from.y, len=Math.hypot(dx,dy);
+  if (len<4) return;
+  const nx=-dy/len, ny=dx/len;
+  const cx=(from.x+to.x)/2 + nx*bend;
+  const cy=(from.y+to.y)/2 + ny*bend;
+  ctx.save();
+  ctx.strokeStyle=color;
+  ctx.lineWidth=width;
+  ctx.lineCap='round';
+  ctx.lineJoin='round';
+  ctx.shadowColor='rgba(0,0,0,0.45)';
+  ctx.shadowBlur=6;
+  ctx.shadowOffsetY=1;
+  ctx.beginPath();
+  ctx.moveTo(from.x,from.y);
+  ctx.quadraticCurveTo(cx,cy,to.x,to.y);
+  ctx.stroke();
+  const angle=Math.atan2(to.y-cy,to.x-cx);
+  const head=Math.min(11,Math.max(6,width*3.6));
+  ctx.beginPath();
+  ctx.moveTo(to.x-head*Math.cos(angle-0.48),to.y-head*Math.sin(angle-0.48));
+  ctx.lineTo(to.x,to.y);
+  ctx.lineTo(to.x-head*Math.cos(angle+0.48),to.y-head*Math.sin(angle+0.48));
+  ctx.stroke();
+  ctx.restore();
+}
+
+function paintMarks(ctx:CanvasRenderingContext2D, marks:CanvasMark[], origin:Point) {
+  const limit=Math.min(marks.length,128);
+  for (let i=0;i<limit;i++) {
+    const mark=marks[i];
+    const alpha=mark.opacity!==undefined && Number.isFinite(mark.opacity) ? Math.max(0,Math.min(1,mark.opacity)) : 1;
+    ctx.save();
+    ctx.globalAlpha=alpha;
+    if (mark.kind==='stroke') {
+      const pts=mark.points.slice(0,256).filter(p=>finite(p.x,p.y));
+      if (pts.length>=2) {
+        ctx.strokeStyle=safeColor(mark.color,'rgba(255,255,255,0.92)');
+        ctx.lineWidth=Number.isFinite(mark.width) ? Math.max(1,Math.min(24,mark.width!)) : 2;
+        ctx.lineCap='round';
+        ctx.lineJoin='round';
+        ctx.shadowColor='rgba(0,0,0,0.42)';
+        ctx.shadowBlur=6;
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x-origin.x,pts[0].y-origin.y);
+        for (let k=1;k<pts.length;k++) ctx.lineTo(pts[k].x-origin.x,pts[k].y-origin.y);
+        ctx.stroke();
+      }
+    } else if (mark.kind==='arrow' && finite(mark.from.x,mark.from.y,mark.to.x,mark.to.y)) {
+      const bend=Number.isFinite(mark.bend) ? Math.max(-240,Math.min(240,mark.bend!)) : 0;
+      const w=Number.isFinite(mark.width) ? Math.max(1,Math.min(16,mark.width!)) : 2;
+      drawArrow(ctx,{x:mark.from.x-origin.x,y:mark.from.y-origin.y},{x:mark.to.x-origin.x,y:mark.to.y-origin.y},
+        bend,safeColor(mark.color,'rgba(125,211,252,0.95)'),w);
+    } else if (mark.kind==='ring' && finite(mark.x,mark.y,mark.radius) && mark.radius>0) {
+      ctx.strokeStyle=safeColor(mark.color,'rgba(125,211,252,0.92)');
+      ctx.lineWidth=Number.isFinite(mark.width) ? Math.max(1,Math.min(16,mark.width!)) : 2;
+      ctx.shadowColor='rgba(125,211,252,0.45)';
+      ctx.shadowBlur=12;
+      ctx.beginPath();
+      ctx.arc(mark.x-origin.x,mark.y-origin.y,Math.min(480,mark.radius),0,Math.PI*2);
+      ctx.stroke();
+    } else if (mark.kind==='rect' && finite(mark.x,mark.y,mark.width,mark.height) && mark.width>0 && mark.height>0) {
+      const rx=mark.x-origin.x, ry=mark.y-origin.y;
+      const r=Number.isFinite(mark.radius) ? Math.max(0,Math.min(mark.radius!,Math.min(mark.width,mark.height)/2)) : 8;
+      ctx.beginPath();
+      if (typeof ctx.roundRect==='function') ctx.roundRect(rx,ry,mark.width,mark.height,r);
+      else ctx.rect(rx,ry,mark.width,mark.height);
+      if (mark.fill) {
+        ctx.fillStyle=safeColor(mark.fill,'rgba(125,211,252,0.1)');
+        ctx.fill();
+      }
+      ctx.strokeStyle=safeColor(mark.color,'rgba(125,211,252,0.88)');
+      ctx.lineWidth=Number.isFinite(mark.strokeWidth) ? Math.max(1,Math.min(16,mark.strokeWidth!)) : 1.75;
+      ctx.shadowColor='rgba(0,0,0,0.4)';
+      ctx.shadowBlur=8;
+      ctx.stroke();
+    } else if (mark.kind==='text' && finite(mark.x,mark.y) && typeof mark.text==='string' && mark.text.trim()) {
+      const size=Number.isFinite(mark.size) ? Math.max(11,Math.min(96,mark.size!)) : 18;
+      ctx.font=mark.mono
+        ? `500 ${size}px "Cascadia Code",Consolas,ui-monospace,monospace`
+        : `500 ${size}px "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif`;
+      ctx.fillStyle=safeColor(mark.color,'rgba(255,255,255,0.96)');
+      ctx.textAlign=mark.align ?? 'left';
+      ctx.textBaseline='top';
+      ctx.shadowColor='rgba(0,0,0,0.6)';
+      ctx.shadowBlur=12;
+      ctx.shadowOffsetY=1;
+      const text=mark.text.slice(0,240);
+      if (Number.isFinite(mark.maxWidth) && mark.maxWidth!>0) ctx.fillText(text,mark.x-origin.x,mark.y-origin.y,mark.maxWidth);
+      else ctx.fillText(text,mark.x-origin.x,mark.y-origin.y);
+    }
+    ctx.restore();
+  }
 }
 
 type Options={
@@ -83,34 +194,94 @@ export function createPerformance(root:HTMLElement, options:Options) {
   const canvas=doc.createElement('section');
   canvas.className='avatar-performance';
   canvas.hidden=true;
-  canvas.setAttribute('aria-label','Avatar presentation');
-  // Only the navigation strip joins the native hit-test map.
+  canvas.setAttribute('aria-label','Avatar canvas overlay');
+  // Full-screen borderless canvas stays 100% click-through. Only the tiny
+  // bottom micro-pill joins the native hit-test map.
   const icon=(path:string)=>`<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`;
   const control=(id:string,label:string,path:string)=>`<button type="button" data-${id}
     aria-label="${label}" title="${label}">${icon(path)}</button>`;
-  canvas.innerHTML=`<div class="performance-backdrop"></div><article>
-    <svg class="performance-tail" viewBox="0 0 36 32" aria-hidden="true"><path d="M36 2 Q24 16 3 23 Q26 24 36 19"/></svg>
-    <div class="performance-page" aria-live="polite"></div>
-    <footer>
-      <div class="performance-folio"><b data-count></b><i></i><span data-total></span></div>
-      <nav data-overlay-region aria-label="Presentation controls">
-        ${control('back','Back','M15 5l-7 7 7 7')}
-        ${control('pause','Pause','M8 5v14M16 5v14')}
-        ${control('next','Next','M9 5l7 7-7 7')}
-        ${control('end','End presentation','M6 6l12 12M18 6L6 18')}
-      </nav>
-    </footer></article>`;
+  canvas.innerHTML=`<canvas class="performance-canvas" aria-hidden="true"></canvas>
+    <div class="performance-layer">
+      <div class="performance-page" aria-live="polite"></div>
+    </div>
+    <nav class="performance-hud" data-overlay-region aria-label="Presentation controls">
+      <span class="performance-folio"><b data-count></b><span class="performance-sep">/</span><span data-total></span></span>
+      ${control('back','Back','M15 6l-6 6 6 6')}
+      ${control('pause','Pause','M9 6v12M15 6v12')}
+      ${control('next','Next','M9 6l6 6-6 6')}
+      ${control('end','End presentation','M7 7l10 10M17 7L7 17')}
+    </nav>`;
   root.append(canvas);
   const get=(selector:string)=>canvas.querySelector<HTMLElement>(selector)!;
-  const panel=get('article'), content=get('.performance-page');
+  const drawSurface=get('canvas') as HTMLCanvasElement;
+  const layer=get('.performance-layer'), content=get('.performance-page');
   const pause=get('[data-pause]');
   const abort=new win.AbortController();
   let offered:Reply|undefined;
   let view:Rect|undefined, current:Reply|undefined, deck:Page[]=[], index=0, wide=false;
+  let sourceId:string|undefined, following=false;
+  let freeform:CanvasMark[]=[], freeformActive=false, freeformFocus:Point|undefined;
   let placement:Rect|undefined, display='';
   let timer:number|undefined, paused=false, serial=0, energy=0, lastLayout='';
+
+  function areaRect():Rect {
+    return view??{x:0,y:0,width:win.innerWidth,height:win.innerHeight};
+  }
+
+  function renderCanvas() {
+    const area=areaRect();
+    if(!freeform.length && content.dataset.diagram!=='true'){
+      if(drawSurface.width!==1)drawSurface.width=drawSurface.height=1;
+      return;
+    }
+    const dpr=Math.min(win.devicePixelRatio||1,2,Math.sqrt(8300000/(area.width*area.height)));
+    const pw=Math.max(1,Math.round(area.width*dpr));
+    const ph=Math.max(1,Math.round(area.height*dpr));
+    if (drawSurface.width!==pw || drawSurface.height!==ph) {
+      drawSurface.width=pw;
+      drawSurface.height=ph;
+    }
+    let ctx:CanvasRenderingContext2D|null=null;
+    try { ctx=drawSurface.getContext?.('2d') ?? null; } catch { ctx=null; }
+    if (!ctx) return;
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.clearRect(0,0,area.width,area.height);
+    if (freeform.length) paintMarks(ctx,freeform,{x:area.x,y:area.y});
+
+    // When showing an inline arrow diagram on the canvas, draw clean hairline
+    // vector connectors directly onto the transparent screen canvas between nodes.
+    if (current && content.dataset.diagram==='true') {
+      const nodes=Array.from(content.querySelectorAll<HTMLElement>('span[data-step]'));
+      const origin=canvas.getBoundingClientRect();
+      for (let i=0;i+1<nodes.length;i++) {
+        const a=nodes[i].getBoundingClientRect(), b=nodes[i+1].getBoundingClientRect();
+        if (a.width<=0 || b.width<=0) continue;
+        const from={x:a.right-origin.left+14, y:a.top-origin.top+a.height*0.54};
+        const to={x:b.left-origin.left-14, y:b.top-origin.top+b.height*0.54};
+        if (to.x>from.x+8) {
+          drawArrow(ctx,from,to,i%2===0?-8:8,'rgba(125,211,252,0.88)',2);
+        }
+      }
+      const last=nodes.at(-1)?.getBoundingClientRect();
+      if (last && last.width>0) {
+        const y=last.bottom-origin.top+6;
+        ctx.save();
+        ctx.strokeStyle='rgba(125,211,252,0.85)';
+        ctx.lineWidth=2;
+        ctx.lineCap='round';
+        ctx.shadowColor='rgba(125,211,252,0.4)';
+        ctx.shadowBlur=8;
+        ctx.beginPath();
+        ctx.moveTo(last.left-origin.left,y);
+        ctx.lineTo(last.right-origin.left,y);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
   function stop(){
-    if(!current)return;
+    if(!current && !freeformActive)return;
     win.clearTimeout(timer);
     for(const animation of content.getAnimations?.()??[]){
       void animation.finished.catch(()=>undefined);
@@ -118,36 +289,62 @@ export function createPerformance(root:HTMLElement, options:Options) {
     }
     serial++;
     current=undefined;
+    freeform=[];
+    freeformActive=false;
+    sourceId=undefined;following=false;
+    freeformFocus=undefined;
     canvas.hidden=true;
     content.textContent='';
+    delete content.dataset.diagram;
+    delete content.dataset.code;
     deck=[];
     lastLayout='';
     placement=undefined;
+    drawSurface.width=drawSurface.height=1;
     options.cue(null);
     options.changed();
   }
   function valid(){
-    if(!current){
+    if(!current && !freeformActive){
       if(offered){
         const latest=latestReply(options.snapshot());
         if(latest?.id!==offered.id||latest.message!==offered.message||latest.text!==offered.text||options.blocked())offered=undefined;
       }
       return false;
     }
-    const latest=latestReply(options.snapshot());
-    if(doc.hidden||doc.documentElement.dataset.avatarStage||options.blocked()||
-       latest?.id!==current.id||latest.message!==current.message||latest.text!==current.text){
+    if(doc.hidden||doc.documentElement.dataset.avatarStage||options.blocked()){
       stop();return false;
+    }
+    if(freeformActive){
+      const state=options.snapshot();
+      if(state.activity.phase!=='idle'||(state.workspace.activeConversationId??undefined)!==sourceId){stop();return false;}
+    }
+    if(current){
+      const latest=latestReply(options.snapshot());
+      if(latest?.id!==current.id||latest.message!==current.message||latest.text!==current.text){
+        stop();return false;
+      }
     }
     return true;
   }
   function position(){
+    const area=areaRect();
+    if(!finite(area.x,area.y,area.width,area.height)||area.width<180||area.height<100){stop();return;}
+    if(freeformActive && !current){
+      Object.assign(canvas.style,{left:area.x+'px',top:area.y+'px',width:area.width+'px',height:area.height+'px'});
+      layer.hidden=true;
+      renderCanvas();
+      if(freeformFocus && finite(freeformFocus.x,freeformFocus.y)){
+        options.cue({x:freeformFocus.x,y:freeformFocus.y,wide:false,beat:0,energy});
+      }
+      options.changed();
+      return;
+    }
     if(!current)return;
+    layer.hidden=false;
     const actor=options.actor();
-    const area=view??{x:0,y:0,width:win.innerWidth,height:win.innerHeight};
     const screen=[area.x,area.y,area.width,area.height].join('/');
-    // Breathing and pointing change the projected silhouette every frame.
-    // Keep the reading position fixed until the actor would cover the card.
+    // Keep the reading position steady until Avatar would overlap it.
     const stable=placement && actor && screen===display &&
       (actor.x+actor.width<=placement.x || actor.x>=placement.x+placement.width ||
        actor.y+actor.height<=placement.y || actor.y>=placement.y+placement.height);
@@ -160,11 +357,9 @@ export function createPerformance(root:HTMLElement, options:Options) {
     Object.assign(canvas.style,{left:area.x+'px',top:area.y+'px',width:area.width+'px',height:area.height+'px'});
     const side=actor.x+actor.width<=box.x?'left':actor.x>=box.x+box.width?'right':
       actor.y>=box.y+box.height?'bottom':'top';
-    panel.dataset.tail=side;
     const center=box.y+box.height/2;
-    Object.assign(panel.style,{left:(box.x-area.x)+'px',top:(center-area.y)+'px',width:box.width+'px',maxHeight:box.height+'px'});
-    canvas.style.setProperty('--spot-x',(actor.x+actor.width/2-area.x)+'px');
-    canvas.style.setProperty('--spot-y',(actor.y+actor.height*.35-area.y)+'px');
+    Object.assign(layer.style,{left:(box.x-area.x)+'px',top:(center-area.y)+'px',width:box.width+'px',maxHeight:box.height+'px'});
+    renderCanvas();
     options.cue({x:box.x+(side==='left'?0:side==='right'?box.width:box.width*.45),y:center,wide,beat:index,energy});
     options.changed();
   }
@@ -173,16 +368,16 @@ export function createPerformance(root:HTMLElement, options:Options) {
     const ticket=++serial;
     pause.title=paused?'Play':'Pause';
     pause.setAttribute('aria-label',pause.title);
-    pause.innerHTML=icon(paused?'M7 4l12 8-12 8Z':'M8 5v14M16 5v14');
-    if(paused)return;
+    pause.innerHTML=icon(paused?'M8 5l11 7-11 7Z':'M9 6v12M15 6v12');
+    if(paused || !current)return;
     timer=win.setTimeout(()=>{
-      if(ticket!==serial||!valid())return;
+      if(ticket!==serial||!valid()||!current)return;
       if(index+1===deck.length)stop();
       else show(index+1);
     },Math.max(5200,deck[index].text.length*64));
   }
   function show(next:number):void{
-    if(!valid())return;
+    if(!valid()||!current)return;
     index=next;
     const page=deck[index];
     const steps=page.text.split(/\s+(?:->|→)\s+/);
@@ -193,28 +388,21 @@ export function createPerformance(root:HTMLElement, options:Options) {
     if(diagram){
       for(const step of steps){
         const node=doc.createElement('span');
+        node.dataset.step='true';
         node.textContent=step;
-        if(content.childElementCount){
-          const arrow=doc.createElementNS('http://www.w3.org/2000/svg','svg');
-          arrow.setAttribute('viewBox','0 0 62 32');
-          arrow.setAttribute('aria-hidden','true');
-          const stroke=doc.createElementNS(arrow.namespaceURI,'path');
-          stroke.setAttribute('d','M3 23 Q24 4 56 15 M44 4 Q49 10 58 15 L43 24');
-          arrow.append(stroke);
-          content.append(arrow);
-        }
         content.append(node);
       }
     }
     content.dataset.code=String(page.code);
-    get('[data-count]').textContent=String(index+1).padStart(2,'0');
-    get('[data-total]').textContent=String(deck.length).padStart(2,'0');
-    panel.dataset.single=String(deck.length===1);
+    get('[data-count]').textContent=String(index+1);
+    get('[data-total]').textContent=String(deck.length);
+    canvas.dataset.single=String(deck.length===1);
+    canvas.dataset.freeform='false';
     (get('[data-back]') as HTMLButtonElement).disabled=index===0;
     (get('[data-next]') as HTMLButtonElement).disabled=index===deck.length-1;
     position();
     if(!current)return;
-    const initial=wide?(diagram?44:page.code?24:page.text.length<70?40:29):diagram?26:page.code?16:20;
+    const initial=wide?(diagram?40:page.code?22:page.text.length<70?38:28):diagram?26:page.code?16:22;
     content.style.fontSize=initial+'px';
     for(let size=initial-1;size>=13 && (content.scrollHeight>content.clientHeight||content.scrollWidth>content.clientWidth);size--)
       content.style.fontSize=size+'px';
@@ -231,8 +419,9 @@ export function createPerformance(root:HTMLElement, options:Options) {
         }
       }
     }
+    renderCanvas();
     if(energy>.5&&!win.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
-      content.animate?.([{opacity:.4,transform:'translateY(10px)'},{opacity:1,transform:'none'}],{duration:260});
+      content.animate?.([{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:220,easing:'ease-out'});
     schedule();
   }
   get('[data-end]').onclick=stop;
@@ -245,10 +434,60 @@ export function createPerformance(root:HTMLElement, options:Options) {
   doc.addEventListener('visibilitychange',stop,{signal:abort.signal});
   win.addEventListener('resize',stop,{signal:abort.signal});
   return {
-    stop, valid, active:()=>Boolean(current),
-    viewport(rect:Rect){view=rect;if(valid())position();},
+    stop, valid, active:()=>Boolean(current||freeformActive),
+    viewport(rect:Rect){
+      const unchanged=view && rect.x===view.x && rect.y===view.y && rect.width===view.width && rect.height===view.height;
+      view={...rect};
+      if(valid() && !(unchanged && freeformActive && !current))position();
+    },
+    highlight(point:Point){
+      if(current || !finite(point.x,point.y))return false;
+      if(!this.draw([{kind:'ring',...point,radius:22}],{focus:point}))return false;
+      following=true;
+      win.clearTimeout(timer);
+      timer=win.setTimeout(stop,10000);
+      return true;
+    },
+    pointer(point:Point|null){
+      if(!following||!valid())return;
+      if(!point||!finite(point.x,point.y)){stop();return;}
+      if(point.x===freeformFocus?.x&&point.y===freeformFocus.y)return;
+      freeformFocus={...point};
+      freeform=[{kind:'ring',...point,radius:22}];
+      renderCanvas();
+      options.cue({...point,wide:false,beat:0,energy});
+    },
+    /** Draw arbitrary inert marks directly on the borderless screen canvas (layout optional). */
+    draw(marks:CanvasMark[], drawOptions?:{focus?:Point}){
+      if(!marks?.length){this.clear();return false;}
+      if((current||freeformActive)&&!valid())return false;
+      const snapshot=options.snapshot();
+      if(options.blocked()||doc.hidden||doc.documentElement.dataset.avatarStage||snapshot.activity.phase!=='idle')return false;
+      sourceId=snapshot.workspace.activeConversationId??undefined;
+      freeform=Array.isArray(marks)?marks.slice(0,128):[];
+      freeformActive=freeform.length>0;
+      freeformFocus=drawOptions?.focus;
+
+      energy=options.energy();
+      canvas.hidden=false;
+      if(!current){
+        canvas.dataset.wide='true';
+        canvas.dataset.single='true';
+        canvas.dataset.freeform='true';
+        position();
+      } else {
+        renderCanvas();
+      }
+      return current!==undefined||freeformActive;
+    },
+    clear(){
+      freeform=[];
+      freeformFocus=undefined;
+      if(!current){stop();}
+      else {freeformActive=false;renderCanvas();}
+    },
     menu():SettingsMenuItem[] {
-      if(current)return [{id:'stage-end',label:'End presentation',enabled:true}];
+      if(current||freeformActive)return [{id:'stage-end',label:'End presentation',enabled:true}];
       offered=latestReply(options.snapshot());
       if(options.blocked()||!offered)return [];
       return [{id:'stage',label:'Present last reply',enabled:true,items:[

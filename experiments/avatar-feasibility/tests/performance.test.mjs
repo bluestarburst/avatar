@@ -95,3 +95,39 @@ test('reduced motion waits for explicit advance and code indentation survives',t
   assert.equal(root.querySelector('[data-pause]').title,'Play');
   assert.equal(root.querySelector('.performance-page').textContent,'  return 3;');
 });
+
+test('freeform drawing needs no layout and releases marks on clear, takeover or conversation change',t=>{
+  const {stage,state,options,root,cues}=setup(t);
+  options.actor=()=>undefined;
+  const marks=[{kind:'ring',x:80,y:100,radius:24}];
+  assert.ok(stage.draw(marks,{focus:{x:80,y:100}}));
+  assert.equal(root.querySelector('.performance-layer').hidden,true);
+  assert.equal(root.querySelector('canvas').closest('[data-overlay-region]'),null);
+  assert.equal(stage.draw([]),false);
+  assert.equal(stage.active(),false);
+  assert.equal(cues.at(-1),null);
+  assert.ok(stage.draw(marks));
+  state.workspace.activeConversationId='other';
+  assert.equal(stage.valid(),false);
+  state.activity.phase='approval';
+  assert.equal(stage.draw(marks),false);
+  state.activity.phase='idle';
+  assert.ok(stage.draw(marks));
+  options.blocked=()=>true;
+  assert.equal(stage.valid(),false);
+});
+
+test('pointer highlighting is explicit, temporary, and cannot restart from cursor events',t=>{
+  const {stage,win,cues}=setup(t);
+  let expire;
+  win.setTimeout=(fn,delay)=>{assert.equal(delay,10000);expire=fn;return 42;};
+  stage.pointer({x:10,y:25});
+  assert.equal(cues.length,0);
+  assert.ok(stage.highlight({x:10,y:25}));
+  stage.pointer({x:99,y:15});
+  assert.equal(cues.at(-1).x,99);
+  expire();
+  stage.pointer({x:120,y:80});
+  assert.equal(cues.at(-1),null);
+  assert.equal(stage.active(),false);
+});

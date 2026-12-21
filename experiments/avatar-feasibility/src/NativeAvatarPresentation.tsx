@@ -134,19 +134,25 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
     stage.current=performanceStage;
     const checkPerformance=()=>performanceStage.valid();
     root.addEventListener('avatar-snapshot',checkPerformance);
+    let pointer: {x:number;y:number}|null=null;
     let quiet=false,systemQuiet=false;
     const settings=mountAvatarSettings(root,{
       geometry:()=>surface.current?.geometry(),
       read:async()=>{
         if(!current)throw new Error('Overlay unavailable.');
         const items=await current.settingsMenu();
-        return [...performanceStage.menu(),{id:'stage-quiet',label:'Quiet movement',checked:quiet,enabled:true},...items.filter(item=>!item.id.startsWith('layout-confirm-') || layoutAllowed())];
+        return [...performanceStage.menu(),...(pointer && !performanceStage.active() && layoutAllowed()
+          ? [{id:'stage-pointer',label:'Highlight pointer for 10 seconds',enabled:true}] : []),{id:'stage-quiet',label:'Quiet movement',checked:quiet,enabled:true},...items.filter(item=>!item.id.startsWith('layout-confirm-') || layoutAllowed())];
       },
       action:async id=>{
         if(id==='stage-quiet'){
           quiet=!quiet;
           if(quiet)performanceStage.stop();
           surface.current?.setQuiet(quiet||systemQuiet);
+          return;
+        }
+        if(id==='stage-pointer'){
+          if(!pointer||!layoutAllowed()||!performanceStage.highlight(pointer))accessibleError('Pointer unavailable.');
           return;
         }
         if(id==='stage-end')return performanceStage.stop();
@@ -216,7 +222,7 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
           }
           if(systemQuiet||value.dismissPerformance||value.panelPosition?.dragging)performanceStage.stop();
         }
-        const kind=typeof value==='number'?value:value.kind;surface.current?.setPointingTarget(connectedNow.current&&!desktopPending.current&&!goalPending.current&&!stopRequest.current&&currentGoal.current?.state!=='paused'&&desktop.current?.holder!=='human'&&typeof value!=='number'&&value.guidance?.schemaVersion===1&&Boolean(value.guidance.runID && value.guidance.ownerEpoch)&&value.guidance.status==='active'&&Number.isFinite(value.guidance.point?.x)&&Number.isFinite(value.guidance.point?.y)&&belongsToGoal(value.guidance)?value.guidance.point??null:null);updateGuidance(typeof value!=='number'?value.guidance??null:null,typeof value!=='number'?value.visibleViewport:undefined);if(typeof value!=='number'){surface.current?.setSupportSurface(value.supportSurface??null);root.dataset.nativeCursor='true';if(value.spaceTransitions!==undefined)root.dataset.spaceTransitions=String(value.spaceTransitions);if(requestedSceneRevision===sceneRevision&&value.visibleViewport){if(value.panelPosition)surface.current?.setScene({visibleViewport:value.visibleViewport,panelPosition:value.panelPosition});else surface.current?.setViewport(value.visibleViewport);settings.setViewport(value.visibleViewport);}if(value.pointerClick){settings.setPointerClick(value.pointerClick);surface.current?.setPointerClick(value.pointerClick);}if(value.avatarContextClick)settings.setContextClick(value.avatarContextClick);if(requestedSceneRevision===sceneRevision&&value.panelPosition&&!value.visibleViewport)surface.current?.setPanelPosition(value.panelPosition);if(value.avatarClicks!==undefined)surface.current?.setAvatarClicks(value.avatarClicks,value.avatarDoubleClicks,value.avatarSingleClicks);surface.current?.setCursor(value.cursor);settings.setCursor(value.cursor);}surface.current?.setPlacement(kind);root.dataset.placement=String(kind);document.body.dataset.placement=String(kind);}).catch(()=>{trace('placement.rejected',{request,surface:requestedSerial});if(alive&&requestedSurface===surface.current&&request>lastPlacementReply){lastPlacementReply=request;surface.current?.setPointingTarget(null);}});}
+        const kind=typeof value==='number'?value:value.kind;surface.current?.setPointingTarget(connectedNow.current&&!desktopPending.current&&!goalPending.current&&!stopRequest.current&&currentGoal.current?.state!=='paused'&&desktop.current?.holder!=='human'&&typeof value!=='number'&&value.guidance?.schemaVersion===1&&Boolean(value.guidance.runID && value.guidance.ownerEpoch)&&value.guidance.status==='active'&&Number.isFinite(value.guidance.point?.x)&&Number.isFinite(value.guidance.point?.y)&&belongsToGoal(value.guidance)?value.guidance.point??null:null);updateGuidance(typeof value!=='number'?value.guidance??null:null,typeof value!=='number'?value.visibleViewport:undefined);if(typeof value!=='number'){surface.current?.setSupportSurface(value.supportSurface??null);root.dataset.nativeCursor='true';if(value.spaceTransitions!==undefined)root.dataset.spaceTransitions=String(value.spaceTransitions);if(requestedSceneRevision===sceneRevision&&value.visibleViewport){if(value.panelPosition)surface.current?.setScene({visibleViewport:value.visibleViewport,panelPosition:value.panelPosition});else surface.current?.setViewport(value.visibleViewport);settings.setViewport(value.visibleViewport);}if(value.pointerClick){settings.setPointerClick(value.pointerClick);surface.current?.setPointerClick(value.pointerClick);}if(value.avatarContextClick)settings.setContextClick(value.avatarContextClick);if(requestedSceneRevision===sceneRevision&&value.panelPosition&&!value.visibleViewport)surface.current?.setPanelPosition(value.panelPosition);if(value.avatarClicks!==undefined)surface.current?.setAvatarClicks(value.avatarClicks,value.avatarDoubleClicks,value.avatarSingleClicks);surface.current?.setCursor(value.cursor);settings.setCursor(value.cursor);pointer=value.cursor;performanceStage.pointer(pointer);}surface.current?.setPlacement(kind);root.dataset.placement=String(kind);document.body.dataset.placement=String(kind);}).catch(()=>{trace('placement.rejected',{request,surface:requestedSerial});if(alive&&requestedSurface===surface.current&&request>lastPlacementReply){lastPlacementReply=request;surface.current?.setPointingTarget(null);}});}
       const owner=current;
       void owner.setRegions(rectangles,{width:innerWidth,height:innerHeight}).then(()=>{
         if(!alive||lease.current!==owner)return;
