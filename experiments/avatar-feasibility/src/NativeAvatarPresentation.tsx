@@ -1,3 +1,5 @@
+import {createPerformance} from './performance.js';
+import {personality} from './personality.js';
 import type {RenderAvatarApproval} from './avatarApproval.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AssistantPresentation } from '@assistant/core/presentation';
@@ -25,6 +27,8 @@ type SubscribeToMotion=(handler:(request:AvatarMotionRequest)=>unknown)=>Promise
 export function NativeAvatarPresentation({presentation,overlay,createRenderer,connected=true,subscribeToMenu,subscribeToSpeech,subscribeToMotion,readCursor,navigation,externalApproval=false,renderApproval,renderGuidanceControls,renderReports,renderMarkdown}: {presentation:AssistantPresentation;overlay:NativeOverlay;createRenderer?:typeof mountAvatarRenderer;connected?:boolean;subscribeToMenu?:SubscribeToMenu;subscribeToSpeech?:SubscribeToSpeech;subscribeToMotion?:SubscribeToMotion;readCursor?:()=>Promise<{x:number;y:number}>;navigation?:AvatarNavigation;externalApproval?:boolean;renderApproval?:RenderAvatarApproval;renderGuidanceControls?:(props:GuidanceControlProps)=>ReactNode;renderReports?:RenderAvatarReports;renderMarkdown?:RenderAvatarMarkdown}) {
   const container=useRef<HTMLDivElement>(null);
   const surface=useRef<AvatarSurface|null>(null);
+  const connectedNow=useRef(connected);connectedNow.current=connected;
+  const stage=useRef<ReturnType<typeof createPerformance>|null>(null);
   const controls=useRef<HTMLDivElement>(null);
   const lease=useRef<NativeOverlayLease|undefined>(undefined);
   const currentGuidance=useRef<NativeGuidanceState|null>(null);
@@ -97,6 +101,7 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
     if(currentGoal.current?.goalID){onGoalControl('stop');return;}
     const actual=currentGuidance.current,key=guidanceKey(actual),owner=lease.current;
     if(!actual?.runID||!key||!owner||stopRequest.current===key)return;
+    surface.current?.setPointingTarget(null);
     stopRequest.current=key;setStopState({key,pending:true,feedback:'Requesting stop…'});
     void owner.stopGuidance(actual.runID,actual.ownerEpoch).then(()=>{
       if(guidanceKey(currentGuidance.current)===key)setStopState({key,pending:true,feedback:'Stop requested; waiting for Hermes.'});
@@ -113,10 +118,49 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
     let regionSendHint:{node:HTMLButtonElement;title:string}|undefined;
     const surfaceSerial=()=>Number(root.querySelector<HTMLElement>('[data-avatar-surface-serial]')?.dataset.avatarSurfaceSerial??0);
     const trace=(event:string,fields:Record<string,string|number|boolean|null>)=>recordAvatarClickTrace(root.ownerDocument.defaultView,event,fields);
+    const layoutAllowed=()=>Boolean(connectedNow.current && current?.supported && !desktopPending.current &&
+      !goalPending.current && !currentGoal.current && !currentGuidance.current &&
+      !desktop.current?.holder && presentation.getSnapshot().activity.phase==='idle');
+    const performanceStage=createPerformance(root,{
+      snapshot:()=>presentation.getSnapshot(),
+      actor:()=>surface.current?.geometry()?.hit,
+      blocked:()=>Boolean(systemQuiet || !alive || !connectedNow.current || !current?.supported || currentGuidance.current || currentGoal.current ||
+        desktopPending.current || goalPending.current || desktop.current?.holder==='human' ||
+        root.dataset.dragging || root.querySelector('[data-approval-review]:not([hidden]),[data-approval-panel]:not([hidden]),.avatar-model-prompt')),
+      cue:cue=>surface.current?.setPerformance(cue),
+      energy:()=>quiet?0:personality.expressiveness,
+      changed:()=>publish(true),
+    });
+    stage.current=performanceStage;
+    const checkPerformance=()=>performanceStage.valid();
+    root.addEventListener('avatar-snapshot',checkPerformance);
+    let quiet=false,systemQuiet=false;
     const settings=mountAvatarSettings(root,{
       geometry:()=>surface.current?.geometry(),
-      read:()=>current?.settingsMenu()??Promise.reject(new Error('Overlay unavailable.')),
-      action:id=>current?.settingsAction(id)??Promise.reject(new Error('Overlay unavailable.')),
+      read:async()=>{
+        if(!current)throw new Error('Overlay unavailable.');
+        const items=await current.settingsMenu();
+        return [...performanceStage.menu(),{id:'stage-quiet',label:'Quiet movement',checked:quiet,enabled:true},...items.filter(item=>!item.id.startsWith('layout-confirm-') || layoutAllowed())];
+      },
+      action:async id=>{
+        if(id==='stage-quiet'){
+          quiet=!quiet;
+          if(quiet)performanceStage.stop();
+          surface.current?.setQuiet(quiet||systemQuiet);
+          return;
+        }
+        if(id==='stage-end')return performanceStage.stop();
+        if(id==='stage-card'||id==='stage-wide'){
+          if(!performanceStage.start(id==='stage-wide'))accessibleError('Reply changed or insufficient space. Open chat to read it.');
+          return;
+        }
+        if(!current)throw new Error('Overlay unavailable.');
+        if(id.startsWith('layout-confirm-')){
+          performanceStage.stop();
+          if(!layoutAllowed())throw new Error('Desktop is busy.');
+        }
+        await current.settingsAction(id);
+      },
       error:accessibleError,
     });
     let drag:{id:number;x:number;y:number;node:HTMLElement}|undefined;
@@ -132,7 +176,7 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
       const geometry=surface.current?.geometry();if(!geometry)return;const box=geometry.hit;
       trace('drag.pointerdown',{surface:surfaceSerial(),x:event.clientX,y:event.clientY,hitX:box.x,hitY:box.y,hitWidth:box.width,hitHeight:box.height});
       if(event.clientX<box.x||event.clientX>box.x+box.width||event.clientY<box.y||event.clientY>box.y+box.height)return;
-      event.preventDefault();const node=event.target;node.setPointerCapture(event.pointerId);drag={id:event.pointerId,x:event.screenX,y:event.screenY,node};root.dataset.dragging='true';
+      performanceStage.stop();event.preventDefault();const node=event.target;node.setPointerCapture(event.pointerId);drag={id:event.pointerId,x:event.screenX,y:event.screenY,node};root.dataset.dragging='true';
     };
     const pointerMove=(event:PointerEvent)=>{if(drag){event.preventDefault();accumulate(event);}};
     const pointerEnd=(event:PointerEvent)=>{if(!drag||event.pointerId!==drag.id)return;accumulate(event);if(drag.node.hasPointerCapture(event.pointerId))drag.node.releasePointerCapture(event.pointerId);drag=undefined;delete root.dataset.dragging;};
@@ -148,6 +192,8 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
         currentGuidance.current=next;
         if(previous?.commandID!==next?.commandID||previous?.instruction!==next?.instruction||previous?.status!==next?.status)setGuidance(next);
       }
+      if(next)performanceStage.stop();
+      if(viewport)performanceStage.viewport(viewport);
       if(changed)readGoal();
       if((!next&&desktop.current?.holder!=='human'&&!currentGoal.current?.goalID)||!controls.current)return;
       const scale=avatarUiScale(root),bounds=unscaleRect(viewport??{x:0,y:0,width:innerWidth,height:innerHeight},scale);
@@ -162,7 +208,15 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
         .filter(node=>!node.closest('[hidden],[aria-hidden="true"]')&&node.getClientRects().length>0)
         .map(node=>{const r=node.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height};});
       const geometry=surface.current?.geometry();if(geometry && !document.documentElement.dataset.avatarStage)rectangles.push(geometry.hit);
-      if(uiOnly!==true&&geometry&&current.placement){const request=++placementRequest,requestedSurface=surface.current,requestedSerial=surfaceSerial(),requestedSceneRevision=sceneRevision;trace('placement.request',{request,surface:requestedSerial,hitX:geometry.hit.x,hitY:geometry.hit.y,hitWidth:geometry.hit.width,hitHeight:geometry.hit.height});void current.placement(geometry).then(value=>{trace('placement.reply',{request,surface:requestedSerial,currentSurface:surfaceSerial(),sameSurface:requestedSurface===surface.current,alive,count:typeof value==='number'?null:value.avatarClicks??null,doubleClicks:typeof value==='number'?null:value.avatarDoubleClicks??null,singleClicks:typeof value==='number'?null:value.avatarSingleClicks??null,cursorX:typeof value==='number'?null:value.cursor?.x??null,cursorY:typeof value==='number'?null:value.cursor?.y??null});if(!alive||requestedSurface!==surface.current||request<=lastPlacementReply)return;lastPlacementReply=request;const kind=typeof value==='number'?value:value.kind;surface.current?.setPointingTarget(!desktopPending.current&&!goalPending.current&&currentGoal.current?.state!=='paused'&&desktop.current?.holder!=='human'&&typeof value!=='number'&&value.guidance?.status==='active'&&belongsToGoal(value.guidance)?value.guidance.point??null:null);updateGuidance(typeof value!=='number'?value.guidance??null:null,typeof value!=='number'?value.visibleViewport:undefined);if(typeof value!=='number'){surface.current?.setSupportSurface(value.supportSurface??null);root.dataset.nativeCursor='true';if(value.spaceTransitions!==undefined)root.dataset.spaceTransitions=String(value.spaceTransitions);if(requestedSceneRevision===sceneRevision&&value.visibleViewport){if(value.panelPosition)surface.current?.setScene({visibleViewport:value.visibleViewport,panelPosition:value.panelPosition});else surface.current?.setViewport(value.visibleViewport);settings.setViewport(value.visibleViewport);}if(value.pointerClick){settings.setPointerClick(value.pointerClick);surface.current?.setPointerClick(value.pointerClick);}if(value.avatarContextClick)settings.setContextClick(value.avatarContextClick);if(requestedSceneRevision===sceneRevision&&value.panelPosition&&!value.visibleViewport)surface.current?.setPanelPosition(value.panelPosition);if(value.avatarClicks!==undefined)surface.current?.setAvatarClicks(value.avatarClicks,value.avatarDoubleClicks,value.avatarSingleClicks);surface.current?.setCursor(value.cursor);settings.setCursor(value.cursor);}surface.current?.setPlacement(kind);root.dataset.placement=String(kind);document.body.dataset.placement=String(kind);}).catch(()=>{trace('placement.rejected',{request,surface:requestedSerial});if(alive&&requestedSurface===surface.current&&request>lastPlacementReply){lastPlacementReply=request;surface.current?.setPointingTarget(null);}});}
+      if(uiOnly!==true&&geometry&&current.placement){const request=++placementRequest,requestedSurface=surface.current,requestedSerial=surfaceSerial(),requestedSceneRevision=sceneRevision;trace('placement.request',{request,surface:requestedSerial,hitX:geometry.hit.x,hitY:geometry.hit.y,hitWidth:geometry.hit.width,hitHeight:geometry.hit.height});void current.placement(geometry,performanceStage.active()).then(value=>{trace('placement.reply',{request,surface:requestedSerial,currentSurface:surfaceSerial(),sameSurface:requestedSurface===surface.current,alive,count:typeof value==='number'?null:value.avatarClicks??null,doubleClicks:typeof value==='number'?null:value.avatarDoubleClicks??null,singleClicks:typeof value==='number'?null:value.avatarSingleClicks??null,cursorX:typeof value==='number'?null:value.cursor?.x??null,cursorY:typeof value==='number'?null:value.cursor?.y??null});if(!alive||requestedSurface!==surface.current||request<=lastPlacementReply)return;lastPlacementReply=request;
+        if(typeof value!=='number'){
+          if(systemQuiet!==Boolean(value.systemQuiet)){
+            systemQuiet=Boolean(value.systemQuiet);
+            surface.current?.setQuiet(quiet||systemQuiet);
+          }
+          if(systemQuiet||value.dismissPerformance||value.panelPosition?.dragging)performanceStage.stop();
+        }
+        const kind=typeof value==='number'?value:value.kind;surface.current?.setPointingTarget(connectedNow.current&&!desktopPending.current&&!goalPending.current&&!stopRequest.current&&currentGoal.current?.state!=='paused'&&desktop.current?.holder!=='human'&&typeof value!=='number'&&value.guidance?.schemaVersion===1&&Boolean(value.guidance.runID && value.guidance.ownerEpoch)&&value.guidance.status==='active'&&Number.isFinite(value.guidance.point?.x)&&Number.isFinite(value.guidance.point?.y)&&belongsToGoal(value.guidance)?value.guidance.point??null:null);updateGuidance(typeof value!=='number'?value.guidance??null:null,typeof value!=='number'?value.visibleViewport:undefined);if(typeof value!=='number'){surface.current?.setSupportSurface(value.supportSurface??null);root.dataset.nativeCursor='true';if(value.spaceTransitions!==undefined)root.dataset.spaceTransitions=String(value.spaceTransitions);if(requestedSceneRevision===sceneRevision&&value.visibleViewport){if(value.panelPosition)surface.current?.setScene({visibleViewport:value.visibleViewport,panelPosition:value.panelPosition});else surface.current?.setViewport(value.visibleViewport);settings.setViewport(value.visibleViewport);}if(value.pointerClick){settings.setPointerClick(value.pointerClick);surface.current?.setPointerClick(value.pointerClick);}if(value.avatarContextClick)settings.setContextClick(value.avatarContextClick);if(requestedSceneRevision===sceneRevision&&value.panelPosition&&!value.visibleViewport)surface.current?.setPanelPosition(value.panelPosition);if(value.avatarClicks!==undefined)surface.current?.setAvatarClicks(value.avatarClicks,value.avatarDoubleClicks,value.avatarSingleClicks);surface.current?.setCursor(value.cursor);settings.setCursor(value.cursor);}surface.current?.setPlacement(kind);root.dataset.placement=String(kind);document.body.dataset.placement=String(kind);}).catch(()=>{trace('placement.rejected',{request,surface:requestedSerial});if(alive&&requestedSurface===surface.current&&request>lastPlacementReply){lastPlacementReply=request;surface.current?.setPointingTarget(null);}});}
       const owner=current;
       void owner.setRegions(rectangles,{width:innerWidth,height:innerHeight}).then(()=>{
         if(!alive||lease.current!==owner)return;
@@ -191,7 +245,8 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
       if(!alive||!current?.supported||!Number.isSafeInteger(scene?.revision)||scene.revision<=sceneRevision||!box||!position||
         ![box.x,box.y,box.width,box.height,position.x,position.y].every(Number.isFinite)||box.width<=0||box.height<=0||typeof position.dragging!=='boolean')return;
       sceneRevision=scene.revision;
-      surface.current?.setScene(scene);settings.setViewport(box);publishUi();
+      if(position?.dragging)performanceStage.stop();
+      surface.current?.setScene(scene);performanceStage.viewport(box);settings.setViewport(box);publishUi();
     };
     root.ownerDocument.addEventListener('avatar-native-scene',nativeScene);
     const geometryTimer=window.setInterval(publish,250);
@@ -233,8 +288,9 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
           .finally(()=>{resizing=false;if(alive)publish();});
       }else publish();
     });
-    return()=>{alive=false;lease.current=undefined;currentGuidance.current=null;stopRequest.current=null;desktop.current=null;desktopCall.current++;desktopPending.current=false;currentGoal.current=null;selectedRun.current=null;goalCall.current++;goalPending.current=false;inspectGoal.current=()=>{};surface.current?.setPointingTarget(null);settings.dispose();window.clearInterval(geometryTimer);window.clearInterval(desktopTimer);cancelAnimationFrame(dragFrame);root.removeEventListener('transitionend',publishUi);root.ownerDocument.removeEventListener('avatar-ui-layout',publishUi);root.ownerDocument.removeEventListener('avatar-scene-layout',headScene);root.ownerDocument.removeEventListener('avatar-native-scene',nativeScene);root.removeEventListener('pointerdown',pointerDown);root.removeEventListener('pointermove',pointerMove);root.removeEventListener('pointerup',pointerEnd);root.removeEventListener('pointercancel',pointerEnd);if(drag&&drag.node.hasPointerCapture(drag.id))drag.node.releasePointerCapture(drag.id);size.disconnect();mutations.disconnect();cancelAnimationFrame(frame);window.removeEventListener('resize',publish);document.body.removeAttribute('data-avatar-overlay');void current?.release().catch(()=>undefined);};
-  },[overlay]);
+    return()=>{alive=false;lease.current=undefined;currentGuidance.current=null;stopRequest.current=null;desktop.current=null;desktopCall.current++;desktopPending.current=false;currentGoal.current=null;selectedRun.current=null;goalCall.current++;goalPending.current=false;inspectGoal.current=()=>{};surface.current?.setPointingTarget(null);root.removeEventListener('avatar-snapshot',checkPerformance);stage.current=null;performanceStage.dispose();settings.dispose();window.clearInterval(geometryTimer);window.clearInterval(desktopTimer);cancelAnimationFrame(dragFrame);root.removeEventListener('transitionend',publishUi);root.ownerDocument.removeEventListener('avatar-ui-layout',publishUi);root.ownerDocument.removeEventListener('avatar-scene-layout',headScene);root.ownerDocument.removeEventListener('avatar-native-scene',nativeScene);root.removeEventListener('pointerdown',pointerDown);root.removeEventListener('pointermove',pointerMove);root.removeEventListener('pointerup',pointerEnd);root.removeEventListener('pointercancel',pointerEnd);if(drag&&drag.node.hasPointerCapture(drag.id))drag.node.releasePointerCapture(drag.id);size.disconnect();mutations.disconnect();cancelAnimationFrame(frame);window.removeEventListener('resize',publish);document.body.removeAttribute('data-avatar-overlay');void current?.release().catch(()=>undefined);};
+  },[overlay,presentation]);
+  useEffect(()=>{if(!connected)stage.current?.stop();},[connected]);
   useEffect(()=>{
     if(!subscribeToSpeech)return;
     let alive=true,stop:(()=>void)|undefined;
@@ -247,7 +303,8 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
     void subscribeToMotion(request=>{
       const current=surface.current;
       if(!current)throw new Error('The avatar is still loading.');
-      if(request.kind==='stop'){current.stopMotion();return {stopped:true};}
+      if(request.kind==='stop'){stage.current?.stop();current.stopMotion();return {stopped:true};}
+      stage.current?.stop();
       if(request.kind==='background'){
         window.clearTimeout(backgroundTimer);
         const work=request.work==='explore'||request.work==='research'?request.work:null;
@@ -272,7 +329,7 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
     void subscribeToMenu(action=>{
       if(!alive)return;
       if(action.startsWith('animation-selected:')){const kind=action.slice(19);if((TRAY_SLOTS as readonly string[]).includes(kind))void loadAnimation(kind as TraySlot).catch(error=>{const send=rootSend();if(send)send.title=String(error);});}
-      if(action==='wave')surface.current?.wave();
+      if(action==='wave'){stage.current?.stop();surface.current?.wave();}
       if(action==='model-selected')void loadSelected().catch(error=>{const send=container.current?.querySelector<HTMLButtonElement>('[data-send]');if(send)send.title=error instanceof Error?error.message:'Selected model could not load.';});
     }).then(stop=>{if(alive)unsubscribe=stop;else stop();});
     return()=>{alive=false;unsubscribe?.();};

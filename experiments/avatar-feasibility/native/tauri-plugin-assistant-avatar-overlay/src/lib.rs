@@ -9,6 +9,8 @@ mod guidance_goal;
 mod placement;
 #[cfg(windows)]
 mod win32;
+#[cfg(windows)]
+mod window_layout;
 pub use guidance_execution::GuidanceExecution;
 use window_target::caller_label;
 use serde::{Deserialize, Serialize};
@@ -441,7 +443,7 @@ async fn read_selected_model(window: WebviewWindow, state: tauri::State<'_, tray
     Ok(tauri::ipc::Response::new(bytes))
 }
 #[tauri::command]
-async fn placement(window:WebviewWindow,state:tauri::State<'_,OverlayState>,geometry:Option<serde_json::Value>)->Result<serde_json::Value,String>{
+async fn placement(window:WebviewWindow,state:tauri::State<'_,OverlayState>,geometry:Option<serde_json::Value>,presenting:Option<bool>)->Result<serde_json::Value,String>{
     caller(&window)?;let state=state.inner().clone();
     let json=geometry.map(|value|serde_json::to_string(&value)).transpose().map_err(|e|e.to_string())?;
     if json.as_ref().is_some_and(|v|v.len()>2048){return Err("Geometry payload exceeds 2 KiB.".into())}
@@ -474,11 +476,17 @@ async fn placement(window:WebviewWindow,state:tauri::State<'_,OverlayState>,geom
         }
         #[cfg(target_os="windows")] {
             let geometry=json.map(|text|serde_json::from_str::<placement::Geometry>(&text)).transpose().map_err(|_|"Native geometry validation failed.")?;
+            use windows_sys::Win32::UI::{Shell::{QUNS_ACCEPTS_NOTIFICATIONS,SHQueryUserNotificationState},Input::KeyboardAndMouse::{GetAsyncKeyState,VK_ESCAPE}};
+            let mut notifications=0;
+            let quiet=unsafe { SHQueryUserNotificationState(&mut notifications) } != 0
+                || notifications != QUNS_ACCEPTS_NOTIFICATIONS;
+            // The overlay is nonactivating. Check only Escape during an active performance.
+            let dismiss=presenting==Some(true) && unsafe { GetAsyncKeyState(VK_ESCAPE as i32) } < 0;
             let (reply,kind)=win32::overlay(&state.1)?.placement(geometry)?;
             let rect=|r:&placement::Rect|serde_json::json!({"x":r.x,"y":r.y,"width":r.width,"height":r.height});
             Ok(serde_json::json!({
                 "supportSurface":reply.support_surface.map(|(r,radius)|serde_json::json!({"x":r.x,"y":r.y,"width":r.width,"height":r.height,"cornerRadius":radius})),
-                "kind":kind,"spaceTransitions":0,
+                "kind":kind,"spaceTransitions":0,"systemQuiet":quiet,"dismissPerformance":dismiss,
                 "avatarClicks":reply.avatar_clicks,"avatarDoubleClicks":reply.avatar_double_clicks,"avatarSingleClicks":reply.avatar_single_clicks,
                 "panelPosition":{"x":reply.position.x,"y":reply.position.y,"dragging":reply.dragging},
                 "avatarContextClick":{"revision":reply.context_click.0,"x":reply.context_click.1.x,"y":reply.context_click.1.y},
@@ -502,12 +510,23 @@ async fn read_selected_animation(window:WebviewWindow,state:tauri::State<'_,tray
 #[tauri::command]
 async fn settings_menu(window:WebviewWindow)->Result<Vec<tray::SettingsMenuItem>,String>{
     caller(&window)?;
-    on_main(window,|window| tray::settings_menu(window.app_handle())).await
+    on_main(window,|window| {
+        let items = tray::settings_menu(window.app_handle())?;
+        #[cfg(windows)]
+        let items = tray::with_window_layout(items);
+        Ok(items)
+    }).await
 }
 #[tauri::command]
 async fn settings_action(window:WebviewWindow,id:String)->Result<(),String>{
     caller(&window)?;
-    on_main(window,move |window| tray::settings_action(window.app_handle(),&id)).await
+    on_main(window,move |window| {
+        #[cfg(windows)]
+        if id.starts_with("layout-confirm-") {
+            return window_layout::confirm(&id);
+        }
+        tray::settings_action(window.app_handle(),&id)
+    }).await
 }
 #[tauri::command]
 async fn stop_guidance(window: WebviewWindow, run_id: String, owner_epoch: String) -> Result<serde_json::Value, String> {

@@ -703,6 +703,26 @@ To retire or rename a profile:
   pointing reserve the arms ahead of incidental contact. Explicit motions,
   dragging, sleep and reduced motion suppress these gesture layers.
   Reduced motion also clears pending IK weights.
+- **Present last reply.** The desktop overlay's local menu offers the active
+  conversation's latest completed assistant message while idle. Choose a card
+  or explicitly use the display for this presentation. The stage paginates
+  an excerpt into inert text, code and short arrow diagrams. It never fetches
+  assets or invokes speech, inference, tools or navigation. The renderer
+  receives only a point, beat index, energy and display mode. It can follow
+  already playing audio. Only real guidance can supply a native walking goal.
+  Only the presentation controls add input regions. End or Escape discards
+  the cards. Conversation changes, approvals, guidance and loss of space
+  interrupt playback. Reduced motion starts paused. Quiet movement is a
+  session preference. Windows also uses the shell notification state and
+  checks Escape during presentations because the overlay does not take focus.
+- **Window centering (Windows).** Only the local overlay settings command
+  offers a short-lived operation on the foreground window. The native menu
+  captures identity and bounds, asks for confirmation with No selected,
+  rechecks before moving, then verifies the observed position. Undo requires
+  a new confirmation within five minutes and matching foreground window,
+  geometry and work area. No window handle, coordinates or title pass through
+  the stage. This operation is absent from the agent settings dispatcher.
+  Existing Hermes computer use, Fabric and remote approvals run independently.
 - **Avatar motion scripts.** Gestures and activities are keyframed JSON
   scripts (`motionScript.mjs` format, built-ins in `motionLibrary.mjs`) played
   by `motionLayer.ts` after liveliness and before pointing and gaze. Bone

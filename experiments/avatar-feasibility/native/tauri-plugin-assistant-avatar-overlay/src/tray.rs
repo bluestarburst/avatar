@@ -216,6 +216,17 @@ pub struct SettingsMenuItem {
     #[serde(skip_serializing_if="Option::is_none")]
     checked: Option<bool>,
 }
+// Only the local overlay menu receives a one-use layout offer. It is
+// deliberately absent from settings_action_from_app and the agent tools.
+#[cfg(windows)]
+pub fn with_window_layout(mut items: Vec<SettingsMenuItem>) -> Vec<SettingsMenuItem> {
+    if let Some((id, label)) = super::window_layout::offer() {
+        items.push(SettingsMenuItem {
+            id, label: label.into(), enabled: true, items: None, checked: None,
+        });
+    }
+    items
+}
 fn project_menu(items: Vec<MenuItemKind<Wry>>) -> Result<Vec<SettingsMenuItem>, String> {
     items.into_iter().map(|item| match item {
         MenuItemKind::MenuItem(item) => Ok(SettingsMenuItem {id:item.id().as_ref().to_owned(),label:item.text().map_err(|e|e.to_string())?,enabled:item.is_enabled().map_err(|e|e.to_string())?,items:None,checked:None}),

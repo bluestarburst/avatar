@@ -255,17 +255,20 @@ export const STANDING_FLOURISHES=[['stretch',3],['hum',3],['sip',2],['phone',2],
 export const SEATED_FLOURISHES=[['read',3],['sip',3],['phone',2],['think',1]];
 
 export function createFlourishes(random=Math.random){
-  let next=null,last='';
+  let next=null,last='',unanswered=0;
   return {
-    reset(){next=null;},
+    reset(){next=null;unanswered=0;},
+    dismiss(elapsed){next=elapsed+600;unanswered=4;},
     /** A flourish name when one is due; `energy` 0..1 scales how often. */
-    pick(elapsed,{seated,energy,sleepy}){
-      if(energy<=0){next=null;return null;}
+    pick(elapsed,{seated,energy,sleepy,expressive=false}){
+      if(energy<=0)return null;
       if(next===null){next=elapsed+(25+30*random())/Math.max(.25,energy);return null;}
       if(elapsed<next)return null;
-      next=elapsed+(35+50*random())/Math.max(.25,energy);
+      // Quiet idle play becomes rarer when the person leaves Avatar alone.
+      if(!expressive)unanswered=Math.min(4,unanswered+1);
+      next=elapsed+(35+50*random())*(expressive?1:1+unanswered)/Math.max(.25,energy);
       if(sleepy&&!seated){last='yawn';return 'yawn';}
-      const table=(seated?SEATED_FLOURISHES:STANDING_FLOURISHES).filter(([name])=>name!==last);
+      const table=(seated?SEATED_FLOURISHES:STANDING_FLOURISHES).filter(([name])=>name!==last&&(expressive||!['levitate','pushups','clap','hum'].includes(name)));
       const total=table.reduce((sum,[,w])=>sum+w,0);
       let roll=random()*total;
       for(const [name,w] of table){roll-=w;if(roll<=0){last=name;return name;}}

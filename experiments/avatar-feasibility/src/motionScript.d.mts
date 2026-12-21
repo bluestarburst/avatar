@@ -40,5 +40,6 @@ export const STANDING_FLOURISHES: Array<[string, number]>;
 export const SEATED_FLOURISHES: Array<[string, number]>;
 export function createFlourishes(random?: () => number): {
   reset(): void;
-  pick(elapsed: number, state: { seated: boolean; energy: number; sleepy: boolean }): string | null;
+  dismiss(elapsed:number): void;
+  pick(elapsed: number, state: { expressive?:boolean; seated: boolean; energy: number; sleepy: boolean }): string | null;
 };

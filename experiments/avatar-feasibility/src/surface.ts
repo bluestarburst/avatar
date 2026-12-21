@@ -101,6 +101,7 @@ export function mountAvatarSurface(
   function render() {
     if (!alive) return;
     const snapshot = presentation.getSnapshot();
+    root.dispatchEvent(new view.Event('avatar-snapshot',{bubbles:true}));
     if (snapshot.contractVersion !== 1) throw new Error('Unsupported Assistant presentation version.');
     const id = snapshot.workspace.activeConversationId ?? snapshot.activity.conversationId;
     const projection = id ? snapshot.workspace.projections?.[id] : undefined;
@@ -196,6 +197,8 @@ export function mountAvatarSurface(
   return {
     setCanSend(value:boolean) {if(!alive)return;canSend=value;updateReadiness();},
     wave: () => renderer.wave(),
+    setQuiet:(value:boolean)=>renderer.setQuiet?.(value),
+    setPerformance:(cue:import('./performance.js').StageCue|null)=>renderer.setPerformance?.(cue),
     setCursor:(value:{x:number;y:number}|null)=>{renderer.setCursor?.(value);chat?.cursor(value);},
     setPointingTarget:(value:{x:number;y:number}|null)=>renderer.setPointingTarget?.(value),
     setSupportSurface:(value:import('./hairSurfaceOcclusion.js').SupportSurface|null)=>renderer.setSupportSurface?.(value),

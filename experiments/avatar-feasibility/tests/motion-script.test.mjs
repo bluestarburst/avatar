@@ -84,7 +84,7 @@ test('idle flourishes come now and then, never without energy, and do not repeat
   const flourishes = createFlourishes(random);
   assert.equal(flourishes.pick(0, { seated: false, energy: 0, sleepy: false }), null);
   const picks = [];
-  for (let t = 0; t < 3000; t += 1) { const pick = flourishes.pick(t, { seated: false, energy: 1, sleepy: false }); if (pick) picks.push(pick); }
+  for (let t = 0; t < 3000; t += 1) { const pick = flourishes.pick(t, { seated: false, energy: 1, sleepy: false, expressive: true }); if (pick) picks.push(pick); }
   assert.ok(picks.length > 20 && picks.length < 90, `${picks.length} flourishes in 50 minutes`);
   for (let i = 1; i < picks.length; i++) assert.notEqual(picks[i], picks[i - 1]);
   const seated = createFlourishes(random);
@@ -178,4 +178,20 @@ test('queued one-shots keep their duration, and shoulder targets leave a finite,
   layer.apply(4.7, 1.05);
   assert.equal(layer.request, undefined);
   layer.dispose();
+});
+
+test('quiet idle play backs off over a workday and yields to Stop', () => {
+  const idle=createFlourishes(()=>.5);
+  const picks=[];
+  for(let t=0;t<8*3600;t++){
+    if(t===400)idle.dismiss(t);
+    const next=idle.pick(t,{seated:false,energy:t>=3600&&t<7200?0:.5,sleepy:false});
+    if(!next)continue;
+    assert.ok(!['levitate','pushups','clap','hum'].includes(next));
+    assert.ok(t<400||t>=1000);
+    assert.ok(t<3600||t>=7200);
+    assert.notEqual(next,picks.at(-1));
+    picks.push(next);
+  }
+  assert.ok(picks.length>10&&picks.length<50);
 });

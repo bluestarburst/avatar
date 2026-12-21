@@ -96,7 +96,7 @@ test('avatar click toggles only text input/send, preserves draft and refuses dis
     assert.equal(input.value,'Hello');assert.equal([...host.querySelectorAll('button')].filter(visible).length,0);
     assert.equal(host.querySelector('[data-compose],[data-collapse],[data-voice]'),null);
     const normalWheel=new window.WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:120});host.querySelector("[data-stage]").dispatchEvent(normalWheel);assert.equal(normalWheel.defaultPrevented,false);assert.deepEqual(scales,[]);
-    const shiftWheel=new window.WheelEvent('wheel',{bubbles:true,cancelable:true,shiftKey:true,deltaX:-100,deltaY:0});Object.defineProperty(shiftWheel,'shiftKey',{value:true});host.querySelector("[data-stage]").dispatchEvent(shiftWheel);assert.equal(shiftWheel.defaultPrevented,true);assert.deepEqual(scales,[-100]);
+    const shiftWheel=new window.WheelEvent('wheel',{bubbles:true,cancelable:true,shiftKey:true,deltaX:-100,deltaY:0});Object.defineProperty(shiftWheel,'shiftKey',{value:true});host.querySelector("[data-stage]").dispatchEvent(shiftWheel);assert.equal(shiftWheel.defaultPrevented,true);await new Promise(resolve=>window.requestAnimationFrame(resolve));assert.deepEqual(scales,[-100]);
     await act(async()=>root.unmount());
   }finally{for(const[key,descriptor]of saved){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}await window.happyDOM.close();}
 });
@@ -126,14 +126,17 @@ test('shift wheel separates model and all overlay UI scales, and restores both a
     await mount();
     const ui=host.querySelector('.assistant-avatar-host');const stage=host.querySelector('[data-stage]');
     assert.equal(ui.style.getPropertyValue('--avatar-ui-scale'),'1');
-    wheel(stage);const modelSize=stage.dataset.modelScale;
+    wheel(stage);await new Promise(resolve=>window.requestAnimationFrame(resolve));const modelSize=stage.dataset.modelScale;
     assert.equal(modelWheels.length,1);assert.notEqual(modelSize,'0.3');
     assert.equal(ui.style.getPropertyValue('--avatar-ui-scale'),'1','Resizing the avatar must not resize text');
     assert.equal(wheel(host.querySelector('#avatar-prompt')).defaultPrevented,true);
+    // UI scale previews commit after the wheel burst finishes.
+    await new Promise(resolve=>window.setTimeout(resolve,220));
     const textSize=ui.style.getPropertyValue('--avatar-ui-scale');assert.ok(Number(textSize)>1);
     assert.equal(stage.dataset.modelScale,modelSize);assert.equal(modelWheels.length,1,'Resizing text must not resize the avatar');
     for(const selector of ['[data-speech]','[data-send]'])wheel(host.querySelector(selector));
     wheel(sibling,true,-2,1);
+    await new Promise(resolve=>window.setTimeout(resolve,220));
     const finalTextSize=ui.style.getPropertyValue('--avatar-ui-scale');assert.ok(Number(finalTextSize)>Number(textSize));
     assert.equal(window.document.body.style.getPropertyValue('--avatar-ui-scale'),finalTextSize);
     assert.equal(modelWheels.length,1,'Sibling controls and message children share only the UI scale');
@@ -251,6 +254,18 @@ test('avatar right-click opens live tray settings, pages submenus and dismisses 
     await act(async()=>rightClick(100,100));popup.getBoundingClientRect=()=>({x:8,y:100,width:236,height:258});
     window.dispatchEvent(new window.PointerEvent('pointermove',{bubbles:true,clientX:120,clientY:160}));assert.equal(popup.hidden,false);
     window.dispatchEvent(new window.PointerEvent('pointermove',{bubbles:true,clientX:900,clientY:700}));assert.equal(popup.hidden,true);
+    const snapshot=presentation.getSnapshot();
+    const message={role:'assistant',conversationId:'c',status:'final',messageId:'m',text:'First → Second'};
+    snapshot.workspace={activeConversationId:'c',projections:{c:{messages:[message]}}};
+    presentation.getSnapshot=()=>snapshot;
+    await act(async()=>rightClick(100,100));
+    popup.querySelector('[data-settings-id="stage"]').click();
+    await act(async()=>popup.querySelector('[data-settings-id="stage-wide"]').click());
+    assert.equal(host.querySelector('.avatar-performance').hidden,false);
+    assert.equal(host.querySelectorAll('[data-diagram=true] span').length,2);
+    await act(async()=>host.querySelector('[data-end]').click());
+    assert.equal(host.querySelector('.avatar-performance').hidden,true);
+    assert.ok(actions.every(id=>!id.startsWith('stage')));
     await act(async()=>root.unmount());assert.equal(releases,1);assert.equal(host.querySelector('.avatar-settings'),null);
   }finally{for(const[key,descriptor]of saved){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}await window.happyDOM.close();}
 });
@@ -311,7 +326,7 @@ test('native replies retire across surface replacement and project only current 
   const reply=records.find(r=>r.event==='placement.reply');assert.equal(reply.fields.sameSurface,false);assert.notEqual(reply.fields.surface,reply.fields.currentSurface);
   assert.equal(records.find(r=>r.event==='native.counters'),undefined);
   window.dispatchEvent(new window.Event('resize'));await new Promise(resolve=>setTimeout(resolve,40));assert.ok(replies.length>1);
-  replies.at(-1)({kind:0,cursor:null,guidance:{status:'active',point:{x:300,y:150}}});await Promise.resolve();
+  replies.at(-1)({kind:0,cursor:null,guidance:{schemaVersion:1,runID:'r',ownerEpoch:'local',status:'active',point:{x:300,y:150}}});await Promise.resolve();
   assert.deepEqual(pointing,[{x:300,y:150}], 'Current native logical points pass to the renderer without scaling');
   replies[0]({kind:0,cursor:null,guidance:{status:'active',point:{x:900,y:100}}});await Promise.resolve();
   assert.deepEqual(pointing,[{x:300,y:150}]);

@@ -84,9 +84,9 @@ export function createNativeOverlay(invoke: OverlayInvoke) {
             return result;
           })();
         },
-        placement(geometry?:{placement?:number;supportReady?:boolean;seatX:number;seatY:number;feetY:number;hit:{x:number;y:number;width:number;height:number}}) {
+        placement(geometry?:{placement?:number;supportReady?:boolean;seatX:number;seatY:number;feetY:number;hit:{x:number;y:number;width:number;height:number}},presenting=false) {
           if(released||!support.supported)return Promise.reject(new Error('Overlay lease is inactive.'));
-          return perform(()=>invoke<number|{kind:number;guidance?:NativeGuidanceState;spaceTransitions?:number;avatarClicks?:number;avatarDoubleClicks?:number;avatarSingleClicks?:number;panelPosition?:{x:number;y:number;dragging:boolean};avatarContextClick?:{revision:number;x:number;y:number};pointerClick?:{revision:number;x:number;y:number};supportSurface?:import('./hairSurfaceOcclusion.js').SupportSurface|null;visibleViewport?:{x:number;y:number;width:number;height:number};cursor:{x:number;y:number}|null}>(command('placement'),{geometry:geometry??null}));
+          return perform(()=>invoke<number|{kind:number;systemQuiet?:boolean;dismissPerformance?:boolean;guidance?:NativeGuidanceState;spaceTransitions?:number;avatarClicks?:number;avatarDoubleClicks?:number;avatarSingleClicks?:number;panelPosition?:{x:number;y:number;dragging:boolean};avatarContextClick?:{revision:number;x:number;y:number};pointerClick?:{revision:number;x:number;y:number};supportSurface?:import('./hairSurfaceOcclusion.js').SupportSurface|null;visibleViewport?:{x:number;y:number;width:number;height:number};cursor:{x:number;y:number}|null}>(command('placement'),{geometry:geometry??null,...(presenting?{presenting:true}:{})}));
         },
         moveBy(x: number, y: number) {
           if (released || !support.supported) return Promise.reject(new Error('Overlay lease is inactive.'));
