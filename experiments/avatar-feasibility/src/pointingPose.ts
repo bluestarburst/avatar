@@ -43,6 +43,7 @@ export function createPointingRig(getBone: BoneLookup) {
   let candidate: Side = selected;
   let candidateTime = 0;
   let weight = 0;
+  let contact = false;
   const armWeight = { left: 0, right: 0 };
   let smoothedTarget: THREE.Vector3 | undefined;
 
@@ -89,12 +90,12 @@ export function createPointingRig(getBone: BoneLookup) {
     if (front.lengthSq() < .9) front.set(0, 0, 1);
     if (front.z < 0) front.negate();
     up.copy(front.clone().cross(across).normalize());
-    direction.copy(across.clone().multiplyScalar(outward * Math.max(-.18, outward * direction.dot(across)))
+    if (!contact) direction.copy(across.clone().multiplyScalar(outward * Math.max(-.18, outward * direction.dot(across)))
       .addScaledVector(up, THREE.MathUtils.clamp(direction.dot(up), -.8, .85))
       .addScaledVector(front, Math.max(.15, direction.dot(front))).normalize());
     const minimum = Math.sqrt(a * a + b * b + 2 * a * b * Math.cos(maximumFlex));
     const maximum = Math.sqrt(a * a + b * b + 2 * a * b * Math.cos(minimumFlex));
-    const reach = THREE.MathUtils.clamp((a + b) * .86, minimum, maximum);
+    const reach = THREE.MathUtils.clamp(contact ? shoulder.distanceTo(target) : (a + b) * .86, minimum, maximum);
     const destination = shoulder.clone().addScaledVector(direction, reach);
 
     // Body-relative downward pole remains stable through sitting and reclining.
@@ -112,14 +113,14 @@ export function createPointingRig(getBone: BoneLookup) {
 
     // The index aims toward the exact far target; optional fingers never gate the arm.
     const index = nodes.get(side + 'IndexProximal');
-    if (index) {
+    if (index && !contact) {
       const wristDirection = limitDirection(target.clone().sub(point(hand)).normalize(), point(hand).sub(point(lower)).normalize(), THREE.MathUtils.degToRad(65));
       aim(hand, index, point(hand).add(wristDirection));
     }
     blend(upper, upperBase, amount);
     blend(lower, lowerBase, amount);
     blend(hand, handBase, amount);
-    for (const finger of ['Index', 'Middle', 'Ring', 'Little']) for (const joint of ['Proximal', 'Intermediate', 'Distal']) {
+    if (!contact) for (const finger of ['Index', 'Middle', 'Ring', 'Little']) for (const joint of ['Proximal', 'Intermediate', 'Distal']) {
       const node = nodes.get(side + finger + joint); if (!node) continue;
       const base = remember(node);
       // Normalized finger axes extend outwards along X. Keep the index nearly straight.
@@ -133,16 +134,22 @@ export function createPointingRig(getBone: BoneLookup) {
   return {
     restore,
     reset() { restore(); weight = 0; armWeight.left = armWeight.right = 0; smoothedTarget = undefined; candidateTime = 0; },
-    update(target: THREE.Vector3 | null, delta: number, options: { reducedMotion?: boolean; pose?: string } = {}) {
+    update(target: THREE.Vector3 | null, delta: number, options: { reducedMotion?: boolean; pose?: string; contact?: boolean } = {}) {
       const dt = Number.isFinite(delta) ? THREE.MathUtils.clamp(delta, 0, .05) : 0;
       const valid = target && target.toArray().every(Number.isFinite) && !options.reducedMotion;
+      if (options.reducedMotion || (valid && contact !== Boolean(options.contact))) {
+        weight = armWeight.left = armWeight.right = candidateTime = 0;
+        smoothedTarget = undefined;
+      }
+      if (valid) contact = Boolean(options.contact);
       const fade = 1 - Math.exp(-dt * 10);
       weight = THREE.MathUtils.lerp(weight, valid ? 1 : 0, fade);
       if (valid) {
-        if (!smoothedTarget) smoothedTarget = target.clone();
+        if (!smoothedTarget || contact) smoothedTarget = target.clone();
         else smoothedTarget.lerp(target, 1 - Math.exp(-dt * 8));
         const left = nodes.get('leftUpperArm'), right = nodes.get('rightUpperArm');
-        if (left && right) {
+        if (contact) selected = 'right';
+        else if (left && right) {
           const l = point(left), r = point(right), middle = l.clone().add(r).multiplyScalar(.5);
           const horizontal = l.clone().sub(r).normalize();
           const offset = smoothedTarget.clone().sub(middle).dot(horizontal);
@@ -161,7 +168,7 @@ export function createPointingRig(getBone: BoneLookup) {
       if (smoothedTarget && weight > .0001) {
         const torso = getBone('upperChest') ?? getBone('chest'), hips = getBone('hips'), head = getBone('head');
         const left = nodes.get('leftUpperArm'), right = nodes.get('rightUpperArm');
-        if (torso && hips && head && left && right) {
+        if (!contact && torso && hips && head && left && right) {
           const across = point(left).sub(point(right)).normalize(), up = point(head).sub(point(hips)).normalize();
           const direction = smoothedTarget.clone().sub(point(torso)).normalize();
           const maximum = options.pose?.includes('sitting') || options.pose?.includes('lying') ? .025 : .1;

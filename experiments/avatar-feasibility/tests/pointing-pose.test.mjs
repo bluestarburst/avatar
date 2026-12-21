@@ -96,3 +96,18 @@ test('hysteresis and attached-pose selection keep the supporting arm stable; mis
   const withoutArms = skeleton(1, 0, ['leftUpperArm', 'rightUpperArm']);
   assert.equal(settled(withoutArms.rig, target).supported, false);
 });
+
+test('brace follows a moving reachable contact without curling the pointing finger', () => {
+  const {rig,nodes}=skeleton();
+  const hand=nodes.get('rightHand');
+  const base=nodes.get('rightIndexProximal').quaternion.clone();
+  for (let i=0;i<90;i++) {
+    const target=new THREE.Vector3(-.32-i*.0005,1.01,.08);
+    rig.restore();
+    rig.update(target,1/60,{contact:true});
+    if(i>70) assert.ok(position(hand).distanceTo(target)<.001);
+  }
+  assert.ok(nodes.get('rightIndexProximal').quaternion.equals(base));
+  rig.restore();
+  assert.equal(rig.update(null,1/60,{reducedMotion:true}).supported,false);
+});

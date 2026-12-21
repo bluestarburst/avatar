@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+import {readFileSync} from 'node:fs';
+import {seededRandom} from '../src/liveliness.mjs';
+const source = readFileSync(new URL('../src/embodiment.ts',import.meta.url),'utf8');
+const {createBudget,createBodyDirector,trackAnchor,compose,ledgeContact} = await import(
+  'data:text/javascript;base64,' + Buffer.from(ts.transpileModule(source,{
+    compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}
+  }).outputText).toString('base64'));
+
+const style = {movementEnergy:1,gestureFrequency:1,expressiveness:1};
+const frame = (now,patch={})=>({now,clockMs:now*1000,style,supported:true,blocked:false,
+  busy:false,guide:false,card:false,...patch});
+
+test('one decision allowance across clients, pressure sheds work and recovers slowly',()=>{
+  const budget=createBudget();
+  const a=createBodyDirector(()=>.4,budget), b=createBodyDirector(()=>.4,budget);
+  a.step(frame(0));b.step(frame(0));
+  assert.deepEqual(b.history(),[]);
+  for(let i=1;i<=5;i++) budget.sample(50*i,50);
+  assert.equal(budget.suspended,true);
+  assert.deepEqual(a.step(frame(.3)).layers,[]);
+  assert.deepEqual(a.step(frame(.4,{guide:true})).layers,['guide']);
+  for(let i=0;i<48;i++) budget.sample(500+i*16,16);
+  assert.equal(budget.constrained,false);
+  b.step(frame(2));
+  assert.equal(b.history().length,1);
+});
+
+test('seeded choices preserve restraint, bounded history and continuity',()=>{
+  function replay(style){
+    const body=createBodyDirector(seededRandom(9),createBudget());
+    for(let i=0;i<60;i++)body.step(frame(i*6,{style}));
+    const h=body.history();
+    assert.equal(h.length,style.gestureFrequency ? 12 : 0);
+    body.reset();
+    assert.deepEqual(body.history(),[]);
+    return h;
+  }
+  assert.deepEqual(replay(style),replay(style));
+  assert.ok(new Set(replay(style)).size>1);
+  assert.deepEqual(replay({...style,gestureFrequency:0}),[]);
+});
+
+test('hold a pose, yield occupied limbs and cancel a pending reaction',()=>{
+  const d=createBodyDirector(()=>.4,createBudget());
+  assert.equal(d.step(frame(0)).intent,'perch');
+  assert.ok(d.step(frame(.3)).layers.includes('brace'));
+  assert.deepEqual(d.step(frame(.4,{guide:true,card:true})).layers,['guide','perch','swing']);
+  assert.ok(!d.step(frame(.45,{supported:false})).layers.includes('brace'));
+  d.finish(.6);d.stop(.61);
+  assert.equal(d.step(frame(.7)).celebrate,false);
+  assert.deepEqual(d.step(frame(3,{blocked:true})).layers,[]);
+  assert.deepEqual(compose(['brace','perch','lean'],[]),['lean']);
+});
+
+test('moving anchors clamp on the ledge and lose velocity across invalidations',()=>{
+  const rect={x:10,y:50,width:40,height:20};
+  assert.deepEqual(ledgeContact(rect,40,20),{x:50,y:50,fraction:1});
+  const pin=ledgeContact(rect,20,0);
+  assert.equal(ledgeContact({...rect,x:12,width:60},30,9,pin.fraction).x,27);
+  assert.equal(ledgeContact(rect,60,20),null);
+  const a=trackAnchor('ledge',{x:1,y:0,z:0},1,0);
+  const b=trackAnchor('ledge',{x:2,y:0,z:0},1,.1,a);
+  assert.equal(b.velocity.x,10);
+  assert.equal(trackAnchor('card',b.position,1,.11,b).velocity.x,0);
+  assert.equal(trackAnchor('ledge',{x:NaN,y:0,z:0},1,.1),undefined);
+});
+
+test('completion has a short lifetime and can be declined or deferred',()=>{
+  for (const [draw,expected] of [[.01,'rest'],[.3,'notice'],[.99,'cheer']]) {
+    const d=createBodyDirector(()=>draw,createBudget());
+    d.finish(0);
+    assert.equal(d.step(frame(.1,{busy:true,supported:false})).celebrate,false);
+    const action=d.step(frame(.4,{supported:false}));
+    assert.equal(action.intent,expected);
+    assert.equal(action.celebrate,expected==='cheer');
+    assert.equal(d.step(frame(.5,{supported:false})).celebrate,false);
+  }
+  const d=createBodyDirector(()=>.99,createBudget());
+  d.finish(0);
+  assert.equal(d.step(frame(2,{supported:false})).celebrate,false);
+});

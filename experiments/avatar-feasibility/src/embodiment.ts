@@ -1,0 +1,166 @@
+import type { PersonalityStyle } from './personality.js';
+
+type Point = { x: number; y: number };
+type Rect = Point & { width: number; height: number };
+type Vec = Point & { z: number };
+export type Anchor = {
+  id: 'ledge' | 'card' | 'guidance';
+  position: Vec;
+  normal: Vec;
+  velocity: Vec;
+  extent: number;
+  time: number;
+};
+
+// Only local presentation coordinates enter here. Never accept an executable action.
+export function trackAnchor(id: Anchor['id'], position: Vec, extent: number, time: number, prior?: Anchor): Anchor | undefined {
+  const { x, y, z } = position;
+  if (![x,y,z,extent,time].every(Number.isFinite) || extent < 0) return;
+  const dt = prior ? time - prior.time : 0;
+  const recent = prior?.id === id && dt > 0 && dt < .25;
+  const velocity = recent ? {
+    x: (x - prior.position.x) / dt, y: (y - prior.position.y) / dt, z: (z - prior.position.z) / dt,
+  } : {x:0,y:0,z:0};
+  return {id, position:{x,y,z}, extent, time, velocity,
+    normal: id === 'ledge' ? {x:0,y:1,z:0} : {x:0,y:0,z:1}};
+}
+
+// Keep the same point along a ledge during a hold, even if the shoulders sway.
+export function ledgeContact(rect: Rect | null, shoulderX: number, offset: number, fraction?: number) {
+  if (!rect || ![rect.x,rect.y,rect.width,rect.height,shoulderX,offset].every(Number.isFinite)
+      || rect.width <= 0 || rect.height <= 0 || shoulderX < rect.x || shoulderX > rect.x + rect.width) return null;
+  const along = unit(fraction ?? (shoulderX + offset - rect.x)/rect.width);
+  return {x: rect.x + along*rect.width, y:rect.y, fraction:along};
+}
+
+const unit = (v: number) => Number.isFinite(v) ? Math.min(1, Math.max(0,v)) : 0;
+
+// The desktop overlay owns the clock for desktop and chat. Charge optional
+// decisions once across consumers of that clock, independent of profile count.
+export function createBudget() {
+  let next = -Infinity, pressure = 0, last = -Infinity;
+  return {
+    sample(now: number, frameMs: number) {
+      if (now === last) return;
+      last = now;
+      pressure = Math.min(12,Math.max(0,pressure + (frameMs > 40 ? 2 : -.25)));
+    },
+    claim(now: number) {
+      if (now < next || pressure >= 8) return false;
+      next = now + (pressure >= 4 ? 500 : 250);
+      return true;
+    },
+    get constrained() { return pressure >= 4; },
+    get suspended() { return pressure >= 8; },
+  };
+}
+
+export const overlayBudget = createBudget();
+
+export const templates = {
+  perch: { channels: ['hips'], anchor: 'ledge' },
+  brace: { channels: ['rightArm'], anchor: 'ledge' },
+  swing: { channels: ['legs'], anchor: 'ledge' },
+  lean: { channels: ['spine'], anchor: null },
+  indicate: { channels: ['leftArm','rightArm','spine'], anchor: 'card' },
+  guide: { channels: ['leftArm','rightArm','spine'], anchor: 'guidance' },
+} as const;
+type Layer = keyof typeof templates;
+
+// Candidates arrive in priority order. One arm solver currently owns both
+// arms during a side change, so never have a competing brace on that chain.
+export function compose(candidates: Layer[], available: Anchor['id'][]) {
+  const used = new Set<string>();
+  return candidates.filter(name => {
+    const {channels,anchor} = templates[name];
+    if ((anchor && !available.includes(anchor)) || channels.some(c=>used.has(c))) return false;
+    for (const c of channels) used.add(c);
+    return true;
+  });
+}
+
+type Intent = 'rest' | 'perch' | 'sway' | 'notice' | 'cheer';
+type State = {
+  now: number; clockMs: number; wallMs?: number; style: PersonalityStyle; supported: boolean; blocked: boolean;
+  busy: boolean; guide: boolean; card: boolean;
+};
+export function createBodyDirector(random = Math.random, budget = overlayBudget) {
+  let history: Intent[] = [];
+  let until = 0, last = 0, excitement = 0, pendingUntil = 0;
+  let intent: Intent = 'rest', amplitude = 0, phase = 0;
+  let quietUntil = 0;
+  function reset() {
+    history = [];
+    until = last = excitement = pendingUntil = amplitude = phase = quietUntil = 0;
+    intent = 'rest';
+  }
+  function stop(now: number) {
+    intent = 'rest';
+    pendingUntil = amplitude = excitement = 0;
+    quietUntil = until = now + 2;
+  }
+  return {
+    reset, stop,
+    finish(now: number) { pendingUntil = now + 1.6; until = now; },
+    history: () => history.slice(),
+    step(s: State) {
+      const {now,style,supported} = s;
+      const dt = Math.min(.1,Math.max(0,now-last));
+      last = now;
+      excitement *= Math.exp(-dt/6);
+      const mood = style.mood;
+      const level = mood && mood.minutes > 0 && s.wallMs !== undefined
+        ? unit(mood.intensity)*unit(1-(s.wallMs-mood.setAtMs)/(60000*mood.minutes)) : 0;
+      const quiet = mood && ['sleepy','concerned','calm'].includes(mood.name) ? level : 0;
+      const lively = mood && ['playful','excited','cheerful'].includes(mood.name) ? level : 0;
+      const energy = unit(style.movementEnergy*(1 + .3*lively - .65*quiet));
+      const frequency = unit(style.gestureFrequency);
+      const expressive = unit(style.expressiveness);
+      let celebrate = false;
+      if (s.blocked || budget.suspended || now < quietUntil || !frequency || !energy) {
+        pendingUntil = amplitude = 0;
+        intent = 'rest';
+        until = now;
+        const layers: Layer[] = s.guide ? ['guide'] : s.card ? ['indicate'] : [];
+        return {intent,celebrate,layers,swing:0,lean:0};
+      }
+      if (!supported && intent === 'perch') { intent = 'rest'; until = now; }
+      if (!s.guide && !s.card && !s.busy && now >= until && budget.claim(s.clockMs)) {
+        const result = pendingUntil > now;
+        pendingUntil = 0;
+        if (result) excitement = Math.min(1,excitement+.55);
+        const choices: [Intent,number][] = [
+          ['rest', .35 + (1-frequency)*.65],
+          ['perch', supported ? frequency*energy*3 : 0],
+          ['sway', frequency*energy*(.65+excitement)],
+          ['notice', result ? expressive*2 : 0],
+          ['cheer', result && !supported ? expressive*energy*frequency*5 : 0],
+        ];
+        for (const option of choices) if (option[0] !== 'rest' && history.slice(-2).includes(option[0])) option[1] *= .2;
+        let draw = random()*choices.reduce((sum,c)=>sum+c[1],0);
+        intent = choices.find(c=>(draw-=c[1])<0)?.[0] ?? 'rest';
+        celebrate = intent === 'cheer';
+        history.push(intent);
+        if (history.length > 12) history.shift();
+        until = now + (result ? 1.2 : 2.5) + random()*2;
+      }
+      const engaged = !s.busy && !s.guide && !s.card && intent !== 'rest' && intent !== 'cheer';
+      amplitude += ((engaged ? energy : 0)-amplitude)*(1-Math.exp(-dt*5));
+      phase += dt*(2.1+energy+excitement);
+      const candidates: Layer[] = [], anchors: Anchor['id'][] = [];
+      if (s.guide) { candidates.push('guide'); anchors.push('guidance'); }
+      if (s.card) { candidates.push('indicate'); anchors.push('card'); }
+      if (supported) {
+        anchors.push('ledge');
+        candidates.push('perch');
+        if (intent === 'perch' && !s.busy && !budget.constrained) candidates.push('brace');
+        if (!s.busy && amplitude > .001) candidates.push('swing');
+      }
+      if (!s.busy && amplitude > .001) candidates.push('lean');
+      const layers = compose(candidates,anchors);
+      return {intent,celebrate,layers,
+        swing: layers.includes('swing') ? Math.sin(phase)*amplitude*.21 : 0,
+        lean: layers.includes('lean') ? amplitude*(intent==='notice' ? .12 : Math.sin(phase*.45)*.045) : 0};
+    },
+  };
+}

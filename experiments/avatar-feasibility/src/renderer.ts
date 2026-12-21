@@ -1,3 +1,4 @@
+import { createBodyDirector, ledgeContact, overlayBudget, trackAnchor, type Anchor } from './embodiment.js';
 import { conversationDirector, type reaction } from './conversationDirector.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -123,6 +124,18 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   let requested:{motion:MotionScript;seconds:number;expires:number}|null=null,flourish:{name:string;until:number}|null=null;
   const flourishes=createFlourishes();
   const director=conversationDirector();
+  const body = createBodyDirector();
+  let anchor: Anchor | undefined;
+  let ledgeFraction: number | undefined;
+  let conversation: string | undefined;
+  const bendAxis = new THREE.Vector3(1,0,0);
+  const shoulderPoint = new THREE.Vector3();
+  function resetBody() {
+    body.reset();
+    anchor = undefined;
+    ledgeFraction = undefined;
+    pointing?.reset();
+  }
   let response: {name:string; until:number} | undefined;
   function react(cue: ReturnType<typeof reaction>) {
     if (!cue || reducedMotion.matches || !vrm || dragging || idleTracker.sleeping || requested || motionLayer?.request) return;
@@ -283,6 +296,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
 
   function animate(time: number) {
     const delta = previousTime ? Math.min((time - previousTime) / 1000, 0.05) : 0;
+    overlayBudget.sample(time, previousTime ? time - previousTime : 0);
     previousTime = time;
     elapsed += delta;
     const stage = Boolean(onFrame && vrm && document.documentElement.dataset.avatarStage);
@@ -298,17 +312,64 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       animateLocomotion(delta);
       animateLiveliness(delta);
       animateMotion(delta);
-      let pointWorld:THREE.Vector3|null=null;
-      const pointAt=staged?null:pointTarget();
-      if(pointAt&&!reducedMotion.matches&&elapsed>=gestureUntil){
-        const ndc=cursorNDC(pointAt.x,pointAt.y,host.getBoundingClientRect());
-        const hip=vrm.humanoid.getNormalizedBoneNode('hips');
-        if(ndc&&hip){vrm.scene.updateMatrixWorld(true);const z=hip.getWorldPosition(new THREE.Vector3()).z;
-          cursorRay.setFromCamera(new THREE.Vector2(ndc.x,ndc.y),camera);
-          pointWorld=cursorRay.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,0,1),-z),new THREE.Vector3());}
+      const explicit = Boolean(requested || motionLayer?.request || elapsed < gestureUntil);
+      const blocked = reducedMotion.matches || dragging || idleTracker.sleeping || explicit || staged;
+      const target = blocked ? null : pointTarget();
+      const supported = seated && Boolean(supportSurface && stableSupport);
+      const beat = body.step({
+        now: elapsed, clockMs: time, wallMs:personality.mood ? Date.now() : undefined, style: personality, supported,
+        blocked: blocked || lying || Boolean(locomotion && locomotion.kind !== 'ready'),
+        busy: phase !== 'idle' || Boolean(motionLayer?.name || background || response) ||
+          speech.speaking(performance.now()/1000),
+        guide: Boolean(pointingTarget), card: Boolean(target && !pointingTarget),
+      });
+      if (beat.celebrate) celebrate();
+      if (host.dataset.bodyIntent !== beat.intent) host.dataset.bodyIntent = beat.intent;
+      turnBone('spine',bendAxis,beat.lean);
+      turnBone('leftLowerLeg',bendAxis,beat.swing);
+      turnBone('rightLowerLeg',bendAxis,-beat.swing*.75);
+
+      let pointAt = target;
+      const hip = vrm.humanoid.getNormalizedBoneNode('hips');
+      const brace = beat.layers.includes('brace') && !target && !overlayBudget.constrained;
+      if (!brace) ledgeFraction = undefined;
+      if (brace && hip) {
+        const shoulder = vrm.humanoid.getNormalizedBoneNode('rightUpperArm');
+        if (shoulder) {
+          const rect = host.getBoundingClientRect();
+          shoulder.getWorldPosition(shoulderPoint).project(camera);
+          const x = rect.x + (1 + shoulderPoint.x)*rect.width/2;
+          const side = shoulderPoint.x < hip.getWorldPosition(new THREE.Vector3()).project(camera).x ? -1 : 1;
+          const pin = ledgeContact(supportSurface,x,side*rect.width*.045,ledgeFraction);
+          ledgeFraction = pin?.fraction;
+          pointAt = pin;
+        }
       }
-      const gesture=pointing?.update(pointWorld,delta,{reducedMotion:reducedMotion.matches,pose:attachedGesture?.pose?.name??active?.getClip().name});
-      host.dataset.pointing=gesture?.supported?'active':'inactive';
+      let extent = 0;
+      let pointWorld: THREE.Vector3 | null = null;
+      if (pointAt && hip) {
+        const bounds = host.getBoundingClientRect();
+        const ndc = cursorNDC(pointAt.x,pointAt.y,bounds);
+        if (ndc) {
+          const z = hip.getWorldPosition(new THREE.Vector3()).z;
+          if (brace && supportSurface) {
+            extent = supportSurface.width/bounds.width * 2*(camera.position.z-z)
+              * Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV()/2))*camera.aspect;
+          }
+          cursorRay.setFromCamera(new THREE.Vector2(ndc.x,ndc.y),camera);
+          pointWorld = cursorRay.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,0,1),-z),new THREE.Vector3());
+        }
+      }
+      anchor = pointWorld ? trackAnchor(brace ? 'ledge' : pointingTarget ? 'guidance' : 'card',
+        pointWorld,extent,elapsed,anchor) : undefined;
+      if (blocked) pointing?.reset();
+      const gesture=pointing?.update(anchor ? pointWorld : null,delta,{
+        reducedMotion:reducedMotion.matches, contact:anchor?.id==='ledge',
+        pose:attachedGesture?.pose?.name??active?.getClip().name,
+      });
+      host.dataset.pointing=gesture?.supported && !brace?'active':'inactive';
+      const contact = anchor?.id ?? 'none';
+      if (host.dataset.bodyAnchor !== contact) host.dataset.bodyAnchor = contact;
       if(gesture)host.dataset.pointingDetails=JSON.stringify({side:gesture.side,weight:gesture.weight});
       updateGaze(delta);
       if(springResetPending){vrm.scene.updateWorldMatrix(true,true);vrm.humanoid.update();vrm.springBoneManager?.reset();springResetPending=false;}
@@ -523,6 +584,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     host.dataset.motion=motionLayer.name??'none';
   }
   function visibility() {
+    if(document.hidden)resetBody();
     previousTime = 0;
     renderer.setAnimationLoop(document.hidden ? null : animate);
   }
@@ -531,9 +593,9 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
 
   const api: AvatarRenderer = {
     observeGeometry(listener){geometryListeners.add(listener);return()=>geometryListeners.delete(listener);},
-    observeConversation(id,message){react(director.observe(id,message,elapsed));},
+    observeConversation(id,message){if(conversation!==id){conversation=id;resetBody();}react(director.observe(id,message,elapsed));},
     replayReactions(){return phase==='idle' && !reducedMotion.matches ? director.replay(elapsed) : 0;},
-    update(next,detail) { const previous=phase;phase = next;toolId=next==='working'&&typeof detail?.toolId==='string'?detail.toolId:null;if(vrm&&!response&&finishedRun(previous,next))celebrate();if(elapsed>=gestureUntil)chooseAnimation(); },
+    update(next,detail) { const previous=phase;phase = next;toolId=next==='working'&&typeof detail?.toolId==='string'?detail.toolId:null;if(vrm&&!response&&finishedRun(previous,next))body.finish(elapsed);if(elapsed>=gestureUntil)chooseAnimation(); },
     wave: startWave,
     playMotion(spec){
       const motion=spec.motion!==undefined?normalizeMotion(spec.motion):builtinMotion(String(spec.name??''));
@@ -543,7 +605,15 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const deferred=motion.stance==='stand'&&(seated||lying)?'This motion needs it standing. It will wait up to ten minutes.':undefined;
       return {name:motion.name,label:motion.label,seconds,...(deferred?{deferred}:{})};
     },
-    stopMotion(){requested=null;motionLayer?.stop();},
+    stopMotion(){
+      body.stop(elapsed);
+      director.stop();
+      response=undefined;
+      flourish=null;
+      requested=null;
+      cheerStart=hopStart=-Infinity;
+      motionLayer?.stop();
+    },
     setBackgroundWork(kind){background=kind==='explore'||kind==='research'?kind:null;},
     touch(point){
       if(!vrm)return;
@@ -593,7 +663,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       host.dataset.modelScale=String(next);scaleProjection();
     },
     setSeated(next){seated=next;if(elapsed>=gestureUntil)chooseAnimation();},
-    setSupportSurface(value){supportSurface=value;},
+    setSupportSurface(value){supportSurface=value;if(!value)ledgeFraction=undefined;},
     setPlacement(kind){desktopPlacement=kind;if(!staged)applyPlacement(kind);},
     async loadAnimation(file,kind){if(file.size<=0||file.size>16*1024*1024||!(/\.(fbx|json|vrma)$/i.test(file.name)))throw new Error('Choose an FBX, VRMA or evaluated humanoid JSON animation up to 16 MiB.');const selection=(animationSelection.get(kind)??0)+1;animationSelection.set(kind,selection);const bytes=await file.arrayBuffer();if(disposed||animationSelection.get(kind)!==selection)return;installAnimation(kind,bytes);animationBytes.set(kind,bytes);},
     geometry(){
@@ -687,6 +757,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       modelPivot=new THREE.Group();modelPivot.position.copy(center);next.scene.position.sub(center);rootY=next.scene.position.y;modelPivot.add(next.scene);scene.add(modelPivot);pivotCenter.copy(center);feetOffset=bounds.min.y-center.y;autoScale=1;bodyYaw=0;applyPivotScale();modelPivot.rotation.set(0,0,0);
       motionLayer?.dispose();requested=null;flourish=null;flourishes.reset();floatWeight=leanRoll=0;
       motionLayer=createMotionLayer({vrm:next,pivot:modelPivot,scene,modelHeight:size.y,floorLocal:feetOffset,remember:node=>gazeBones.push({node,base:node.quaternion.clone()})});
+      resetBody();
       mood.reset();inertia.reset();idleTracker.reset(elapsed);sleepWeight=0;dragWeight=0;hopStart=patStart=-Infinity;lastHead=undefined;pokes.length=0;springBase.clear();mouth.reset();speech.reset();locomotion=null;stand=undefined;walkWeight=crouchWeight=tuckWeight=armsUp=flail=0;squashStart=cheerStart=-Infinity;
       // Spring settings are world-space lengths/forces in three-vrm 3.5.5.
       // Keep loaded colliders and their offsets; match their radii to display scale.

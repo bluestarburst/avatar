@@ -687,8 +687,22 @@ To retire or rename a profile:
   - an autonomous size of about ±12% over the wheel scale, applied only while
     it stands free, scaled about the feet
 
-  A finished run (working or thinking back to idle) gets a cheer. Reduced
-  motion turns all motion off.
+  A finished run offers a brief opportunity to react. The local body director
+  (`embodiment.ts`) may stay still, lean in, or cheer. It weighs personality,
+  fading mood, recent choices and activity. It keeps twelve intent names at
+  most and resets on conversation or model change and hide. No extra model,
+  prompt, screen capture or input automation is involved. One overlay clock
+  serves desktop and chat. Its frame-time budget admits up to four optional
+  decisions per second, backs off to two, then suspends optional body work
+  under sustained slow frames. This budget applies within the overlay only.
+
+  Seated motion uses the native support rectangle. A hand can brace at
+  a fixed fraction along its moving edge while the legs swing and spine
+  leans. Screen targets project to the hip-depth plane. The two-bone
+  solver clamps reach and releases on lost support. Guidance and approval
+  pointing reserve the arms ahead of incidental contact. Explicit motions,
+  dragging, sleep and reduced motion suppress these gesture layers.
+  Reduced motion also clears pending IK weights.
 - **Avatar motion scripts.** Gestures and activities are keyframed JSON
   scripts (`motionScript.mjs` format, built-ins in `motionLibrary.mjs`) played
   by `motionLayer.ts` after liveliness and before pointing and gaze. Bone
