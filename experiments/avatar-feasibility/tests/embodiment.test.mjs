@@ -4,7 +4,7 @@ import ts from 'typescript';
 import {readFileSync} from 'node:fs';
 import {seededRandom} from '../src/liveliness.mjs';
 const source = readFileSync(new URL('../src/embodiment.ts',import.meta.url),'utf8');
-const {createBudget,createBodyDirector,trackAnchor,compose,ledgeContact} = await import(
+const {createActivityMemory,createSupportTracker,fitBody,createBudget,createBodyDirector,trackAnchor,compose,ledgeContact} = await import(
   'data:text/javascript;base64,' + Buffer.from(ts.transpileModule(source,{
     compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}
   }).outputText).toString('base64'));
@@ -81,4 +81,42 @@ test('completion has a short lifetime and can be declined or deferred',()=>{
   const d=createBodyDirector(()=>.99,createBudget());
   d.finish(0);
   assert.equal(d.step(frame(2,{supported:false})).celebrate,false);
+});
+
+test('resume an interrupted activity once, preserving its exact sample and remaining time',()=>{
+  const memory=createActivityMemory();
+  memory.pause(5,{name:'read',until:15},3.1);
+  memory.pause(9,null,0);
+  assert.equal(memory.resume(9.4),undefined);
+  assert.deepEqual(memory.resume(10),{name:'read',offset:3.1,until:20});
+  assert.equal(memory.resume(11),undefined);
+  memory.pause(12,{name:'sip',until:16},1);
+  assert.equal(memory.resume(60),undefined);
+  memory.pause(65,{name:'read',until:70},1);
+  memory.reset();
+  assert.equal(memory.resume(66),undefined);
+});
+
+test('moving support generates a brief counterbalance and releases when geometry disappears',()=>{
+  const supports=createSupportTracker();
+  const ledge={x:-200,y:120,width:400,height:100};
+  supports.observe(ledge,0);
+  supports.observe({...ledge,x:-170},.1);
+  assert.ok(supports.lean(.1)<0);
+  assert.equal(supports.observe({...ledge,x:NaN},1),null);
+  assert.ok(supports.lean(1.12)>0);
+  assert.ok(Math.abs(supports.lean(2))<.001);
+  supports.reset();
+  assert.equal(supports.lean(3),0);
+});
+
+test('scale converges on a narrow ledge and wide presentations stay within available headroom',()=>{
+  const hit={x:150,y:100,width:120,height:400};
+  const area={x:0,y:0,width:1000,height:650};
+  const edge={...area,width:180};
+  const scale=fitBody(1,1,hit,edge,area);
+  assert.ok(scale>.55&&scale<1);
+  assert.ok(Math.abs(fitBody(1,scale,{...hit,height:400*scale},edge,area)-scale)<.001);
+  assert.equal(fitBody(1.5,1,hit,null,area),490/400);
+  assert.equal(fitBody(1,1,hit,null,area),1);
 });

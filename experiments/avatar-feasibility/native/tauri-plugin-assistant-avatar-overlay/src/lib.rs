@@ -518,14 +518,14 @@ async fn settings_menu(window:WebviewWindow)->Result<Vec<tray::SettingsMenuItem>
     }).await
 }
 #[tauri::command]
-async fn settings_action(window:WebviewWindow,id:String)->Result<(),String>{
+async fn settings_action(window:WebviewWindow,id:String)->Result<bool,String>{
     caller(&window)?;
     on_main(window,move |window| {
         #[cfg(windows)]
         if id.starts_with("layout-confirm-") {
             return window_layout::confirm(&id);
         }
-        tray::settings_action(window.app_handle(),&id)
+        tray::settings_action(window.app_handle(),&id).map(|_| false)
     }).await
 }
 #[tauri::command]

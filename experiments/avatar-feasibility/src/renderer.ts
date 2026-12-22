@@ -1,4 +1,4 @@
-import { createBodyDirector, ledgeContact, overlayBudget, trackAnchor, type Anchor } from './embodiment.js';
+import { createActivityMemory, createSupportTracker, fitBody, createBodyDirector, ledgeContact, overlayBudget, trackAnchor, type Anchor } from './embodiment.js';
 import { conversationDirector, type reaction } from './conversationDirector.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -34,10 +34,13 @@ export interface AvatarRenderer {
   setBackgroundWork?(kind:'explore'|'research'|null):void;
   setSeated?(seated:boolean):void;
   setPlacement?(kind:number):void;
+  setViewport?(rect:{x:number;y:number;width:number;height:number}):void;
   setSupportSurface?(surface:SupportSurface|null):void;
   setCursor?(position:{x:number;y:number}|null):void;
   setPointingTarget?(position:{x:number;y:number}|null):void;
   setQuiet?(value:boolean):void;
+  typing?():void;
+  acknowledgeLayout?():void;
   setPerformance?(cue:import('./performance.js').StageCue|null):void;
   /** Interface element it should attend to, such as the approval card. */
   setUiFocus?(position:{x:number;y:number}|null):void;
@@ -96,12 +99,18 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   // Interface it should attend to (an approval card): it looks and turns to it,
   // and points at it briefly when it appears. Guidance pointing takes priority.
   let uiFocus:{x:number;y:number}|null=null,uiFocusAt=-Infinity;
-  let quiet=false;
+  let quiet=false, typingUntil=0;
   let stageCue: import('./performance.js').StageCue|null=null, beatStart=0;
   const presenting=()=>phase==='idle' && !dragging && !quiet && !staged && !reducedMotion.matches ? stageCue : null;
-  const attendTarget=()=>pointingTarget??(uiFocus&&phase==='approval'?uiFocus:presenting());
+  function stageTarget(){
+    const cue=presenting();
+    if(!cue?.pull)return cue;
+    const t=Math.min(1,Math.max(0,(elapsed-beatStart-.28)/.62));
+    return {...cue,x:cue.x+cue.pull*(1-t*t*(3-2*t))};
+  }
+  const attendTarget=()=>pointingTarget??(uiFocus&&phase==='approval'?uiFocus:stageTarget());
   const pointTarget=()=>pointingTarget??(uiFocus&&phase==='approval'&&elapsed-uiFocusAt<2.2?uiFocus:
-    elapsed-beatStart>.18 && elapsed-beatStart<1.2+(stageCue?.energy??0) ? presenting() : null);
+    elapsed-beatStart>.18 && elapsed-beatStart<1.2+(stageCue?.energy??0) ? stageTarget() : null);
   let pointing:ReturnType<typeof createPointingRig>|undefined;
   const gazeTarget=new THREE.Object3D();scene.add(gazeTarget);
   const cursorRay=new THREE.Raycaster();const targetPlane=new THREE.Plane();
@@ -130,6 +139,12 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   let motionLayer:MotionLayer|undefined,toolId:string|null=null,background:'explore'|'research'|null=null;
   let requested:{motion:MotionScript;seconds:number;expires:number}|null=null,flourish:{name:string;until:number}|null=null;
   const flourishes=createFlourishes();
+  const memory=createActivityMemory(), supports=createSupportTracker();
+  let screenBounds:typeof pointerHit;
+  function interruptActivity(){
+    memory.pause(elapsed,flourish,flourish?motionLayer?.offset(flourish.name,elapsed)??0:0);
+    flourish=null;
+  }
   const director=conversationDirector();
   const body = createBodyDirector();
   let anchor: Anchor | undefined;
@@ -138,6 +153,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   const bendAxis = new THREE.Vector3(1,0,0);
   const shoulderPoint = new THREE.Vector3();
   function resetBody() {
+    memory.reset();supports.reset();typingUntil=0;response=undefined;flourish=null;flourishes.reset();
     body.reset();
     anchor = undefined;
     ledgeFraction = undefined;
@@ -145,7 +161,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   }
   let response: {name:string; until:number} | undefined;
   function react(cue: ReturnType<typeof reaction>) {
-    if (!cue || reducedMotion.matches || !vrm || dragging || idleTracker.sleeping || requested || motionLayer?.request) return;
+    if (!cue || elapsed<typingUntil || quiet || reducedMotion.matches || !vrm || dragging || idleTracker.sleeping || requested || motionLayer?.request) return;
     mood.react(cue.face,elapsed);
     response={name:cue.motion,until:elapsed+1.9};
   }
@@ -282,7 +298,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     }
     return true;
   }
-  function applyPlacement(kind:number){placementKind=kind;const nextLying=kind===3,nextSeated=kind===1||kind===2;if(lying!==nextLying||seated!==nextSeated){gestureUntil=0;attachedGesture?.cancel();springResetPending=true;poseAlternate=false;poseSwitchAt=Infinity;stableSupport=undefined;captureSupportAt=elapsed+.4;}lying=nextLying;seated=nextSeated;if(seated||lying){bodyYaw=0;autoScale=1;applyPivotScale();}if(modelPivot)modelPivot.rotation.set(0,bodyYaw,0);scaleProjection();if(elapsed>=gestureUntil)chooseAnimation();}
+  function applyPlacement(kind:number){placementKind=kind;const nextLying=kind===3,nextSeated=kind===1||kind===2;if(lying!==nextLying||seated!==nextSeated){gestureUntil=0;attachedGesture?.cancel();springResetPending=true;poseAlternate=false;poseSwitchAt=Infinity;stableSupport=undefined;captureSupportAt=elapsed+.4;}lying=nextLying;seated=nextSeated;if(seated||lying)bodyYaw=0;applyPivotScale();if(modelPivot)modelPivot.rotation.set(0,bodyYaw,0);scaleProjection();if(elapsed>=gestureUntil)chooseAnimation();}
   function setStage(on: boolean) {
     if (on === staged) return;
     if (on) {
@@ -321,11 +337,11 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       animateMotion(delta);
       const explicit = Boolean(requested || motionLayer?.request || elapsed < gestureUntil);
       const blocked = reducedMotion.matches || dragging || idleTracker.sleeping || explicit || staged;
-      const target = blocked ? null : pointTarget();
+      const target = blocked || motionLayer?.occupied ? null : pointTarget();
       const supported = seated && Boolean(supportSurface && stableSupport);
       const beat = body.step({
         now: elapsed, clockMs: time, wallMs:personality.mood ? Date.now() : undefined, style: personality, supported,
-        blocked: blocked || quiet || lying || Boolean(locomotion && locomotion.kind !== 'ready'),
+        blocked: blocked || quiet || elapsed<typingUntil || lying || Boolean(locomotion && locomotion.kind !== 'ready'),
         busy: phase !== 'idle' || Boolean(stageCue || motionLayer?.name || background || response) ||
           speech.speaking(performance.now()/1000),
         guide: Boolean(pointingTarget), card: Boolean(target && !pointingTarget),
@@ -341,7 +357,10 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
         turnBone('spine',bendAxis,accent*.07*stageCue.energy);
       }
       if (host.dataset.bodyIntent !== beat.intent) host.dataset.bodyIntent = beat.intent;
-      turnBone('spine',bendAxis,beat.lean);
+      const pull=presenting()?.pull;
+      const effort=pull && !explicit && !motionLayer?.occupied ? Math.sin(Math.PI*Math.min(1,Math.max(0,(elapsed-beatStart-.2)/.85))) : 0;
+      const balance=!blocked&&!quiet&&!lying&&!stageCue?supports.lean(elapsed):0;
+      turnBone('spine',bendAxis,beat.lean+balance-.1*effort);
       turnBone('leftLowerLeg',bendAxis,beat.swing);
       turnBone('rightLowerLeg',bendAxis,-beat.swing*.75);
 
@@ -417,13 +436,16 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   }
   /** Scale about the feet so a standing avatar grows in place instead of sinking;
    * a landing squashes it briefly about the same point. */
+  let seatOffset=0;
   function applyPivotScale(){
     if(!modelPivot)return;
     const base=developmentModelScale,t=elapsed-squashStart;
     const squash=!reducedMotion.matches&&t>=0&&t<.32?Math.sin(Math.PI*t/.32)*.12:0;
     const vertical=autoScale*(1-squash),across=autoScale*(1+squash*.5);
     modelPivot.scale.set(base*across,base*vertical,base*across);
-    modelPivot.position.set(pivotCenter.x,pivotCenter.y+base*feetOffset*(1-vertical),pivotCenter.z);
+    // Seated scale changes pivot at the pelvis instead of lifting the seat.
+    const pivot=seated?seatOffset:feetOffset;
+    modelPivot.position.set(pivotCenter.x,pivotCenter.y+base*pivot*(1-vertical),pivotCenter.z);
   }
   /** Rotate a bone about a world axis over its animated pose; restored next frame. */
   function turnBone(name:import('@pixiv/three-vrm').VRMHumanBoneName,axis:THREE.Vector3,angle:number){
@@ -519,7 +541,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     let yawTarget=0;
     const moving=locomotion&&locomotion.kind!=='ready'?locomotion:null;
     const focus=staged?null:attendTarget()??(hoverAttention.tracking?cursor:null);
-    const roam=lookAround.sample(elapsed,motion&&!quiet&&standing&&!focus&&phase==='idle'&&!rest.sleeping&&!dragging);
+    const roam=lookAround.sample(elapsed,motion&&!quiet&&elapsed>=typingUntil&&standing&&!focus&&phase==='idle'&&!rest.sleeping&&!dragging);
     if(motion&&standing&&!rest.sleeping&&!dragging)yawTarget=focus&&pointerHit?THREE.MathUtils.clamp((focus.x-(pointerHit.x+pointerHit.width/2))/400,-1,1)*.45:roam;
     // Moving: face the direction of travel, mostly in profile.
     if(motion&&moving)yawTarget=moving.facing*(moving.kind==='walk'?1.2:moving.kind==='hop'?.85:moving.kind==='float'?.6:.45);
@@ -527,10 +549,12 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     if(modelPivot){modelPivot.rotation.y=bodyYaw;modelPivot.rotation.z=standing?leanRoll:0;}
     // Autonomous size: lean in for decisions and attention, only while standing free.
     const ceiling=3/Math.max(developmentModelScale,1e-3);
-    const scaleTarget=motion&&standing&&!quiet?Math.min(ceiling,presenting()?.wide ? 1+.55*personality.expressiveness : autonomousScaleTarget(phase,{sleeping:rest.sleeping,attention:hoverAttention.tracking,dragging,moving:Boolean(locomotion),speaking})):1;
+    const preferred=motion&&standing&&!quiet?Math.min(ceiling,presenting()?.wide ? 1+.55*personality.expressiveness : autonomousScaleTarget(phase,{sleeping:rest.sleeping,attention:hoverAttention.tracking,dragging,moving:Boolean(locomotion),speaking})):1;
+    const scaleTarget=motion&&!quiet&&!staged&&!dragging&&!lying&&!moving &&
+      (seated || presenting()?.wide) ? fitBody(preferred,autoScale,pointerHit,seated?supportSurface:null,screenBounds) : preferred;
     const nextScale=approach(autoScale,scaleTarget,delta,2.2);
     const squashing=elapsed-squashStart<.4;
-    if(Math.abs(nextScale-autoScale)>2e-4||squashing){autoScale=nextScale;applyPivotScale();headChanged();}
+    if(Math.abs(nextScale-autoScale)>.001||squashing){autoScale=nextScale;applyPivotScale();headChanged();}
     host.dataset.autoScale=autoScale.toFixed(3);
     // Poke hop while standing.
     const hopT=elapsed-hopStart;
@@ -583,10 +607,17 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       if (response && elapsed >= response.until) response=undefined;
       if (response && phase==='idle' && !locomotion && !idleTracker.sleeping && !background) name=response.name;
       if(name==='think'&&phase!=='idle'&&actions.has('thinking'))name=null;
-      if(quiet||stageCue||name||phase!=='idle'||locomotion||dragging||idleTracker.sleeping||!vrm)flourish=null;
+      let offset=0;
+      if(quiet||dragging||idleTracker.sleeping||reducedMotion.matches||lying||phase==='approval'||phase==='error'){
+        memory.reset();flourish=null;
+      }else if(elapsed<typingUntil||stageCue||name||phase!=='idle'||(locomotion&&locomotion.kind!=='ready')||pointingTarget)interruptActivity();
       else {
         if(flourish&&elapsed>=flourish.until)flourish=null;
-        if(!flourish){
+        const resume=!flourish && memory.resume(elapsed);
+        if(resume&&allowed(builtinMotion(resume.name))){
+          flourish=resume;offset=resume.offset;
+        }
+        if(!flourish&&!memory.waiting){
           const energy=autonomyEnergy(phase,{reducedMotion:reducedMotion.matches,sleeping:idleTracker.sleeping,dragging,speaking:false});
           const pick=flourishes.pick(elapsed,{seated,expressive:personality.expressiveness>.8&&personality.movementEnergy>.7,energy:Math.min(1,energy*2*personality.gestureFrequency),sleepy:false});
           const m=pick?builtinMotion(pick):undefined;
@@ -595,7 +626,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
         name=flourish?.name??null;
       }
       const m=name?builtinMotion(name):undefined;
-      motionLayer.play(allowed(m)?m:null,elapsed,'activity');
+      motionLayer.play(allowed(m)?m:null,elapsed,'activity',undefined,offset);
     }
     const result=motionLayer.apply(elapsed,delta);
     if(result.weight>0&&vrm.expressionManager)for(const [name,value] of Object.entries(result.face)){const current=vrm.expressionManager.getValue(name)??0;vrm.expressionManager.setValue(name,current+(value-current)*result.weight);}
@@ -619,12 +650,12 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const motion=spec.motion!==undefined?normalizeMotion(spec.motion):builtinMotion(String(spec.name??''));
       if(!motion)throw new Error(`There is no built-in motion named "${String(spec.name??'')}".`);
       const seconds=typeof spec.seconds==='number'&&Number.isFinite(spec.seconds)?Math.min(120,Math.max(.5,spec.seconds)):motion.loop?Math.max(8,motion.duration*2):motion.duration;
-      response=undefined;director.stop();requested={motion,seconds,expires:elapsed+600};flourish=null;idleTracker.activity(elapsed);
+      memory.reset();response=undefined;director.stop();requested={motion,seconds,expires:elapsed+600};flourish=null;idleTracker.activity(elapsed);
       const deferred=motion.stance==='stand'&&(seated||lying)?'This motion needs it standing. It will wait up to ten minutes.':undefined;
       return {name:motion.name,label:motion.label,seconds,...(deferred?{deferred}:{})};
     },
     stopMotion(){
-      flourishes.dismiss(elapsed);
+      memory.reset();flourishes.dismiss(elapsed);
       body.stop(elapsed);
       director.stop();
       response=undefined;
@@ -667,20 +698,32 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       inertia.observe(value,elapsed);
       if(dragging&&!value.dragging&&vrm)mood.react('land',elapsed);
       if(value.dragging)idleTracker.activity(elapsed);
+      if(value.dragging){memory.reset();flourish=null;}
       dragging=value.dragging;
     },
     setCursor(position){cursor=position&&[position.x,position.y].every(Number.isFinite)?position:null;},
     setQuiet(value){
-      quiet=value;
+      memory.reset();quiet=value;
       flourish=null;
       flourishes.reset();
       body.stop(elapsed);
+    },
+    typing(){
+      typingUntil=elapsed+1.8;
+      response=undefined;
+      director.stop();
+      interruptActivity();
+    },
+    acknowledgeLayout(){
+      if(phase!=='idle'||quiet||elapsed<typingUntil||dragging||requested||motionLayer?.request||stageCue||reducedMotion.matches||idleTracker.sleeping)return;
+      interruptActivity();
+      response={name:'nod',until:elapsed+1.4};
     },
     setPerformance(cue){
       if(cue && cue.beat!==stageCue?.beat){
         beatStart=elapsed;
         idleTracker.activity(elapsed);
-        flourish=null;
+        interruptActivity();
         response=undefined;
         director.stop();
       }
@@ -702,7 +745,12 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       host.dataset.modelScale=String(next);scaleProjection();
     },
     setSeated(next){seated=next;if(elapsed>=gestureUntil)chooseAnimation();},
-    setSupportSurface(value){supportSurface=value;if(!value)ledgeFraction=undefined;},
+    setViewport(rect){screenBounds=rect;},
+    setSupportSurface(value){
+      const next=supports.observe(value,elapsed);
+      supportSurface=next?value:null;
+      if(!supportSurface)ledgeFraction=undefined;
+    },
     setPlacement(kind){desktopPlacement=kind;if(!staged)applyPlacement(kind);},
     async loadAnimation(file,kind){if(file.size<=0||file.size>16*1024*1024||!(/\.(fbx|json|vrma)$/i.test(file.name)))throw new Error('Choose an FBX, VRMA or evaluated humanoid JSON animation up to 16 MiB.');const selection=(animationSelection.get(kind)??0)+1;animationSelection.set(kind,selection);const bytes=await file.arrayBuffer();if(disposed||animationSelection.get(kind)!==selection)return;installAnimation(kind,bytes);animationBytes.set(kind,bytes);},
     geometry(){
@@ -711,9 +759,13 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const rect=host.getBoundingClientRect();const project=(p:THREE.Vector3)=>{p.project(camera);return{x:rect.x+(p.x+1)*rect.width/2,y:rect.y+(1-p.y)*rect.height/2};};
       const hip=vrm.humanoid.getRawBoneNode('hips');if(!hip)return undefined;const hipWorld=hip.getWorldPosition(new THREE.Vector3());
       // Contact slightly below the pelvis lifts seated bodies above the supporting edge.
-      if(seated)hipWorld.y-=modelHeight*developmentModelScale*.035;
+      if(seated){
+        hipWorld.y-=modelHeight*developmentModelScale*autoScale*.035;
+        if(modelPivot && (!stableSupport||Number.isFinite(captureSupportAt)))
+          seatOffset=(hipWorld.y-modelPivot.position.y)/Math.max(.001,modelPivot.scale.y);
+      }
       const seat=project(hipWorld);
-      const bounds=new THREE.Box3();for(const name of Object.keys(vrm.humanoid.humanBones) as import('@pixiv/three-vrm').VRMHumanBoneName[]){const node=vrm.humanoid.getRawBoneNode(name);if(node)bounds.expandByPoint(node.getWorldPosition(new THREE.Vector3()));}const soleY=bounds.min.y-modelHeight*developmentModelScale*autoScale*.02,standWorld=new THREE.Vector3(hipWorld.x,soleY,hipWorld.z);bounds.expandByScalar(modelHeight*developmentModelScale*.09);const corners=[];for(const x of [bounds.min.x,bounds.max.x])for(const y of [bounds.min.y,bounds.max.y])for(const z of [bounds.min.z,bounds.max.z])corners.push(project(new THREE.Vector3(x,y,z)));
+      const bounds=new THREE.Box3();for(const name of Object.keys(vrm.humanoid.humanBones) as import('@pixiv/three-vrm').VRMHumanBoneName[]){const node=vrm.humanoid.getRawBoneNode(name);if(node)bounds.expandByPoint(node.getWorldPosition(new THREE.Vector3()));}const soleY=bounds.min.y-modelHeight*developmentModelScale*autoScale*.02,standWorld=new THREE.Vector3(hipWorld.x,soleY,hipWorld.z);bounds.expandByScalar(modelHeight*developmentModelScale*autoScale*.09);const corners=[];for(const x of [bounds.min.x,bounds.max.x])for(const y of [bounds.min.y,bounds.max.y])for(const z of [bounds.min.z,bounds.max.z])corners.push(project(new THREE.Vector3(x,y,z)));
       const x=Math.max(0,Math.min(...corners.map(p=>p.x))),y=Math.max(0,Math.min(...corners.map(p=>p.y)));const right=Math.min(innerWidth,Math.max(...corners.map(p=>p.x))),bottom=Math.min(innerHeight,Math.max(...corners.map(p=>p.y)));
       // Contact uses the evaluated skeleton, independent of generous pointer hit padding.
       const floorContact=project(new THREE.Vector3(bounds.getCenter(new THREE.Vector3()).x,bounds.min.y+modelHeight*developmentModelScale*.06,bounds.getCenter(new THREE.Vector3()).z)).y;
@@ -726,7 +778,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       if(headNode){
         const world=headNode.getWorldPosition(new THREE.Vector3());
         const centre=project(world.clone());
-        const edge=project(world.clone().add(new THREE.Vector3(modelHeight*developmentModelScale*.055,0,0)));
+        const edge=project(world.clone().add(new THREE.Vector3(modelHeight*developmentModelScale*autoScale*.055,0,0)));
         const radius=Math.max(8,Math.abs(edge.x-centre.x));
         head={x:centre.x-radius,y:centre.y-radius,width:radius*2,height:radius*2};
       }
@@ -738,7 +790,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       // A motion that holds it in place, or one it was asked to play, keeps it put.
       const autonomy=motionLayer?.holding||motionLayer?.source==='request'?0:autonomyEnergy(phase,{reducedMotion:reducedMotion.matches,sleeping:idleTracker.sleeping,dragging,speaking:speech.speaking(performance.now()/1000)});
       const goal=pointingTarget?{goalX:pointingTarget.x,goalY:pointingTarget.y}:{};
-      return{placement:placementKind,supportReady,headReady:elapsed>=headSettlesAt,seatX:support.x,seatY:support.y,feetY:bottom,standX:Math.max(0,stand.x),standY:Math.max(0,stand.y),autonomy:quiet||stageCue?0:Math.min(1,autonomy*2*personality.movementEnergy),...goal,hit:pointerHit,head};
+      return{placement:placementKind,supportReady,headReady:elapsed>=headSettlesAt,seatX:support.x,seatY:support.y,feetY:bottom,standX:Math.max(0,stand.x),standY:Math.max(0,stand.y),autonomy:quiet||elapsed<typingUntil||stageCue||memory.waiting?0:Math.min(1,autonomy*2*personality.movementEnergy),...goal,hit:pointerHit,head};
     },
     async loadModel(file) {
       validateModelSize(file.size);

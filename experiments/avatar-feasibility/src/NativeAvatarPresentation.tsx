@@ -28,6 +28,7 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
   const container=useRef<HTMLDivElement>(null);
   const surface=useRef<AvatarSurface|null>(null);
   const connectedNow=useRef(connected);connectedNow.current=connected;
+  const layoutRevision=useRef(0);
   const stage=useRef<ReturnType<typeof createPerformance>|null>(null);
   const controls=useRef<HTMLDivElement>(null);
   const lease=useRef<NativeOverlayLease|undefined>(undefined);
@@ -132,7 +133,10 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
       changed:()=>publish(true),
     });
     stage.current=performanceStage;
-    const checkPerformance=()=>performanceStage.valid();
+    const checkPerformance=()=>{
+      if(!layoutAllowed())layoutRevision.current++;
+      performanceStage.valid();
+    };
     root.addEventListener('avatar-snapshot',checkPerformance);
     let pointer: {x:number;y:number}|null=null;
     let quiet=false,systemQuiet=false;
@@ -165,7 +169,12 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
           performanceStage.stop();
           if(!layoutAllowed())throw new Error('Desktop is busy.');
         }
-        await current.settingsAction(id);
+        const revision=++layoutRevision.current;
+        const owner=current, actor=surface.current, conversation=presentation.getSnapshot().workspace.activeConversationId;
+        const verified=await owner.settingsAction(id);
+        if(verified===true && revision===layoutRevision.current && id.startsWith('layout-confirm-') && alive && owner===current &&
+           actor===surface.current && !quiet && !systemQuiet && !performanceStage.active() && layoutAllowed() &&
+           presentation.getSnapshot().workspace.activeConversationId===conversation)actor?.acknowledgeLayout();
       },
       error:accessibleError,
     });
@@ -309,6 +318,7 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
     void subscribeToMotion(request=>{
       const current=surface.current;
       if(!current)throw new Error('The avatar is still loading.');
+      layoutRevision.current++;
       if(request.kind==='stop'){stage.current?.stop();current.stopMotion();return {stopped:true};}
       stage.current?.stop();
       if(request.kind==='background'){

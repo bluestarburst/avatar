@@ -236,10 +236,11 @@ test('avatar right-click opens live tray settings, pages submenus and dismisses 
   try{
     const host=window.document.createElement('div');window.document.body.append(host);const root=createRoot(host);const actions=[];let reads=0,releases=0;
     const presentation={getSnapshot:()=>({contractVersion:1,activity:{phase:'idle',conversationId:null,runId:null},capabilities:{cancelRun:false},workspace:{}}),subscribe:()=>()=>{},async dispatch(){throw new Error('Settings must never dispatch an agent command');}};
+    let verified=false, acknowledgements=0, resolveMove;
     const menu=[{id:'position',label:'Position',enabled:true,items:[{id:'avatar-place-bottom',label:'Sit at display bottom',enabled:true}]},{id:'avatar-debug',label:'Show window outlines',enabled:true}];
-    const overlay={async acquire(){return {supported:true,async resize(){},nonactivating:true,async setRegions(){},async placement(){return 0;},async settingsMenu(){reads++;return menu;},async settingsAction(id){actions.push(id);},async release(){releases++;}};}};
+    const overlay={async acquire(){return {supported:true,async resize(){},nonactivating:true,async setRegions(){},async placement(){return 0;},async settingsMenu(){reads++;return menu;},async settingsAction(id){actions.push(id);return verified;},async release(){releases++;}};}};
     const geometry={seatX:100,seatY:150,feetY:300,hit:{x:50,y:50,width:150,height:250}};
-    const renderer=node=>{node.innerHTML='<canvas></canvas>';return {update(){},wave(){},geometry:()=>geometry,setSeated(){},async loadModel(){return true;},dispose(){}};};
+    const renderer=node=>{node.innerHTML='<canvas></canvas>';return {update(){},wave(){},acknowledgeLayout(){acknowledgements++;},geometry:()=>geometry,setSeated(){},async loadModel(){return true;},dispose(){}};};
     await act(async()=>root.render(React.createElement(NativeAvatarPresentation,{presentation,overlay,createRenderer:renderer})));
     const extension=host.querySelector('.avatar-extension');extension.getBoundingClientRect=()=>({left:0,top:0,right:420,bottom:660});
     const canvas=host.querySelector('canvas'),popup=host.querySelector('.avatar-settings');
@@ -266,6 +267,19 @@ test('avatar right-click opens live tray settings, pages submenus and dismisses 
     await act(async()=>host.querySelector('[data-end]').click());
     assert.equal(host.querySelector('.avatar-performance').hidden,true);
     assert.ok(actions.every(id=>!id.startsWith('stage')));
+    menu.push({id:'layout-confirm-7',label:'Center',enabled:true});
+    for(const result of [false,true]){
+      verified=result;
+      await act(async()=>rightClick(100,100));
+      await act(async()=>popup.querySelector('[data-settings-id="layout-confirm-7"]').click());
+      assert.equal(acknowledgements,result?1:0);
+    }
+    verified=new Promise(resolve=>{resolveMove=resolve;});
+    await act(async()=>rightClick(100,100));
+    await act(async()=>popup.querySelector('[data-settings-id="layout-confirm-7"]').click());
+    snapshot.workspace.activeConversationId='other';
+    await act(async()=>resolveMove(true));
+    assert.equal(acknowledgements,1,'late result must not animate another conversation');
     await act(async()=>root.unmount());assert.equal(releases,1);assert.equal(host.querySelector('.avatar-settings'),null);
   }finally{for(const[key,descriptor]of saved){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}await window.happyDOM.close();}
 });

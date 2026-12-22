@@ -684,8 +684,19 @@ To retire or rename a profile:
   - body turns toward the pointer, the travel direction or an approval card,
     which it also briefly points at
   - hair and clothing spring bones pushed by the overlay window's movement
-  - an autonomous size of about ±12% over the wheel scale, applied only while
-    it stands free, scaled about the feet
+  - standing scale changes with attention, speech and activity. Invited wide
+    presentations allow up to 55% growth within the model and viewport limits.
+    A narrow seat can reduce scale to 55% of the wheel setting. Seated scaling
+    pivots near the pelvis and leaves the wheel preference unchanged.
+
+  The renderer can suspend one idle activity for up to 45 seconds of animation
+  time, preserving the local clip name, sample offset and remaining duration.
+  Composer input suppresses optional gestures and wandering for 1.8 seconds.
+  After an interruption, a 650 ms pause precedes resumption. Stop, quiet mode,
+  drag, sleep, approval, hiding the surface and conversation or model changes
+  discard the activity. Requested clips and tool executions never enter this
+  memory. A moving support produces a short counterbalance and losing it can
+  trigger a settling motion. See the [implementation tracker](docs/avatar-living-character.md).
 
   A finished run offers a brief opportunity to react. The local body director
   (`embodiment.ts`) may stay still, lean in, or cheer. It weighs personality,
@@ -716,7 +727,9 @@ To retire or rename a profile:
   control strip adds an input region. Highlight pointer follows the local
   cursor for ten seconds when explicitly selected from the menu. End or Escape clears the canvas.
   Conversation changes, approvals, guidance and loss of space interrupt
-  playback. Reduced motion starts paused. Quiet movement is a session
+  playback. An invited wide explanation can move from the actor toward the
+  open space while the arm follows a visual target. Prop release precedes
+  pointing. Reduced motion starts paused. Quiet movement is a session
   preference. Windows also uses the shell notification state and checks Escape
   during presentations because the overlay does not take focus.
 - **Window centering (Windows).** Only the local overlay settings command
@@ -725,7 +738,9 @@ To retire or rename a profile:
   rechecks before moving, then verifies the observed position. Undo requires
   a new confirmation within five minutes and matching foreground window,
   geometry and work area. No window handle, coordinates or title pass through
-  the stage. This operation is absent from the agent settings dispatcher.
+  the stage. Only verified completion can trigger a local nod, subject to
+  current activity and ownership. Refusal returns false. This operation is
+  absent from the agent settings dispatcher.
   Existing Hermes computer use, Fabric and remote approvals run independently.
 - **Avatar motion scripts.** Gestures and activities are keyframed JSON
   scripts (`motionScript.mjs` format, built-ins in `motionLibrary.mjs`) played

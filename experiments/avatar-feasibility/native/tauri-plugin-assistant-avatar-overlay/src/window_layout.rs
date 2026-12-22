@@ -152,7 +152,7 @@ impl Menu {
     }
 }
 
-pub fn confirm(id: &str) -> Result<(), String> {
+pub fn confirm(id: &str) -> Result<bool, String> {
     let op = MENU
         .with_borrow_mut(|m| m.take_offer(id))
         .ok_or("Reopen Avatar's menu and select the window again.")?;
@@ -161,7 +161,7 @@ pub fn confirm(id: &str) -> Result<(), String> {
     result
 }
 
-fn apply(op: Operation) -> Result<(), String> {
+fn apply(op: Operation) -> Result<bool, String> {
     let hwnd = op.before.hwnd as HWND;
     let stale = "The active window changed. Nothing was moved.";
     if unsafe { GetForegroundWindow() } != hwnd || snapshot(hwnd) != Some(op.before) {
@@ -195,7 +195,7 @@ fn apply(op: Operation) -> Result<(), String> {
         return Err("Could not display the confirmation.".into());
     }
     if answer != IDYES {
-        return Ok(());
+        return Ok(false);
     }
     let mut rechecked = [0u16; 512];
     if opened.elapsed() > Duration::from_secs(30)
@@ -222,7 +222,7 @@ fn apply(op: Operation) -> Result<(), String> {
         return Err("Could not verify the new window position.".into());
     }
     MENU.with_borrow_mut(|m| m.undo = op.reverse(op.after).map(|op| (Instant::now(), op)));
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

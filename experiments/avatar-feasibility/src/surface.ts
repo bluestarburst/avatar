@@ -40,6 +40,8 @@ export function mountAvatarSurface(
   let selectedModel = 0;
   const eventController = new AbortController();
   const eventOptions = { signal: eventController.signal };
+  // Local composer activity only. No key values or text enter the director.
+  element('#avatar-prompt').addEventListener('input',()=>renderer.typing?.(),eventOptions);
   const callButton=root.querySelector<HTMLButtonElement>('[data-call]');
   callButton?.addEventListener('click',()=>{
     const call=presentation.getSnapshot().call;
@@ -198,14 +200,15 @@ export function mountAvatarSurface(
     setCanSend(value:boolean) {if(!alive)return;canSend=value;updateReadiness();},
     wave: () => renderer.wave(),
     setQuiet:(value:boolean)=>renderer.setQuiet?.(value),
+    acknowledgeLayout:()=>renderer.acknowledgeLayout?.(),
     setPerformance:(cue:import('./performance.js').StageCue|null)=>renderer.setPerformance?.(cue),
     setCursor:(value:{x:number;y:number}|null)=>{renderer.setCursor?.(value);chat?.cursor(value);},
     setPointingTarget:(value:{x:number;y:number}|null)=>renderer.setPointingTarget?.(value),
     setSupportSurface:(value:import('./hairSurfaceOcclusion.js').SupportSurface|null)=>renderer.setSupportSurface?.(value),
-    setViewport:(value:{x:number;y:number;width:number;height:number})=>{chat?.viewport(value);approval?.viewport(value);},
+    setViewport:(value:{x:number;y:number;width:number;height:number})=>{renderer.setViewport?.(value);chat?.viewport(value);approval?.viewport(value);},
     setPointerClick:(value:{revision:number;x:number;y:number})=>approval?.pointerClick(value),
     setAvatarClicks:(value:number,doubleClicks?:number,singleClicks?:number)=>{if(avatarClickCount!==undefined&&value!==avatarClickCount)renderer.touch?.();avatarClickCount=value;chat?.avatarClicks(value,doubleClicks,singleClicks);},
-    setScene:(value:{visibleViewport:{x:number;y:number;width:number;height:number};panelPosition:{x:number;y:number;dragging:boolean};motion?:import('./renderer.js').LocomotionState|null})=>{renderer.setPanelMotion?.(value.panelPosition);if('motion' in value)renderer.setLocomotion?.(value.motion??null);chat?.scene(value);approval?.viewport(value.visibleViewport);},
+    setScene:(value:{visibleViewport:{x:number;y:number;width:number;height:number};panelPosition:{x:number;y:number;dragging:boolean};motion?:import('./renderer.js').LocomotionState|null})=>{renderer.setViewport?.(value.visibleViewport);renderer.setPanelMotion?.(value.panelPosition);if('motion' in value)renderer.setLocomotion?.(value.motion??null);chat?.scene(value);approval?.viewport(value.visibleViewport);},
     setPanelPosition:(value:{x:number;y:number;dragging:boolean})=>{renderer.setPanelMotion?.(value);chat?.panelPosition(value);},
     speak:(cue:unknown)=>renderer.speak?.(cue),
     playMotion:(spec:{name?:string;motion?:unknown;seconds?:number})=>{if(!renderer.playMotion)throw new Error('Motions are unavailable in this renderer.');return renderer.playMotion(spec);},

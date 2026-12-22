@@ -6,7 +6,7 @@ import { createMotionProp, type MotionProp, type PropFrame } from './motionProps
 
 export type MotionScript = ReturnType<typeof normalizeMotion>;
 type Source = 'activity' | 'request';
-interface Playing { motion: MotionScript; start: number; seconds: number; source: Source }
+interface Playing { offset:number; motion: MotionScript; start: number; seconds: number; source: Source }
 
 const BUILTIN = new Map<string, MotionScript>(MOTION_LIBRARY.map(motion => [motion.name, normalizeMotion(motion)]));
 export function builtinMotion(name: string): MotionScript | undefined { return BUILTIN.get(name); }
@@ -71,17 +71,21 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
       const active = next ?? (stopping ? null : current);
       return active?.source === 'request' ? active.motion : undefined;
     },
+    offset(name:string, elapsed:number){
+      return current?.motion.name===name ? current.offset+elapsed-current.start : 0;
+    },
+    get occupied(){return weight>.12 && Boolean(current?.motion.props.length);},
     get source() { return current?.source ?? null; },
     /** A motion that keeps it in place (no wandering while it plays). */
     get holding() { return Boolean(current && !stopping && current.motion.hold && weight > .05); },
     get gazeOwned() { return Boolean(current && current.motion.gaze === 'own' && weight > .5); },
     /** Play `motion` (null stops). Repeating the same motion and source keeps it running. */
-    play(motion: MotionScript | null, elapsed: number, source: Source, seconds?: number) {
+    play(motion: MotionScript | null, elapsed: number, source: Source, seconds?: number, offset=0) {
       if (!motion) { if (current && current.source === source) stopping = true; if (next?.source === source) next = null; return; }
       if (current && !stopping && current.motion === motion && current.source === source) return;
       if (next && next.motion === motion && next.source === source) return;
       // A queued clip gets its full playback time after the outgoing fade.
-      const playing = { motion, start: elapsed, seconds: seconds ?? Infinity, source };
+      const playing = { motion, offset, start: elapsed, seconds: seconds ?? Infinity, source };
       if (current && weight > .02) { next = playing; stopping = true; } else { next = null; begin(playing); }
     },
     stop() { stopping = true; next = null; },
@@ -95,7 +99,7 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
         else { current = null; stopping = false; rebuildProps(null); }
       }
       if (!current || weight < 1e-3) return result;
-      const sample = sampleMotionScript(current.motion, elapsed - current.start);
+      const sample = sampleMotionScript(current.motion, current.offset + elapsed - current.start);
       if (!current.motion.loop && sample.done && !stopping) stopping = true;
       const w = weight * weight * (3 - 2 * weight);
       result.weight = w;

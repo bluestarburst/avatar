@@ -131,3 +131,22 @@ test('pointer highlighting is explicit, temporary, and cannot restart from curso
   assert.equal(cues.at(-1),null);
   assert.equal(stage.active(),false);
 });
+
+test('only invited wide presentations draw content from the actor toward the final anchor',t=>{
+  const {stage,cues,options}=setup(t);
+  stage.menu();stage.start(false);
+  assert.equal(cues.at(-1).pull,undefined);
+  stage.stop();stage.menu();stage.start(true);
+  assert.ok(cues.at(-1).pull<0);
+  stage.stop();options.energy=()=>0;
+  stage.menu();stage.start(true);
+  assert.equal(cues.at(-1).pull,undefined);
+});
+
+test('a composer input interrupts a wide reveal without retaining its queued cues',t=>{
+  const {stage,win,root,cues}=setup(t);
+  stage.menu();assert.ok(stage.start(true));
+  root.dispatchEvent(new win.Event('input',{bubbles:true}));
+  assert.equal(stage.active(),false);
+  assert.equal(cues.at(-1),null);
+});

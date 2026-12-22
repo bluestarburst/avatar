@@ -41,7 +41,7 @@ export function createNativeOverlay(invoke: OverlayInvoke) {
         },
         settingsAction(id:string) {
           if (released || !support.supported) return Promise.reject(new Error('Overlay lease is inactive.'));
-          return perform(() => invoke<void>(command('settings_action'),{id}));
+          return perform(() => invoke<boolean>(command('settings_action'),{id}));
         },
         stopGuidance(runID:string,ownerEpoch:string) {
           if (released || !support.supported) return Promise.reject(new Error('Overlay lease is inactive.'));

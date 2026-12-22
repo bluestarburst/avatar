@@ -164,3 +164,73 @@ export function createBodyDirector(random = Math.random, budget = overlayBudget)
     },
   };
 }
+
+// One suspended local activity, never a tool call, user request or conversation.
+export function createActivityMemory() {
+  let saved: {name:string; offset:number; remaining:number; expires:number} | undefined;
+  let readyAt=0;
+  return {
+    reset(){saved=undefined;},
+    pause(now:number, activity:{name:string;until:number}|null, offset:number) {
+      if(activity && activity.until-now>.65 && Number.isFinite(offset) && offset>=0)
+        saved={name:activity.name, offset, remaining:activity.until-now, expires:now+45};
+      readyAt=now+.65;
+    },
+    get waiting(){return Boolean(saved);},
+    resume(now:number) {
+      if(!saved || now<readyAt)return;
+      const item=saved;
+      saved=undefined;
+      if(now>=item.expires)return;
+      return {name:item.name,offset:item.offset,until:now+item.remaining};
+    },
+  };
+}
+
+// Work in logical screen coordinates. Do not derive the next scale from a
+// silhouette already multiplied by that scale, which would oscillate.
+export function fitBody(preferred:number, current:number, hit:Rect|undefined,
+  support:Rect|null, view:Rect|undefined) {
+  if(!hit || !finiteRect(hit) || !Number.isFinite(current) || current<=0)return preferred;
+  let limit=preferred;
+  if(view && finiteRect(view)){
+    const feet=hit.y+hit.height;
+    const centre=hit.x+hit.width/2;
+    const room=Math.min(centre-view.x,view.x+view.width-centre);
+    limit=Math.min(limit,current*(feet-view.y-10)/hit.height,current*(2*room-12)/hit.width);
+  }
+  if(support && finiteRect(support)){
+    // Never grow past the resting size while seated. A transient arm reach
+    // must not change the body's footprint.
+    limit=Math.min(limit,current*support.width/(hit.height*.65));
+  }
+  return Math.max(.55,limit);
+}
+export function finiteRect(r:Rect) {
+  return [r.x,r.y,r.width,r.height].every(Number.isFinite)&&r.width>0&&r.height>0;
+}
+
+export function createSupportTracker(){
+  let previous:Rect|null=null, lostAt=-Infinity, shift=0, changedAt=-Infinity;
+  return {
+    reset(){previous=null;lostAt=changedAt=-Infinity;shift=0;},
+    observe(next:Rect|null,now:number){
+      const surface=next&&finiteRect(next)?next:null;
+      if(previous&&!surface)lostAt=now;
+      if(previous&&surface){
+        const dx=surface.x-previous.x;
+        if(Math.abs(dx)>1){
+          shift=Math.max(-1,Math.min(1,dx/50));
+          changedAt=now;
+        }
+      }
+      previous=surface?{...surface}:null;
+      return surface;
+    },
+    lean(now:number){
+      const t=Math.min(1,Math.max(0,(now-lostAt)/.65));
+      const recovery=t<1?.095*Math.sin(t*Math.PI*2)*(1-t):0;
+      return recovery-.065*shift*Math.exp(-Math.max(0,now-changedAt)*7);
+    }
+  };
+}

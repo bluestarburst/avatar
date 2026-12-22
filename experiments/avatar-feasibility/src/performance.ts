@@ -3,7 +3,7 @@ import type { SettingsMenuItem } from './nativeOverlay.js';
 
 type Rect = {x:number;y:number;width:number;height:number};
 type Point = {x:number;y:number};
-export type StageCue = {x:number;y:number;wide:boolean;beat:number;energy:number};
+export type StageCue = {x:number;y:number;wide:boolean;beat:number;energy:number;pull?:number};
 type Reply = {id:string;message:string;text:string};
 type Page = {text:string;code:boolean};
 
@@ -280,13 +280,19 @@ export function createPerformance(root:HTMLElement, options:Options) {
     }
   }
 
+  let pull=0;
+  function cancelReveal(){
+    for(const node of [content,drawSurface]){
+      for(const a of node.getAnimations?.()??[]){
+        void a.finished.catch(()=>undefined);
+        a.cancel();
+      }
+    }
+  }
   function stop(){
     if(!current && !freeformActive)return;
     win.clearTimeout(timer);
-    for(const animation of content.getAnimations?.()??[]){
-      void animation.finished.catch(()=>undefined);
-      animation.cancel();
-    }
+    cancelReveal();
     serial++;
     current=undefined;
     freeform=[];
@@ -360,7 +366,10 @@ export function createPerformance(root:HTMLElement, options:Options) {
     const center=box.y+box.height/2;
     Object.assign(layer.style,{left:(box.x-area.x)+'px',top:(center-area.y)+'px',width:box.width+'px',maxHeight:box.height+'px'});
     renderCanvas();
-    options.cue({x:box.x+(side==='left'?0:side==='right'?box.width:box.width*.45),y:center,wide,beat:index,energy});
+    const distance=side==='left'?box.x-actor.x-actor.width:side==='right'?actor.x-box.x-box.width:0;
+    pull=wide && energy>0 && !win.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ? Math.max(0,Math.min(64,distance-6))*(side==='left'?-1:1) : 0;
+    options.cue({x:box.x+(side==='left'?0:side==='right'?box.width:box.width*.45),y:center,wide,beat:index,energy,...(pull?{pull}:{})});
     options.changed();
   }
   function schedule(){
@@ -378,6 +387,7 @@ export function createPerformance(root:HTMLElement, options:Options) {
   }
   function show(next:number):void{
     if(!valid()||!current)return;
+    cancelReveal();
     index=next;
     const page=deck[index];
     const steps=page.text.split(/\s+(?:->|→)\s+/);
@@ -420,7 +430,14 @@ export function createPerformance(root:HTMLElement, options:Options) {
       }
     }
     renderCanvas();
-    if(energy>.5&&!win.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+    if(pull){
+      // The canvas and the text move together. The renderer follows the same
+      // smoothstep trajectory after the eyes and hand have taken their places.
+      for(const node of [content,drawSurface])node.animate?.([
+        {opacity:0,transform:'translateX('+pull+'px)'},
+        {opacity:1,transform:'translateX(0px)'}
+      ],{duration:620,delay:280,fill:'backwards',easing:'cubic-bezier(.3333,0,.6667,1)'});
+    }else if(energy>.5&&!win.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
       content.animate?.([{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:220,easing:'ease-out'});
     schedule();
   }
@@ -431,6 +448,7 @@ export function createPerformance(root:HTMLElement, options:Options) {
   win.addEventListener('keydown',e=>{
     if(e.key==='Escape'||(e.key.length===1&&!(e.key===' '&&canvas.contains(e.target as Node))))stop();
   },{signal:abort.signal,capture:true});
+  root.addEventListener('input',stop,{signal:abort.signal});
   doc.addEventListener('visibilitychange',stop,{signal:abort.signal});
   win.addEventListener('resize',stop,{signal:abort.signal});
   return {
