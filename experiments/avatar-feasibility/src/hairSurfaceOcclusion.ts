@@ -4,13 +4,12 @@ export interface SupportSurface {x:number;y:number;width:number;height:number;co
 /** Presentation-only mask: long hair sits behind an attached surface, including
  * strands pulled forward by spring physics. Other body materials remain visible.
  */
-export function createHairSurfaceOcclusion(vrm:VRM){
+export function createHairSurfaceOcclusion(vrm:VRM,extra:readonly THREE.Material[]=[]){
  const surface={value:new THREE.Vector4()},radius={value:0},enabled={value:0};
  const materials=new Set<THREE.Material>();
- vrm.scene.traverse(node=>{
-  if(!(node as THREE.Mesh).isMesh)return;
-  const mesh=node as THREE.Mesh;
-  for(const material of (Array.isArray(mesh.material)?mesh.material:[mesh.material]) as THREE.Material[]){
+ const all:THREE.Material[]=[...extra];
+ vrm.scene.traverse(node=>{if((node as THREE.Mesh).isMesh)all.push(...[(node as THREE.Mesh).material].flat());});
+  for(const material of all){
    if(!/hair|髪/i.test(material.name)||materials.has(material))continue;
    materials.add(material);const previous=material.onBeforeCompile,previousKey=material.customProgramCacheKey.bind(material);
    material.onBeforeCompile=(shader,renderer)=>{
@@ -23,7 +22,6 @@ export function createHairSurfaceOcclusion(vrm:VRM){
    };
    material.customProgramCacheKey=()=>previousKey()+'-avatar-hair-surface-v1';material.needsUpdate=true;
   }
- });
  return {update(rect:SupportSurface|null,viewport:SupportSurface,buffer:THREE.Vector2){
   enabled.value=rect&&[rect.x,rect.y,rect.width,rect.height].every(Number.isFinite)&&rect.width>0&&rect.height>0?1:0;
   if(!enabled.value||!rect)return;

@@ -236,6 +236,19 @@ pub fn confirm(id: &str) -> Result<bool, String> {
     result
 }
 
+/// Closing the confirmation can leave another window active. The person just
+/// approved this one by name, so hand focus back to it before moving it.
+fn refocus(hwnd: HWND) -> bool {
+    for _ in 0..10 {
+        if unsafe { GetForegroundWindow() } == hwnd {
+            return true;
+        }
+        unsafe { SetForegroundWindow(hwnd) };
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    unsafe { GetForegroundWindow() == hwnd }
+}
+
 fn ask(op: Operation, id: &str) -> Result<bool, String> {
     let hwnd = op.before.hwnd as HWND;
     let stale = "The active window changed. Nothing was moved.";
@@ -274,10 +287,10 @@ fn ask(op: Operation, id: &str) -> Result<bool, String> {
     }
     let mut rechecked = [0u16; 512];
     if opened.elapsed() > Duration::from_secs(30)
-        || unsafe { GetForegroundWindow() } != hwnd
         || snapshot(hwnd) != Some(op.before)
         || unsafe { GetWindowTextW(hwnd, rechecked.as_mut_ptr(), rechecked.len() as i32) } != len
         || rechecked != title
+        || !refocus(hwnd)
     {
         return Err(stale.into());
     }

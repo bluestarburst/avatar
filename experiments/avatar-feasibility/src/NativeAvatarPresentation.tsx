@@ -160,10 +160,13 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
             {id:'scene-pull',label:'Pull',enabled:true},
             {id:'scene-stop',label:'Return to rest',enabled:true},
           ]}]:[];
-        return [...performanceStage.menu(),...poses,...(pointer && !performanceStage.active() && layoutAllowed()
+        const look=surface.current?.appearance();
+        return [...performanceStage.menu(),...poses,...(look?[{id:'look-drawn',label:'Anime look',checked:look==='drawn',enabled:true}]:[]),...(pointer && !performanceStage.active() && layoutAllowed()
           ? [{id:'stage-pointer',label:'Highlight pointer for 10 seconds',enabled:true}] : []),{id:'stage-quiet',label:'Quiet movement',checked:quiet,enabled:true},...items.filter(item=>!item.id.startsWith('layout-confirm-') || layoutAllowed())];
       },
       action:async id=>{
+        // A new look never interrupts what it is doing.
+        if(id==='look-drawn'){surface.current?.setAppearance(surface.current.appearance()==='drawn'?'model':'drawn');return;}
         cancelScene();
         if(id==='scene-stop')return;
         if(id==='scene-close'||id==='scene-peek'||id==='scene-hang'||id==='scene-pull'){

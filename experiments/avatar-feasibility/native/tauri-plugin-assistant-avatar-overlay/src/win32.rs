@@ -18,7 +18,7 @@ use std::{
 };
 use tauri::{AppHandle, Manager, WebviewWindow, Wry};
 use windows_sys::{core::BOOL, Win32::{
-    Foundation::{HWND, LPARAM, POINT, RECT},
+    Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::{
         Dwm::{
             DwmGetWindowAttribute, DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_BORDER_COLOR,
@@ -31,6 +31,7 @@ use windows_sys::{core::BOOL, Win32::{
     UI::{
         HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
         Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, VK_LBUTTON, VK_RBUTTON},
+        Shell::{DefSubclassProc, SetWindowSubclass},
         WindowsAndMessaging::{
             EnumWindows, GetWindow, GW_CHILD, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetSystemMetrics,
             GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
@@ -39,7 +40,7 @@ use windows_sys::{core::BOOL, Win32::{
             SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING,
             SWP_NOSIZE, SWP_NOZORDER, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_THICKFRAME,
             WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-            WS_EX_TRANSPARENT,
+            WS_EX_TRANSPARENT, WM_NCACTIVATE, WM_NCPAINT,
         },
     },
 }};
@@ -109,6 +110,17 @@ fn host_bounds(monitor: &Monitor) -> Rect {
         host.height -= 1.0;
     }
     host
+}
+
+/// With DWM's frame disabled, Windows still paints a classic title bar across
+/// the overlay each time it gains or loses activation. Leave nothing to paint.
+unsafe extern "system" fn skip_frame_paint(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
+    match message {
+        WM_NCPAINT => 0,
+        // -1 keeps the activation change and skips only the caption repaint.
+        WM_NCACTIVATE => DefSubclassProc(hwnd, message, wparam, -1),
+        _ => DefSubclassProc(hwnd, message, wparam, lparam),
+    }
 }
 
 fn frameless_style(style: u32) -> u32 {
@@ -366,6 +378,11 @@ impl Overlay {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_NOSENDCHANGING,
             );
         }
+        // A window can only be subclassed from the thread that owns it.
+        let hwnd = self.hwnd;
+        let _ = self.window.run_on_main_thread(move || unsafe {
+            SetWindowSubclass(hwnd_of(hwnd), Some(skip_frame_paint), 1, 0);
+        });
     }
 
     fn apply(&self, out: Output, view: &Observation) {

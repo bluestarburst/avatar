@@ -200,6 +200,8 @@ export function mountAvatarSurface(
     setCanSend(value:boolean) {if(!alive)return;canSend=value;updateReadiness();},
     wave: () => renderer.wave(),
     setQuiet:(value:boolean)=>renderer.setQuiet?.(value),
+    setAppearance:(value:'drawn'|'model')=>renderer.setAppearance?.(value),
+    appearance:()=>renderer.appearance?.(),
     sceneAction:(action:import('./life.js').SceneAction|null)=>renderer.sceneAction?.(action),
     pullReady:()=>renderer.pullReady?.()??false,
     canReachPoint:(point:{x:number;y:number},side?:import('./performance.js').ReplyEdgeSide)=>renderer.canReachPoint?.(point,side)??true,

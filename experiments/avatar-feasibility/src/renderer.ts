@@ -15,6 +15,7 @@ import { createLoadFence, sampleMotion, validateModelSize } from './motion.mjs';
 import { createAvatarScalePreference } from './chatState.mjs';
 import { createAttachedGesture } from './attachedGesture.js';
 import {createHairSurfaceOcclusion,type SupportSurface} from './hairSurfaceOcclusion.js';
+import {createDrawnLook,type DrawnLook} from './drawnLook.js';
 import { createAttachedWaveRig } from './attachedWave.js';
 import { createPointingRig } from './pointingPose.js';
 import { createMotionLayer, builtinMotion, type MotionLayer, type MotionScript } from './motionLayer.js';
@@ -67,6 +68,10 @@ export interface AvatarRenderer {
   observeGeometry?(listener:()=>void):()=>void;
   geometry?():{placement:number;supportReady:boolean;headReady?:boolean;seatX:number;seatY:number;feetY:number;standX?:number;standY?:number;autonomy?:number;goalX?:number;goalY?:number;hit:{x:number;y:number;width:number;height:number};head?:{x:number;y:number;width:number;height:number}}|undefined;
   loadModel(file: File): Promise<boolean>;
+  /** Drawn anime look or the plain model. Applies in place, mid-motion; a model without drawings stays plain. */
+  setAppearance?(value:'drawn'|'model'):void;
+  /** What shows now, or undefined when the model carries no drawings. */
+  appearance?():'drawn'|'model'|undefined;
   dispose(): void;
 }
 
@@ -76,7 +81,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   renderStage: (pixelsWide: number, pixelsHigh: number) => boolean,
 ) => void): AvatarRenderer {
   host.dataset.animationCredits = defaultAnimationCreditsUrl;
-  const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+  const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, stencil: true });
   renderer.setClearColor(0x000000, 0);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -93,6 +98,15 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   let disposed = false;
   let supportSurface:SupportSurface|null=null,hairOcclusion:ReturnType<typeof createHairSurfaceOcclusion>|undefined;
   const bufferSize=new THREE.Vector2();
+  let drawn:DrawnLook|null=null,appearance:'drawn'|'model'='drawn';
+  try{if(window.localStorage.getItem('assistant.avatar.appearance.v1')==='model')appearance='model';}catch{/* Storage can be unavailable. */}
+  const pixelRatio=()=>drawn?.enabled?Math.min(2,Math.max(1,Math.sqrt(8300000/Math.max(1,host.clientWidth*host.clientHeight)))):Math.min(window.devicePixelRatio,2);
+  const showAppearance=()=>{
+    drawn?.setEnabled(appearance==='drawn');
+    // Drawn lines are thinner than a pixel at desktop size: draw at twice the size and let the page smooth them.
+    renderer.setPixelRatio(pixelRatio());
+    host.dataset.appearance=drawn?.enabled?'drawn':'model';host.dataset.drawnLook=String(Boolean(drawn));};
+  const feel=(kind:Parameters<typeof mood.react>[0])=>{mood.react(kind,elapsed);drawn?.react(kind,elapsed);};
   const geometryListeners=new Set<()=>void>();
   let headSettlesAt=0,headTransition=false;
   const headChanged=()=>{headSettlesAt=elapsed+.4;headTransition=true;};
@@ -221,7 +235,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   let response: {name:string; until:number} | undefined;
   function react(cue: ReturnType<typeof reaction>) {
     if (!cue || elapsed<typingUntil || quiet || reducedMotion.matches || !vrm || dragging || idleTracker.sleeping || requested || motionLayer?.request) return;
-    mood.react(cue.face,elapsed);
+    feel(cue.face);
     response={name:cue.motion,until:elapsed+1.9};
   }
   let floatWeight=0,leanRoll=0;
@@ -330,7 +344,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     const height = Math.max(1, host.clientHeight);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    renderer.setSize(width, height, false);headChanged();stableSupport=undefined;captureSupportAt=elapsed;
+    renderer.setPixelRatio(pixelRatio());renderer.setSize(width, height, false);headChanged();stableSupport=undefined;captureSupportAt=elapsed;
   }
   const resizeObserver = new ResizeObserver(resize);
   resizeObserver.observe(host);
@@ -562,7 +576,9 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       if(gesture)host.dataset.pointingDetails=JSON.stringify({side:gesture.side,weight:gesture.weight});
       updateGaze(delta);
       if(springResetPending){vrm.scene.updateWorldMatrix(true,true);vrm.humanoid.update();vrm.springBoneManager?.reset();springResetPending=false;}
+      if(drawn?.enabled)host.dataset.face=drawn.update(elapsed,{phase,sleeping:idleTracker.sleeping,dragging,speaking:speech.speaking(performance.now()/1000),scene:sceneAction,yaw:vrm.lookAt?.yaw??0,pitch:vrm.lookAt?.pitch??0});
       vrm.update(delta);
+      drawn?.settle();
       host.dataset.legAngle=String(vrm.humanoid.getNormalizedBoneNode('leftUpperLeg')?.quaternion.x??0);
     }
     const canvasBounds=renderer.domElement.getBoundingClientRect();
@@ -582,7 +598,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   }
   /** A finished run: a cheer clip when the slot is filled, else arms up and a hop. */
   function celebrate(){
-    mood.react('cheer',elapsed);
+    feel('cheer');
     if(reducedMotion.matches||seated||lying||locomotion)return;
     const action=actions.get('celebrate');
     if(action&&elapsed>=gestureUntil){if(active===action)action.reset().play();else chooseAnimation('celebrate');gestureUntil=elapsed+action.getClip().duration;return;}
@@ -672,7 +688,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     const motion=!reducedMotion.matches,standing=!seated&&!lying;
     idleTracker.observe(cursor,elapsed);
     const rest=idleTracker.update(phase,elapsed);
-    if(rest.woke){mood.react('wake',elapsed);if(standing&&motion&&elapsed>=gestureUntil&&actions.has('wave'))startWave();}
+    if(rest.woke){feel('wake');if(standing&&motion&&elapsed>=gestureUntil&&actions.has('wave'))startWave();}
     sleepWeight=approach(sleepWeight,rest.sleeping?1:0,delta,rest.sleeping?.8:4);
     dragWeight=approach(dragWeight,dragging&&motion?1:0,delta,6);
     host.dataset.sleeping=String(rest.sleeping);
@@ -874,7 +890,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       idleTracker.activity(elapsed);
       const kind=classifyTouch(at,lastHead,pokes,elapsed);
       pokes.push(elapsed);while(pokes.length>6)pokes.shift();
-      mood.react(kind,elapsed);host.dataset.reaction=kind;
+      feel(kind);host.dataset.reaction=kind;
       if(kind==='pat')patStart=elapsed;else if(!seated&&!lying)hopStart=elapsed;
       flourish=null;
     },
@@ -888,8 +904,8 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       locomotion=value&&['ready','walk','hop','float','fall','thrown'].includes(value.kind)&&[value.facing,value.progress,value.duration,value.speed].every(Number.isFinite)?{...value,at:elapsed}:null;
       const next=locomotion?.kind;
       if(next===previous)return;
-      if((next==='fall'||next==='thrown')&&vrm)mood.react('fall',elapsed);
-      if(!next&&(previous==='hop'||previous==='fall'||previous==='thrown')&&vrm){squashStart=elapsed;mood.react('land',elapsed);}
+      if((next==='fall'||next==='thrown')&&vrm)feel('fall');
+      if(!next&&(previous==='hop'||previous==='fall'||previous==='thrown')&&vrm){squashStart=elapsed;feel('land');}
       if(next)idleTracker.activity(elapsed);
       host.dataset.locomotion=next??'none';
       if(elapsed>=gestureUntil)chooseAnimation();
@@ -897,7 +913,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     setPanelMotion(value){
       if(![value.x,value.y].every(Number.isFinite))return;
       inertia.observe(value,elapsed);
-      if(dragging&&!value.dragging&&vrm)mood.react('land',elapsed);
+      if(dragging&&!value.dragging&&vrm)feel('land');
       if(value.dragging){clearScene();idleTracker.activity(elapsed);}
       if(value.dragging){memory.reset();flourish=null;}
       dragging=value.dragging;
@@ -1044,6 +1060,11 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const goal=pointingTarget?{goalX:pointingTarget.x,goalY:pointingTarget.y}:{};
       return{placement:placementKind,supportReady,headReady:elapsed>=headSettlesAt,seatX:support.x,seatY:support.y,feetY:bottom,standX:Math.max(0,stand.x),standY:Math.max(0,stand.y),autonomy:sceneAction||quiet||elapsed<typingUntil||stageCue||memory.waiting?0:Math.min(1,autonomy*2*personality.movementEnergy),...goal,hit:pointerHit,head};
     },
+    setAppearance(value){
+      appearance=value;showAppearance();
+      try{window.localStorage.setItem('assistant.avatar.appearance.v1',value);}catch{/* The choice still holds for this session. */}
+    },
+    appearance:()=>drawn?appearance:undefined,
     async loadModel(file) {
       validateModelSize(file.size);
       if (!file.name.toLowerCase().endsWith('.vrm')) throw new Error('Choose a .vrm model.');
@@ -1061,19 +1082,22 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const gltf = await loader.parseAsync(bytes, '');
       const next = gltf.userData.vrm as VRM | undefined;
       if (!next) { VRMUtils.deepDispose(gltf.scene); throw new Error('This file contains no supported VRM avatar.'); }
-      if (!fence.accepts(token)) { VRMUtils.deepDispose(next.scene); return false; }
+      // Damaged drawings never block a usable model.
+      const nextLook = await createDrawnLook(gltf,next).catch(()=>null);
+      if (!fence.accepts(token)) { nextLook?.dispose(); VRMUtils.deepDispose(next.scene); return false; }
       VRMUtils.rotateVRM0(next);
       const bounds = new THREE.Box3().setFromObject(next.scene);
       const size = bounds.getSize(new THREE.Vector3());
       const center = bounds.getCenter(new THREE.Vector3());
       if (![size.x, size.y, size.z, center.x, center.y, center.z].every(Number.isFinite) || size.y <= 0) {
-        VRMUtils.deepDispose(next.scene);
+        nextLook?.dispose();VRMUtils.deepDispose(next.scene);
         throw new Error('This model has invalid geometry bounds.');
       }
       pointing?.reset();pointingTarget=null;
+      drawn?.dispose();drawn=null;
       if (vrm) { motionLayer?.dispose();motionLayer=undefined; if(modelPivot)scene.remove(modelPivot);else scene.remove(vrm.scene); VRMUtils.deepDispose(vrm.scene); }
       attachedGesture?.dispose();mixer?.stopAllAction();if(vrm)mixer?.uncacheRoot(vrm.scene);
-      hairOcclusion=createHairSurfaceOcclusion(next);
+      hairOcclusion=createHairSurfaceOcclusion(next,nextLook?.materials);drawn=nextLook;showAppearance();
       vrm = next;stableSupport=undefined;captureSupportAt=elapsed;poseAlternate=false;poseSwitchAt=Infinity;actions.clear();active=undefined;mixer=new THREE.AnimationMixer(next.scene);
       pointing=createPointingRig(name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName));
       const waveRig=createAttachedWaveRig(name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName));
@@ -1133,6 +1157,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       document.removeEventListener('visibilitychange', visibility);
       resizeObserver.disconnect();
       pointing?.reset();pointingTarget=null;motionLayer?.dispose();
+      drawn?.dispose();drawn=null;
       if (vrm) VRMUtils.deepDispose(vrm.scene);
       bones.clear();
       stopNovelClip();

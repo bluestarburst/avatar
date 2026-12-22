@@ -754,6 +754,10 @@ impl Engine {
             self.fraction = ((anchor.x - monitor.frame.x) / monitor.frame.width).clamp(0.0, 1.0);
             return self.place(frame, anchor.x, monitor.frame.bottom(), None, Some(monitor));
         }
+        // Released below the screen she would be out of sight with nothing to grab.
+        if anchor.y > monitor.frame.bottom() {
+            return self.attach_support(frame, &windows);
+        }
         None
     }
 
@@ -1204,6 +1208,21 @@ mod tests {
             assert!((surface.y * scale + origin.y - window.rect.y).abs() < 1e-6);
             assert_eq!(radius, 8.0);
         }
+    }
+
+    #[test]
+    fn a_release_below_the_screen_lands_on_the_taskbar_instead_of_out_of_sight() {
+        // Pelvis starts 120 px under the display bottom; nothing is within snapping reach.
+        let start = Point { x: 200.0, y: 1200.0 - 220.0 };
+        let (mut e, mut f, mut d, _) = seat_on(1.0, vec![], start);
+        f.cursor.x += 10.0;
+        f.now += 0.016;
+        f.origin = e.tick(&f, &mut d).origin.unwrap();
+        f.primary_down = false;
+        f.now += 0.2;
+        let out = e.tick(&f, &mut d);
+        assert_eq!(e.kind(), TASKBAR);
+        assert!((out.origin.unwrap().y + 220.0 - 1032.0).abs() < 1e-9);
     }
 
     #[test]
