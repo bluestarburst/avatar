@@ -6,38 +6,46 @@ Trace the original code at local commit `5da4ddd`. Links below follow the workin
 
 ## Execution order for the original ten phases
 
-**Next implementation — P6.1 only.** The six priorities below record work already delivered locally. A–E and the six priorities are checkpoints within phases 1–6. They do not restart the roadmap. The installed app has not been updated.
+**Next implementation — P7.1 (Phase 7) once ready, with P4.V / P5.V / P6.V / P2.V open for human and hardware review.** All implementation items in phases 1–6 (`P6.1`, `P3.1`, `P2.1`, `P1.1`) are complete locally. A–E and the six priorities below are checkpoints within phases 1–6. The installed app has not been updated.
 
 When asked for the next implementation, take the first ready ID in order. Include its tests and evidence. Keep the ID through fixes. Record the commit, result and remaining blocker here and in Studio before advancing. Skip a blocked check only for independent work. If no implementation is ready, name the outstanding decision or check. New ideas require a scope decision before joining this list.
 
-### Remaining work in phases 1–6
+### Completed phases 1–6 deliverables
 
-The order prioritizes the confirmed window operation, then the original playable moment and the shared resource budget. Numeric contact tolerances below are proposed test thresholds. Record measured errors alongside them.
+Numeric contact tolerances below were proposed test thresholds; measured errors are recorded alongside them.
 
-**P6.1 · Ready · Tie the confirmed window move to observed grip contact**
+**P6.1 · Done · Tie the confirmed window move to observed grip contact**
 Original phase 6, synchronized computer use.
 
-- [Current readiness](../experiments/avatar-feasibility/src/renderer.ts#L805) checks 480 ms and an unoccupied motion layer. [The arm solver](../experiments/avatar-feasibility/src/pointingPose.ts#L139) can clamp an unreachable target. A count of active chains cannot prove contact.
-- Measure each solved hand against its requested virtual pin after posing. Clear the result on release, cancellation and scene change. For an animated pull, require both hands within 5% of their respective arm lengths on the current frame before [the menu](../experiments/avatar-feasibility/src/NativeAvatarPresentation.tsx#L202) requests the move. Retain the existing timeout, native consent, final recheck, verified nod and undo. Preserve the explicitly confirmed quiet path without an animation.
-- **Pass** when tests show zero finish calls for a missing hand, unreachable pin, stale frame, Escape or timeout, exactly one for a confirmed reachable pull, and no nod after native failure. Exercise center and undo against the disposable Windows fixture. The pins are visual. This grants no new window access and does not add continuous dragging.
+- [The arm solver](../experiments/avatar-feasibility/src/pointingPose.ts#L103) now measures each solved hand against its requested virtual pin after posing (`CONTACT_TOLERANCE = 0.05`, 5% of arm length) and exposes `contacts()` and `canReach()`, clearing contact on release, cancellation, and scene change.
+- [Renderer readiness](../experiments/avatar-feasibility/src/renderer.ts#L868) (`pullReady()`) now requires `sceneAction === 'pull'`, an unoccupied motion layer, a visible document, a current-frame (`<= 120 ms`), current-scene measurement, and both left and right hands within 5% of their respective arm lengths. [Surface forwarding](../experiments/avatar-feasibility/src/surface.ts#L204) fails closed (`?? false`) and [the menu](../experiments/avatar-feasibility/src/NativeAvatarPresentation.tsx#L212) rechecks `pullReady()` right before `finish-layout-`. Quiet mode preserves the explicitly confirmed move without animation or nod.
+- **Evidence:** [pointing-pose.test.mjs](../experiments/avatar-feasibility/tests/pointing-pose.test.mjs) and [presentation-extension.test.mjs](../experiments/avatar-feasibility/tests/presentation-extension.test.mjs) verify zero finish calls for missing hand, unreachable pin, stale frame, Escape, and timeout; exactly one finish call and verified nod for a confirmed reachable pull; no nod after native failure; and quiet path without animation. Chrome real-VRM (`sample.vrm`) reached `pullReady() === true` at `547 ms` with left ratio `3.36%` (`0.00803 / 0.239`, settling to `0.027%`) and right ratio `3.06%` (`0.00730 / 0.239`, settling to `0.024%`), clearing cleanly on release and cancel. Native Windows `window_layout::tests::real_hidden_test_window_moves_and_restores_without_resizing` exercised `Operation::center`, `reposition`, and `Operation::reverse` undo on a disposable hidden HWND.
 
-**P3.1 · Ready after P6.1 · Keep a hand on the moving reply edge**
+**P3.1 · Done · Keep a hand on the moving reply edge**
 Original phases 3–5, moving anchors and the first playable moment.
 
-- [The reply reveal](../experiments/avatar-feasibility/src/performance.ts#L433) moves text and canvas over 620 ms after a 280 ms delay. [Grip placement](../experiments/avatar-feasibility/src/renderer.ts#L451) derives pins from the body. Use one reveal trajectory for the content and a named contact point on the nearest edge. Reproject that point on layout change. Keep the existing borderless canvas.
-- **Pass** when a recorded wide reply from either side shows gaze before reach, the leading hand within 5% of arm length throughout reachable contact, and release on removal. Test resize halfway through, unreachable layout, typing, Escape and reduced motion. No stale grip, queued reveal or native move may survive dismissal. Use a calm static explanation when reach fails.
+- [The reply reveal](../experiments/avatar-feasibility/src/performance.ts#L19) exports one shared `sampleReveal()` trajectory (`280 ms` delay, `620 ms` smoothstep duration) and a named nearest-edge contact point (`reply-edge-left` / `reply-edge-right` / `reply-edge-top` / `reply-edge-bottom`) reprojected on layout/viewport resize without restarting `startedAt`.
+- [Grip placement](../experiments/avatar-feasibility/src/renderer.ts#L486) projects the shared moving reply-edge contact onto the leading arm plane after gaze turns (`90 ms` onset), tracks the moving edge throughout reachable contact, releases on dismissal/typing/Escape/reduced motion, and falls back to a calm static explanation (`presentationMode = "static"`) whenever `canReachPoint()` fails.
+- **Evidence:** [performance.test.mjs](../experiments/avatar-feasibility/tests/performance.test.mjs) covers both sides, mid-reveal resize reprojection, unreachable static fallback, typing, Escape, and reduced motion. Chrome real-VRM (`sample.vrm`) verified gaze before reach and `< 5%` moving-phase contact from both sides: left (`reply-edge-left`, gaze `21 ms` < reach `105 ms`, 24 samples, error `0.007%–4.92%`), right (`reply-edge-right`, gaze `21 ms` < reach `104 ms`, 29 samples, error `0.000%–1.74%`), mid-reveal resize (`20 ms` < `103 ms`, 11 reachable samples `0.073%–2.07%` before clean static fallback), and zero stale grip after Escape, typing, or removal.
 
-**P2.1 · Ready after P3.1 · Verify the original result-to-reply sequence**
-Original phases 2 and 5, continuity and performance. This is an integration test, with behavior changes only for demonstrated failures.
+**P2.1 · Done · Verify the original result-to-reply sequence**
+Original phases 2 and 5, continuity and performance.
 
-- Connect [activity memory](../experiments/avatar-feasibility/src/embodiment.ts), [the director](../experiments/avatar-feasibility/src/life.ts), the renderer and reply presentation in one deterministic fixture. Start perched with an unfinished activity, deliver a result while typing, then replay with and without an invitation. Remove the support during the reach in a third run.
-- **Pass** when the event trace shows no unsolicited presentation, a quiet wait while typing, invitation before reveal, recovery on support loss and resumption from the saved offset when eligible. Stop must discard the pending return. Save a short capture and the ordered assertions. Run with inference disabled.
+- Fixed a demonstrated failure in [renderer.ts](../experiments/avatar-feasibility/src/renderer.ts#L446) where `!stageCue` suppressed `supports.lean(elapsed)` during a reply reveal; added `supports.recovering(now)` in [embodiment.ts](../experiments/avatar-feasibility/src/embodiment.ts#L230) so losing a supporting edge during a reach applies counterbalance recovery and releases the reach grip cleanly.
+- **Evidence:** Deterministic inference-off integration test [result-to-reply-sequence.test.mjs](../experiments/avatar-feasibility/tests/result-to-reply-sequence.test.mjs) verifies all three runs (without invitation, with invitation, and support loss during reach): no unsolicited presentation, quiet wait while typing, invitation strictly before reveal, support-loss recovery and grip release, resumption from saved offset when eligible, and Stop discarding pending return. Real Chrome VRM (`sample.vrm`) verified the full perched → typing wait → resumed without invite → invited reveal → support-loss recovery → Stop trace with captured frames.
 
-**P1.1 · Independent · Verify one motion budget across active and dormant surfaces**
+**P1.1 · Done · Verify one motion budget across active and dormant surfaces**
 Original phase 1, resource limits.
 
-- [The budget](../experiments/avatar-feasibility/src/embodiment.ts#L40) is exported by a JavaScript module. Trace actual webview ownership before changing it. Instrument two surfaces and repeated profile switches. If multiple directors can claim the same interval, enforce one active owner through the existing desktop lifecycle. Do not add an inference client.
-- **Pass** when inactive surfaces perform no planning, switching clears the previous character’s state and idle motion adds zero model calls, tokens or slots. Compare direction off/on during idle, speech and concurrent generation. Record director CPU p95 against the original <1 ms target, frame time, input latency, RAM/VRAM, first-token latency and audio gaps. Record missing metrics as open. The earlier 3.7-second draw sample covers only rendering.
+- **WebView ownership trace:** Desktop creates at most one `"avatar"` WebView (`apps/desktop/src-tauri/src/avatar_mode.rs`), mounted once per document (`apps/desktop/src/avatar/avatar.tsx`). The main chat window (`apps/desktop/src/components/AvatarChatLayout.tsx`) runs no renderer or director and only paints `ImageData` frames from `BroadcastChannel("avatar-chat-stage")`.
+- Enforced single active-owner leasing in [embodiment.ts](../experiments/avatar-feasibility/src/embodiment.ts#L40) (`activate` / `deactivate` / `isOwner`) wired to [renderer.ts](../experiments/avatar-feasibility/src/renderer.ts#L204) visibility and lifecycle, and expanded `resetBody()` to clear motion clips, background work, stage cues, mood, and director state on every profile/conversation switch.
+- **Evidence:** [embodiment.test.mjs](../experiments/avatar-feasibility/tests/embodiment.test.mjs) proves dormant surfaces draw zero randomness, claim zero intervals, and cannot poison pressure across repeated profile switches. In Chrome D3D11 (RTX 4090) with two mounted VRM surfaces and 6 profile switches, surface 1 stayed `dormant` (`intent: rest`, `motion: none`), every profile switch cleared state, and Avatar issued **0** external model calls/tokens/slots.
+- **Measurements (direction OFF vs ON, 3.5 s hardware D3D11 samples, 75 Hz display; local `Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS` at `127.0.0.1:18480`):**
+  - Isolated director CPU p95 (`life.test.mjs`, 3,600 frames): **`0.0022 ms`** (target `< 1 ms`).
+  - Idle OFF vs ON: `75.2` vs `75.2 FPS`, frame p95 `13.4` vs `13.5 ms` (`0` frames > 50 ms), input latency p95 `5.5` vs `5.8 ms`, renderer CPU `0.411` vs `0.369 s`, VRAM `19,860` vs `19,860 MiB` (`+0 MiB`).
+  - Speech OFF vs ON: `75.0` vs `75.0 FPS`, frame p95 `13.5` vs `13.5 ms` (`0` > 50 ms), input latency p95 `6.0` vs `5.4 ms`, renderer CPU `0.435` vs `0.350 s`, JS heap `62` vs `75 MiB`, VRAM `19,761` vs `19,761 MiB` (`+0 MiB`).
+  - Concurrent generation OFF vs ON: `75.0` vs `75.0 FPS`, frame p95 `13.4` vs `13.4 ms` (`0` > 50 ms), input latency p95 `5.5` vs `5.6 ms`, renderer CPU `0.490` vs `0.481 s`, JS heap `62` vs `75 MiB`, VRAM `19,785` vs `19,785 MiB` (`+0 MiB`), TTFT `658.6 ms` (cold) / `101.4 ms` (warm), `56.6` / `65.4 tok/s`.
+  - **Open metrics:** Live hardware PCM audio output underruns during real TTS playback and sustained low-VRAM/laptop runs remain open.
 
 ### Acceptance checks for existing behavior
 

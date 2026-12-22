@@ -3,9 +3,43 @@ import type { SettingsMenuItem } from './nativeOverlay.js';
 
 type Rect = {x:number;y:number;width:number;height:number};
 type Point = {x:number;y:number};
-export type StageCue = {x:number;y:number;wide:boolean;beat:number;energy:number;pull?:number};
+export const REVEAL_DELAY_MS = 280;
+export const REVEAL_DURATION_MS = 620;
+export type ReplyEdgeSide = 'left' | 'right' | 'top' | 'bottom';
+export type ReplyContactName = 'reply-edge-left' | 'reply-edge-right' | 'reply-edge-top' | 'reply-edge-bottom';
+export interface ReplyReveal {
+  contact: ReplyContactName;
+  side: ReplyEdgeSide;
+  anchor: Point;
+  pull: number;
+  startedAt: number;
+  delayMs: number;
+  durationMs: number;
+}
+export type StageCue = {x:number;y:number;wide:boolean;beat:number;energy:number;pull?:number;reveal?:ReplyReveal};
 type Reply = {id:string;message:string;text:string};
 type Page = {text:string;code:boolean};
+
+export function sampleReveal(
+  reveal: Pick<ReplyReveal, 'anchor' | 'pull' | 'startedAt' | 'delayMs' | 'durationMs'>,
+  nowMs: number,
+) {
+  const ageMs = Math.max(0, nowMs - reveal.startedAt);
+  const raw = reveal.durationMs > 0 ? (ageMs - reveal.delayMs) / reveal.durationMs : 1;
+  const u = Math.min(1, Math.max(0, raw));
+  const progress = u * u * (3 - 2 * u);
+  const offsetX = reveal.pull * (1 - progress);
+  const active = ageMs < reveal.delayMs + reveal.durationMs;
+  return {
+    ageMs,
+    progress,
+    offsetX,
+    opacity: progress,
+    point: { x: reveal.anchor.x + offsetX, y: reveal.anchor.y },
+    moving: ageMs >= reveal.delayMs && active,
+    done: !active,
+  };
+}
 
 export type CanvasMark =
   | {kind:'stroke';points:Point[];color?:string;width?:number;opacity?:number}
@@ -76,7 +110,7 @@ export function layout(view:Rect, actor:Rect, wide:boolean) {
   const width=Math.min(slot.width-2*pad,wide?720:420);
   const height=Math.min(slot.height-2*pad,wide?460:300);
   const onRight=slot.x>=right, onLeft=slot.x+slot.width<=actor.x;
-  const gap=Math.min(slot.width-width-pad,wide?72:36);
+  const gap=Math.min(slot.width-width-pad,wide?20:36);
   const x=onRight ? slot.x+gap : onLeft ? slot.x+slot.width-width-gap : slot.x+(slot.width-width)/2;
   const y=onRight||onLeft
     ? Math.max(slot.y+pad,Math.min(slot.y+slot.height-height-pad,actor.y+actor.height*.26-height/2))
@@ -187,6 +221,7 @@ type Options={
   cue:(cue:StageCue|null)=>void;
   energy:()=>number;
   changed:()=>void;
+  canReach?:(point:Point,side:ReplyEdgeSide)=>boolean;
 };
 
 export function createPerformance(root:HTMLElement, options:Options) {
@@ -280,14 +315,39 @@ export function createPerformance(root:HTMLElement, options:Options) {
     }
   }
 
-  let pull=0;
+  let pull=0, activeReveal:ReplyReveal|undefined, revealFrame=0, beatStartedAt=0;
+  function clearRevealStyles(){
+    for(const node of [content,drawSurface]){
+      node.style.transform='';
+      node.style.opacity='';
+    }
+  }
   function cancelReveal(){
+    if(revealFrame){win.cancelAnimationFrame?.(revealFrame);revealFrame=0;}
+    activeReveal=undefined;
+    clearRevealStyles();
     for(const node of [content,drawSurface]){
       for(const a of node.getAnimations?.()??[]){
         void a.finished.catch(()=>undefined);
         a.cancel();
       }
     }
+  }
+  function paintRevealFrame(){
+    revealFrame=0;
+    if(!activeReveal||!current){clearRevealStyles();return;}
+    const sample=sampleReveal(activeReveal,win.performance.now());
+    if(sample.done){
+      clearRevealStyles();
+      return;
+    }
+    const transform=`translateX(${sample.offsetX.toFixed(2)}px)`;
+    const opacity=String(sample.opacity);
+    for(const node of [content,drawSurface]){
+      node.style.transform=transform;
+      node.style.opacity=opacity;
+    }
+    if(typeof win.requestAnimationFrame==='function')revealFrame=win.requestAnimationFrame(paintRevealFrame);
   }
   function stop(){
     if(!current && !freeformActive)return;
@@ -300,6 +360,8 @@ export function createPerformance(root:HTMLElement, options:Options) {
     sourceId=undefined;following=false;
     freeformFocus=undefined;
     canvas.hidden=true;
+    delete canvas.dataset.presentationMode;
+    delete canvas.dataset.replyContact;
     content.textContent='';
     delete content.dataset.diagram;
     delete content.dataset.code;
@@ -357,19 +419,41 @@ export function createPerformance(root:HTMLElement, options:Options) {
     const box=stable ? placement : actor && layout(area,actor,wide);
     if(!box||!actor){stop();return;}
     placement=box;display=screen;
-    const key=[area.x,area.y,area.width,area.height,box.x,box.y,box.width,box.height,index].map(Math.round).join('/');
+    const key=[area.x,area.y,area.width,area.height,box.x,box.y,box.width,box.height,
+      ...(wide?[actor.x,actor.y,actor.width,actor.height]:[]),index].map(Math.round).join('/');
     if(key===lastLayout)return;
     lastLayout=key;
     Object.assign(canvas.style,{left:area.x+'px',top:area.y+'px',width:area.width+'px',height:area.height+'px'});
-    const side=actor.x+actor.width<=box.x?'left':actor.x>=box.x+box.width?'right':
+    const side:ReplyEdgeSide=actor.x+actor.width<=box.x?'left':actor.x>=box.x+box.width?'right':
       actor.y>=box.y+box.height?'bottom':'top';
     const center=box.y+box.height/2;
     Object.assign(layer.style,{left:(box.x-area.x)+'px',top:(center-area.y)+'px',width:box.width+'px',maxHeight:box.height+'px'});
     renderCanvas();
+    const edgeY=side==='left'||side==='right'
+      ? Math.max(box.y+24,Math.min(box.y+box.height-24,actor.y+actor.height*.32))
+      : center;
+    const anchor:Point={x:box.x+(side==='left'?0:side==='right'?box.width:box.width*.45),y:edgeY};
     const distance=side==='left'?box.x-actor.x-actor.width:side==='right'?actor.x-box.x-box.width:0;
-    pull=wide && energy>0 && !win.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      ? Math.max(0,Math.min(64,distance-6))*(side==='left'?-1:1) : 0;
-    options.cue({x:box.x+(side==='left'?0:side==='right'?box.width:box.width*.45),y:center,wide,beat:index,energy,...(pull?{pull}:{})});
+    const reduced=Boolean(win.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    const candidatePull=wide && energy>0 && !reduced && (side==='left'||side==='right')
+      ? Math.max(0,Math.min(34,distance+10))*(side==='left'?-1:1) : 0;
+    const startPoint={x:anchor.x+candidatePull,y:anchor.y};
+    const reachable=candidatePull!==0 && (!options.canReach || (options.canReach(startPoint,side) && options.canReach(anchor,side)));
+    if(reachable){
+      pull=candidatePull;
+      const contact=`reply-edge-${side}` as ReplyContactName;
+      activeReveal={contact,side,anchor,pull,startedAt:beatStartedAt,delayMs:REVEAL_DELAY_MS,durationMs:REVEAL_DURATION_MS};
+      canvas.dataset.presentationMode='pull';
+      canvas.dataset.replyContact=contact;
+      options.cue({x:anchor.x,y:anchor.y,wide,beat:index,energy,pull,reveal:{...activeReveal,anchor:{...anchor}}});
+      if(!revealFrame && !sampleReveal(activeReveal,win.performance.now()).done)paintRevealFrame();
+    }else{
+      pull=0;
+      cancelReveal();
+      canvas.dataset.presentationMode='static';
+      delete canvas.dataset.replyContact;
+      options.cue({x:anchor.x,y:anchor.y,wide,beat:index,energy});
+    }
     options.changed();
   }
   function schedule(){
@@ -388,6 +472,7 @@ export function createPerformance(root:HTMLElement, options:Options) {
   function show(next:number):void{
     if(!valid()||!current)return;
     cancelReveal();
+    beatStartedAt=win.performance.now();
     index=next;
     const page=deck[index];
     const steps=page.text.split(/\s+(?:->|→)\s+/);
@@ -430,14 +515,9 @@ export function createPerformance(root:HTMLElement, options:Options) {
       }
     }
     renderCanvas();
-    if(pull){
-      // The canvas and the text move together. The renderer follows the same
-      // smoothstep trajectory after the eyes and hand have taken their places.
-      for(const node of [content,drawSurface])node.animate?.([
-        {opacity:0,transform:'translateX('+pull+'px)'},
-        {opacity:1,transform:'translateX(0px)'}
-      ],{duration:620,delay:280,fill:'backwards',easing:'cubic-bezier(.3333,0,.6667,1)'});
-    }else if(energy>.5&&!win.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+    if(activeReveal){
+      paintRevealFrame();
+    }else if(!wide&&energy>.5&&!win.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
       content.animate?.([{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:220,easing:'ease-out'});
     schedule();
   }
@@ -450,7 +530,11 @@ export function createPerformance(root:HTMLElement, options:Options) {
   },{signal:abort.signal,capture:true});
   root.addEventListener('input',stop,{signal:abort.signal});
   doc.addEventListener('visibilitychange',stop,{signal:abort.signal});
-  win.addEventListener('resize',stop,{signal:abort.signal});
+  win.addEventListener('resize',()=>{
+    if(!current && !freeformActive)return;
+    if(!valid())return;
+    position();
+  },{signal:abort.signal});
   return {
     stop, valid, active:()=>Boolean(current||freeformActive),
     viewport(rect:Rect){

@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 
 const {outputText}=ts.transpileModule(readFileSync(new URL('../src/performance.ts',import.meta.url),'utf8'),
   {compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}});
-const {createPerformance,layout,pages,latestReply}=await import('data:text/javascript;base64,'+Buffer.from(outputText).toString('base64'));
+const {createPerformance,layout,pages,latestReply,sampleReveal,REVEAL_DELAY_MS,REVEAL_DURATION_MS}=await import('data:text/javascript;base64,'+Buffer.from(outputText).toString('base64'));
 
 function setup(t){
   const win=new Window(),doc=win.document;
@@ -149,4 +149,54 @@ test('a composer input interrupts a wide reveal without retaining its queued cue
   root.dispatchEvent(new win.Event('input',{bubbles:true}));
   assert.equal(stage.active(),false);
   assert.equal(cues.at(-1),null);
+});
+
+test('wide reveal shares one named edge trajectory from either side, reprojects on resize and falls back to static when unreachable',t=>{
+  const {stage,win,root,cues,options}=setup(t);
+  // 1. Actor on left -> reply-edge-left, negative pull, shared sampleReveal trajectory.
+  stage.viewport({x:0,y:0,width:1080,height:600});
+  stage.menu();assert.ok(stage.start(true));
+  const leftCue=cues.at(-1);
+  assert.equal(leftCue.reveal.contact,'reply-edge-left');
+  assert.equal(leftCue.reveal.side,'left');
+  assert.ok(leftCue.pull<0);
+  const atStart=sampleReveal(leftCue.reveal,leftCue.reveal.startedAt);
+  const atMid=sampleReveal(leftCue.reveal,leftCue.reveal.startedAt+REVEAL_DELAY_MS+REVEAL_DURATION_MS/2);
+  const atEnd=sampleReveal(leftCue.reveal,leftCue.reveal.startedAt+REVEAL_DELAY_MS+REVEAL_DURATION_MS);
+  assert.equal(atStart.point.x,leftCue.reveal.anchor.x+leftCue.pull);
+  assert.equal(atMid.progress,0.5);
+  assert.equal(atEnd.point.x,leftCue.reveal.anchor.x);
+  assert.equal(atEnd.done,true);
+  // 2. Resize halfway through reprojects the anchor without restarting startedAt.
+  const startedAt=leftCue.reveal.startedAt;
+  stage.viewport({x:0,y:120,width:920,height:420});
+  const resizedCue=cues.at(-1);
+  assert.equal(resizedCue.reveal.startedAt,startedAt);
+  assert.equal(resizedCue.reveal.contact,'reply-edge-left');
+  assert.notEqual(resizedCue.reveal.anchor.y,leftCue.reveal.anchor.y);
+  // 3. Actor on right -> reply-edge-right, positive pull.
+  stage.stop();
+  options.actor=()=>({x:900,y:80,width:120,height:230});
+  stage.viewport({x:0,y:0,width:1080,height:600});
+  stage.menu();assert.ok(stage.start(true));
+  const rightCue=cues.at(-1);
+  assert.equal(rightCue.reveal.contact,'reply-edge-right');
+  assert.equal(rightCue.reveal.side,'right');
+  assert.ok(rightCue.pull>0);
+  // 4. Unreachable layout -> calm static explanation with no pull or reveal.
+  stage.stop();
+  options.canReach=()=>false;
+  stage.menu();assert.ok(stage.start(true));
+  const staticCue=cues.at(-1);
+  assert.equal(staticCue.pull,undefined);
+  assert.equal(staticCue.reveal,undefined);
+  assert.equal(root.querySelector('.avatar-performance').dataset.presentationMode,'static');
+  assert.equal(root.querySelector('.performance-page').style.transform,'');
+  // 5. Reduced motion -> static explanation, paused, no reveal.
+  stage.stop();
+  options.canReach=()=>true;
+  win.matchMedia=()=>({matches:true});
+  stage.menu();assert.ok(stage.start(true));
+  assert.equal(cues.at(-1).reveal,undefined);
+  assert.equal(root.querySelector('.avatar-performance').dataset.presentationMode,'static');
 });

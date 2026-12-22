@@ -1,5 +1,6 @@
 import { createStance } from './standing';
 import {createLife,framing,type SceneAction,type Observation} from './life.js';
+import { sampleReveal, type ReplyEdgeSide } from './performance.js';
 import { createActivityMemory, createSupportTracker, fitBody, createBodyDirector, ledgeContact, overlayBudget, trackAnchor, type Anchor } from './embodiment.js';
 import { conversationDirector, type reaction } from './conversationDirector.js';
 import * as THREE from 'three';
@@ -47,6 +48,7 @@ export interface AvatarRenderer {
   observeWindow?(change:Observation):void;
   sceneActive?():boolean;
   pullReady?():boolean;
+  canReachPoint?(point:{x:number;y:number},side?:ReplyEdgeSide):boolean;
   setPerformance?(cue:import('./performance.js').StageCue|null):void;
   /** Interface element it should attend to, such as the approval card. */
   setUiFocus?(position:{x:number;y:number}|null):void;
@@ -108,15 +110,36 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   let uiFocus:{x:number;y:number}|null=null,uiFocusAt=-Infinity;
   let quiet=false, typingUntil=0;
   let stageCue: import('./performance.js').StageCue|null=null, beatStart=0;
-  const presenting=()=>phase==='idle' && !dragging && !quiet && !staged && !reducedMotion.matches ? stageCue : null;
+  const presenting=()=>phase==='idle' && !dragging && !quiet && !staged && !reducedMotion.matches && elapsed>=typingUntil ? stageCue : null;
+  const replyLeadSide=(side:ReplyEdgeSide):'left'|'right'|null=>side==='left'?'left':side==='right'?'right':null;
+  function projectScreenToArmPlane(screenPoint:{x:number;y:number},handSide:'left'|'right'){
+    if(!vrm)return null;
+    const bounds=host.getBoundingClientRect();
+    const ndc=cursorNDC(screenPoint.x,screenPoint.y,bounds);
+    if(!ndc)return null;
+    const shoulder=vrm.humanoid.getNormalizedBoneNode(handSide==='left'?'leftUpperArm':'rightUpperArm')
+      ??vrm.humanoid.getNormalizedBoneNode('chest')
+      ??vrm.humanoid.getNormalizedBoneNode('hips');
+    if(!shoulder)return null;
+    const h=modelHeight*developmentModelScale*autoScale;
+    const z=shoulder.getWorldPosition(new THREE.Vector3()).z+h*.03;
+    cursorRay.setFromCamera(new THREE.Vector2(ndc.x,ndc.y),camera);
+    return cursorRay.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,0,1),-z),new THREE.Vector3());
+  }
   function stageTarget(){
     const cue=presenting();
-    if(!cue?.pull)return cue;
+    if(!cue)return null;
+    if(cue.reveal){
+      const sample=sampleReveal(cue.reveal,performance.now());
+      return {...cue,x:sample.point.x,y:sample.point.y};
+    }
+    if(!cue.pull)return cue;
     const t=Math.min(1,Math.max(0,(elapsed-beatStart-.28)/.62));
     return {...cue,x:cue.x+cue.pull*(1-t*t*(3-2*t))};
   }
   const attendTarget=()=>pointingTarget??(uiFocus&&phase==='approval'?uiFocus:stageTarget());
   const pointTarget=()=>pointingTarget??(uiFocus&&phase==='approval'&&elapsed-uiFocusAt<2.2?uiFocus:
+    stageCue?.reveal ? null :
     elapsed-beatStart>.18 && elapsed-beatStart<1.2+(stageCue?.energy??0) ? stageTarget() : null);
   let pointing:ReturnType<typeof createPointingRig>|undefined;
   const gazeTarget=new THREE.Object3D();scene.add(gazeTarget);
@@ -146,10 +169,17 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   let motionLayer:MotionLayer|undefined,toolId:string|null=null,background:'explore'|'research'|null=null;
   let requested:{motion:MotionScript;seconds:number;expires:number}|null=null,flourish:{name:string;until:number}|null=null;
   const life=createLife();
-  let sceneAction:SceneAction|null=null,sceneStart=0;
+  let sceneAction:SceneAction|null=null,sceneStart=0,sceneToken=0,frameId=0;
   let edgeOffset=0,edgeSide=1;
   let framingState:ReturnType<typeof framing>|undefined;
+  let gripContact:{sceneToken:number;frameId:number;atMs:number;left?:import('./pointingPose.js').HandContact;right?:import('./pointingPose.js').HandContact}|null=null;
+  function clearGripContact(){
+    gripContact=null;
+    delete host.dataset.gripContact;
+  }
   function clearScene(){
+    sceneToken++;
+    clearGripContact();
     if(!sceneAction)return;
     sceneAction=null;framingState=undefined;
     pointing?.reset();
@@ -168,7 +198,8 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     flourish=null;
   }
   const director=conversationDirector();
-  const body = createBodyDirector();
+  const ownerToken = Symbol('avatar-surface');
+  const body = createBodyDirector(Math.random, overlayBudget, ownerToken);
   let anchor: Anchor | undefined;
   let ledgeFraction: number | undefined;
   let conversation: string | undefined;
@@ -177,6 +208,8 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   function resetBody() {
     clearScene();life.reset();
     memory.reset();supports.reset();typingUntil=0;response=undefined;flourish=null;flourishes.reset();
+    requested=null;background=null;stageCue=null;delete host.dataset.replyContact;
+    motionLayer?.stop();mood.reset();director.stop();
     body.reset();
     anchor = undefined;
     ledgeFraction = undefined;
@@ -341,8 +374,11 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   }
 
   function animate(time: number) {
+    frameId++;
     const delta = previousTime ? Math.min((time - previousTime) / 1000, 0.05) : 0;
-    overlayBudget.sample(time, previousTime ? time - previousTime : 0);
+    const activeOwner = overlayBudget.isOwner(ownerToken);
+    host.dataset.surfaceRole = activeOwner ? 'active' : 'dormant';
+    if (activeOwner) overlayBudget.sample(time, previousTime ? time - previousTime : 0, ownerToken);
     previousTime = time;
     elapsed += delta;
     const stage = Boolean(onFrame && vrm && document.documentElement.dataset.avatarStage);
@@ -409,7 +445,10 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       if (host.dataset.bodyIntent !== beat.intent) host.dataset.bodyIntent = beat.intent;
       const pull=presenting()?.pull;
       const effort=pull && !explicit && !motionLayer?.occupied ? Math.sin(Math.PI*Math.min(1,Math.max(0,(elapsed-beatStart-.2)/.85))) : 0;
-      const balance=!blocked&&!quiet&&!lying&&!stageCue?supports.lean(elapsed):0;
+      const recovering=supports.recovering(elapsed);
+      const balance=!blocked&&!quiet&&!lying?supports.lean(elapsed):0;
+      if(recovering)host.dataset.supportRecovery='active';
+      else delete host.dataset.supportRecovery;
       turnBone('spine',bendAxis,beat.lean+balance-.1*effort);
       turnBone('leftLowerLeg',bendAxis,beat.swing);
       turnBone('rightLowerLeg',bendAxis,-beat.swing*.75);
@@ -448,24 +487,56 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       anchor = pointWorld ? trackAnchor(brace ? 'ledge' : pointingTarget ? 'guidance' : 'card',
         pointWorld,extent,elapsed,anchor) : undefined;
       if (blocked) pointing?.reset();
-      // Keep the two pins in stage space as the pelvis moves underneath.
-      // On a pull the leading hand closes first and the second follows.
-      const pulling=Boolean(pull && effort>.02 && !pointingTarget);
-      const hold=!blocked && !motionLayer?.occupied && !pointingTarget && (frame?.grip||pulling);
+      // Keep virtual pins in stage space for scene grips, or track the shared
+      // moving reply edge with the leading hand after gaze turns toward it.
+      const revealCue=presenting()?.reveal;
+      const revealSample=revealCue ? sampleReveal(revealCue,performance.now()) : null;
+      const revealLead=revealCue ? replyLeadSide(revealCue.side) : null;
+      const revealPin=revealCue && revealLead && revealSample && !blocked && !recovering && !motionLayer?.occupied && !pointingTarget &&
+        revealSample.ageMs>=90 && revealSample.ageMs<=revealCue.delayMs+revealCue.durationMs+220
+        ? projectScreenToArmPlane(revealSample.point,revealLead) : null;
+      const revealReachable=Boolean(revealLead && revealPin && pointing?.canReach(revealLead,revealPin));
+      const hold=!blocked && !motionLayer?.occupied && !pointingTarget && (Boolean(frame?.grip) || revealReachable);
       if(hold && pointing){
-        const h=modelHeight*developmentModelScale*autoScale;
-        const hang=sceneAction==='hang';
-        const slide=pulling ? (pull!<0?1:-1)*.14*effort : frame ? .13*(1-frame.draw) : 0;
-        const center=vrm.humanoid.getNormalizedBoneNode('chest')?.getWorldPosition(new THREE.Vector3())??pivotCenter.clone();
-        center.x=pivotCenter.x+h*slide;
-        center.y=hang?pivotCenter.y+h*.54+edgeOffset*(frame?.weight??0):center.y;
-        center.z+=h*(hang ? .03 : .16);
-        const left=center.clone(),right=center.clone();
-        left.x+=h*.115;right.x-=h*.115;
-        const age=pulling?elapsed-beatStart:elapsed-sceneStart;
-        const held=pointing.grip(age>.14?{left,right}:{right},delta,frame?.weight??effort);
-        host.dataset.grips=String(held);
-      }else delete host.dataset.grips;
+        if(frame?.grip){
+          delete host.dataset.replyContact;
+          const h=modelHeight*developmentModelScale*autoScale;
+          const hang=sceneAction==='hang';
+          const slide=frame ? .13*(1-frame.draw) : 0;
+          const center=vrm.humanoid.getNormalizedBoneNode('chest')?.getWorldPosition(new THREE.Vector3())??pivotCenter.clone();
+          center.x=pivotCenter.x+h*slide;
+          center.y=hang?pivotCenter.y+h*.54+edgeOffset*(frame?.weight??0):center.y;
+          center.z+=h*(hang ? .03 : .16);
+          const left=center.clone(),right=center.clone();
+          left.x+=h*.115;right.x-=h*.115;
+          const age=elapsed-sceneStart;
+          const held=pointing.grip(age>.14?{left,right}:{right},delta,frame?.weight??1);
+          host.dataset.grips=String(held);
+          const contacts=pointing.contacts();
+          gripContact={sceneToken,frameId,atMs:performance.now(),left:contacts.left,right:contacts.right};
+          host.dataset.gripContact=JSON.stringify({
+            left:contacts.left?{error:+contacts.left.error.toFixed(5),armLength:+contacts.left.armLength.toFixed(5),ratio:+contacts.left.ratio.toFixed(5),inContact:contacts.left.inContact}:null,
+            right:contacts.right?{error:+contacts.right.error.toFixed(5),armLength:+contacts.right.armLength.toFixed(5),ratio:+contacts.right.ratio.toFixed(5),inContact:contacts.right.inContact}:null,
+          });
+        }else if(revealCue && revealSample && revealLead && revealPin){
+          clearGripContact();
+          const held=pointing.grip({[revealLead]:revealPin},delta,1);
+          host.dataset.grips=String(held);
+          const c=pointing.contacts()[revealLead];
+          host.dataset.replyContact=JSON.stringify({
+            contact:revealCue.contact,side:revealLead,ageMs:Math.round(revealSample.ageMs),
+            progress:+revealSample.progress.toFixed(4),
+            point:{x:+revealSample.point.x.toFixed(1),y:+revealSample.point.y.toFixed(1)},
+            error:c?+c.error.toFixed(5):null,armLength:c?+c.armLength.toFixed(5):null,
+            ratio:c?+c.ratio.toFixed(5):null,inContact:Boolean(c?.inContact),
+          });
+        }
+      }else{
+        clearGripContact();
+        delete host.dataset.grips;
+        if(revealCue && revealSample && revealSample.ageMs>=90 && !revealReachable)host.dataset.replyContact='unreachable';
+        else delete host.dataset.replyContact;
+      }
       const gesture=hold?undefined:pointing?.update(anchor ? pointWorld : null,delta,{
         reducedMotion:reducedMotion.matches, contact:anchor?.id==='ledge',
         pose:attachedGesture?.pose?.name??active?.getClip().name,
@@ -665,6 +736,14 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
    * an idle flourish now and then. Runs after liveliness so it can override mood. */
   function animateMotion(delta:number){
     if(!vrm||!motionLayer)return;
+    const activeOwner = overlayBudget.isOwner(ownerToken);
+    if (!activeOwner) {
+      director.stop();
+      motionLayer.play(null,elapsed,'activity');
+      const result=motionLayer.apply(elapsed,delta);
+      host.dataset.motion=motionLayer.name??'none';
+      return;
+    }
     if (phase !== 'idle' || requested || motionLayer.request || dragging) director.stop();
     else react(director.take(elapsed));
     const standing=!seated&&!lying;
@@ -711,7 +790,8 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     host.dataset.motion=motionLayer.name??'none';
   }
   function visibility() {
-    if(document.hidden)resetBody();
+    if(document.hidden){overlayBudget.deactivate(ownerToken);resetBody();}
+    else overlayBudget.activate(ownerToken);
     previousTime = 0;
     renderer.setAnimationLoop(document.hidden ? null : animate);
   }
@@ -739,6 +819,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     },
     stopMotion(){
       clearScene();life.event('stop',elapsed);
+      if(stageCue?.reveal){pointing?.reset();delete host.dataset.replyContact;delete host.dataset.grips;}
       memory.reset();flourishes.dismiss(elapsed);
       body.stop(elapsed);
       director.stop();
@@ -788,7 +869,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     },
     setCursor(position){cursor=position&&[position.x,position.y].every(Number.isFinite)?position:null;},
     setQuiet(value){
-      if(value)clearScene();
+      if(value){clearScene();if(stageCue?.reveal){pointing?.reset();delete host.dataset.replyContact;delete host.dataset.grips;}}
       memory.reset();quiet=value;
       flourish=null;
       flourishes.reset();
@@ -796,13 +877,19 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     },
     typing(){
       clearScene();
+      if(stageCue?.reveal){pointing?.reset();delete host.dataset.replyContact;delete host.dataset.grips;}
       typingUntil=elapsed+1.8;
       response=undefined;
       director.stop();
       interruptActivity();
     },
     sceneActive(){return sceneAction!==null;},
-    pullReady(){return sceneAction==='pull' && elapsed-sceneStart>=.48 && !motionLayer?.occupied;},
+    pullReady(){
+      if(sceneAction!=='pull'||motionLayer?.occupied||document.hidden||!gripContact)return false;
+      if(gripContact.sceneToken!==sceneToken||gripContact.frameId!==frameId)return false;
+      if(performance.now()-gripContact.atMs>120)return false;
+      return Boolean(gripContact.left?.inContact&&gripContact.right?.inContact);
+    },
     sceneAction(action){
       clearScene();
       if(!action)return true;
@@ -823,7 +910,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       return true;
     },
     observeWindow(change){
-      if(phase!=='idle'||quiet||sceneAction||stageCue||dragging||elapsed<typingUntil||reducedMotion.matches||
+      if(!overlayBudget.isOwner(ownerToken)||phase!=='idle'||quiet||sceneAction||stageCue||dragging||elapsed<typingUntil||reducedMotion.matches||
         motionLayer?.request||requested||idleTracker.sleeping||overlayBudget.constrained||response)return;
       life.event(change,elapsed);
       const name=life.notice(elapsed,personality);
@@ -834,8 +921,21 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       interruptActivity();
       response={name:'nod',until:elapsed+1.4};
     },
+    canReachPoint(screenPoint,side){
+      if(!vrm||!pointing||reducedMotion.matches||quiet||dragging||staged||motionLayer?.occupied||elapsed<typingUntil)return false;
+      const handSide=side?replyLeadSide(side):null;
+      if(!handSide)return false;
+      vrm.scene.updateMatrixWorld(true);
+      const pin=projectScreenToArmPlane(screenPoint,handSide);
+      return Boolean(pin&&pointing.canReach(handSide,pin));
+    },
     setPerformance(cue){
       if(cue)clearScene();
+      if(!cue && stageCue?.reveal){
+        pointing?.reset();
+        delete host.dataset.replyContact;
+        delete host.dataset.grips;
+      }
       if(cue && cue.beat!==stageCue?.beat){
         beatStart=elapsed;
         idleTracker.activity(elapsed);
@@ -991,6 +1091,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       if(scaleSaveTimer!==undefined){clearTimeout(scaleSaveTimer);scalePreference.save();}
       if (disposed) return;
       disposed = true;geometryListeners.clear();
+      overlayBudget.deactivate(ownerToken);
       fence.dispose();
       renderer.setAnimationLoop(null);
       document.removeEventListener('visibilitychange', visibility);

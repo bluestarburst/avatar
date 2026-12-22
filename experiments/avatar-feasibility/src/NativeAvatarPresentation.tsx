@@ -129,6 +129,7 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
         desktopPending.current || goalPending.current || desktop.current?.holder==='human' ||
         root.dataset.dragging || root.querySelector('[data-approval-review]:not([hidden]),[data-approval-panel]:not([hidden]),.avatar-model-prompt')),
       cue:cue=>surface.current?.setPerformance(cue),
+      canReach:(point,side)=>surface.current?.canReachPoint(point,side)??true,
       energy:()=>quiet?0:personality.expressiveness,
       changed:()=>publish(true),
     });
@@ -209,7 +210,7 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
               await new Promise(resolve=>window.setTimeout(resolve,32));
             }
           }
-          if(!relevant()||(gesture&&!actor?.sceneActive()))return;
+          if(!relevant()||(gesture&&(!actor?.sceneActive()||!actor.pullReady())))return;
           try { verified=await owner.settingsAction('finish-layout-'+id); }
           catch(error){actor?.sceneAction(null);throw error;}
         }

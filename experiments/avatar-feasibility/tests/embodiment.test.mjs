@@ -120,3 +120,50 @@ test('scale converges on a narrow ledge and wide presentations stay within avail
   assert.equal(fitBody(1.5,1,hit,null,area),490/400);
   assert.equal(fitBody(1,1,hit,null,area),1);
 });
+
+test('single active surface owner claims the shared budget; dormant surface performs zero planning across profile switches', () => {
+  const budget = createBudget();
+  const surfaceA = Symbol('surface-a');
+  const surfaceB = Symbol('surface-b');
+  let drawsA = 0, drawsB = 0;
+  const dirA = createBodyDirector(() => { drawsA++; return .4; }, budget, surfaceA);
+  const dirB = createBodyDirector(() => { drawsB++; return .4; }, budget, surfaceB);
+
+  // Activate surface A: surface B is dormant and must perform zero planning or budget claims.
+  budget.activate(surfaceA);
+  for (let i = 0; i < 10; i++) {
+    const t = i * 5;
+    budget.sample(t * 1000, 60, surfaceB); // dormant pressure must not poison active owner
+    const resB = dirB.step(frame(t));
+    assert.equal(resB.intent, 'rest');
+    assert.deepEqual(resB.layers, []);
+    const resA = dirA.step(frame(t));
+    assert.ok(resA.intent !== undefined);
+  }
+  assert.equal(drawsB, 0, 'dormant surface must not draw randomness or plan');
+  assert.deepEqual(dirB.history(), [], 'dormant surface must accumulate zero history');
+  assert.ok(drawsA > 0 && dirA.history().length > 0, 'active owner plans normally');
+  assert.equal(budget.constrained, false, 'dormant frame samples cannot constrain active owner');
+  assert.equal(budget.claim(100000, surfaceB), false, 'dormant claim is denied');
+  assert.ok(budget.stats().dormantDenied >= 1);
+
+  // Repeated profile switches clear previous state and transfer ownership cleanly.
+  for (let round = 0; round < 5; round++) {
+    const nextToken = round % 2 === 0 ? surfaceB : surfaceA;
+    const prevDir = round % 2 === 0 ? dirA : dirB;
+    const nextDir = round % 2 === 0 ? dirB : dirA;
+    prevDir.reset();
+    assert.deepEqual(prevDir.history(), []);
+    budget.activate(nextToken);
+    const t = 100 + round * 10;
+    const prevDrawsBefore = round % 2 === 0 ? drawsA : drawsB;
+    prevDir.step(frame(t));
+    const prevDrawsAfter = round % 2 === 0 ? drawsA : drawsB;
+    assert.equal(prevDrawsAfter, prevDrawsBefore, 'deactivated surface stops planning immediately');
+    nextDir.step(frame(t));
+    assert.ok(nextDir.history().length >= 1, 'newly activated surface plans cleanly');
+  }
+  budget.deactivate(surfaceA);
+  budget.deactivate(surfaceB);
+  assert.equal(budget.stats().hasOwner, false);
+});

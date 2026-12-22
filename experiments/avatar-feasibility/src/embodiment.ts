@@ -36,20 +36,33 @@ export function ledgeContact(rect: Rect | null, shoulderX: number, offset: numbe
 const unit = (v: number) => Number.isFinite(v) ? Math.min(1, Math.max(0,v)) : 0;
 
 // The desktop overlay owns the clock for desktop and chat. Charge optional
-// decisions once across consumers of that clock, independent of profile count.
+// decisions once across consumers of that clock, independent of profile count,
+// and ensure only the single active surface owner plans or claims intervals.
 export function createBudget() {
   let next = -Infinity, pressure = 0, last = -Infinity;
+  let owner: symbol | null = null;
+  let activeClaims = 0, dormantDenied = 0;
   return {
-    sample(now: number, frameMs: number) {
+    activate(token: symbol) { owner = token; },
+    deactivate(token: symbol) { if (owner === token) owner = null; },
+    isOwner(token?: symbol) { return token === undefined || owner === null || owner === token; },
+    sample(now: number, frameMs: number, token?: symbol) {
+      if (token !== undefined && owner !== null && owner !== token) return;
       if (now === last) return;
       last = now;
       pressure = Math.min(12,Math.max(0,pressure + (frameMs > 40 ? 2 : -.25)));
     },
-    claim(now: number) {
+    claim(now: number, token?: symbol) {
+      if (token !== undefined && owner !== null && owner !== token) {
+        dormantDenied++;
+        return false;
+      }
       if (now < next || pressure >= 8) return false;
       next = now + (pressure >= 4 ? 500 : 250);
+      activeClaims++;
       return true;
     },
+    stats() { return { activeClaims, dormantDenied, hasOwner: owner !== null, pressure }; },
     get constrained() { return pressure >= 4; },
     get suspended() { return pressure >= 8; },
   };
@@ -84,7 +97,7 @@ type State = {
   now: number; clockMs: number; wallMs?: number; style: PersonalityStyle; supported: boolean; blocked: boolean;
   busy: boolean; guide: boolean; card: boolean;
 };
-export function createBodyDirector(random = Math.random, budget = overlayBudget) {
+export function createBodyDirector(random = Math.random, budget = overlayBudget, ownerToken?: symbol) {
   let history: Intent[] = [];
   let until = 0, last = 0, excitement = 0, pendingUntil = 0;
   let intent: Intent = 'rest', amplitude = 0, phase = 0;
@@ -104,6 +117,9 @@ export function createBodyDirector(random = Math.random, budget = overlayBudget)
     finish(now: number) { pendingUntil = now + 1.6; until = now; },
     history: () => history.slice(),
     step(s: State) {
+      if (ownerToken !== undefined && !budget.isOwner(ownerToken)) {
+        return {intent:'rest' as Intent,celebrate:false,layers:[] as Layer[],swing:0,lean:0};
+      }
       const {now,style,supported} = s;
       const dt = Math.min(.1,Math.max(0,now-last));
       last = now;
@@ -125,7 +141,7 @@ export function createBodyDirector(random = Math.random, budget = overlayBudget)
         return {intent,celebrate,layers,swing:0,lean:0};
       }
       if (!supported && intent === 'perch') { intent = 'rest'; until = now; }
-      if (!s.guide && !s.card && !s.busy && now >= until && budget.claim(s.clockMs)) {
+      if (!s.guide && !s.card && !s.busy && now >= until && budget.claim(s.clockMs, ownerToken)) {
         const result = pendingUntil > now;
         pendingUntil = 0;
         if (result) excitement = Math.min(1,excitement+.55);
@@ -227,6 +243,7 @@ export function createSupportTracker(){
       previous=surface?{...surface}:null;
       return surface;
     },
+    recovering(now:number){return now-lostAt>=0 && now-lostAt<.65;},
     lean(now:number){
       const t=Math.min(1,Math.max(0,(now-lostAt)/.65));
       const recovery=t<1?.095*Math.sin(t*Math.PI*2)*(1-t):0;

@@ -526,3 +526,113 @@ test('desktop takeover ignores late reads and Hand back survives guidance retire
   await act(async()=>root.unmount());root=undefined;
  }finally{if(root)await act(async()=>root.unmount());for(const[key,value]of saved){if(value)Object.defineProperty(globalThis,key,value);else delete globalThis[key];}await window.happyDOM.close();}
 });
+
+test('confirmed window pull requires observed two-hand contact on a current frame, fails closed on missing hand, unreachable pin, stale frame, Escape or timeout, and preserves quiet path',async()=>{
+ const {NativeAvatarPresentation}=await import('../dist-extension/desktopExtension.js');
+ const THREE=await import('three');
+ const ts=await import('typescript');
+ const fs=await import('node:fs');
+ const pointingFile=new URL('./.pointing-ext-'+process.pid+'.mjs',import.meta.url);
+ fs.writeFileSync(pointingFile,ts.transpileModule(fs.readFileSync(new URL('../src/pointingPose.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
+ const {createPointingRig}=await import(pointingFile.href);fs.unlinkSync(pointingFile);
+ function makeRig(missing=[]){
+  const root=new THREE.Group(),nodes=new Map();
+  const bone=(name,parent,pos)=>{if(missing.includes(name))return null;const b=new THREE.Bone();b.name=name;b.position.set(...pos);parent.add(b);nodes.set(name,b);return b;};
+  const hips=bone('hips',root,[0,1,0]),chest=bone('chest',hips,[0,.4,0]);bone('head',chest,[0,.3,0]);
+  for(const [side,sign] of [['left',1],['right',-1]]){
+   const u=bone(side+'UpperArm',chest,[sign*.2,.05,0]),l=u&&bone(side+'LowerArm',u,[sign*.3,0,0]);
+   l&&bone(side+'Hand',l,[sign*.27,0,0]);
+  }
+  root.updateMatrixWorld(true);
+  return createPointingRig(n=>nodes.get(n)??null);
+ }
+ const window=new Window(),saved=new Map();
+ const keys=['window','document','HTMLElement','Element','AbortController','ResizeObserver','MutationObserver','requestAnimationFrame','cancelAnimationFrame','innerWidth','innerHeight','IS_REACT_ACT_ENVIRONMENT'];
+ for(const key of keys){saved.set(key,Object.getOwnPropertyDescriptor(globalThis,key));let value=key==='IS_REACT_ACT_ENVIRONMENT'?true:window[key];if(['requestAnimationFrame','cancelAnimationFrame'].includes(key))value=value.bind(window);Object.defineProperty(globalThis,key,{value,configurable:true,writable:true});}
+ let root;
+ try{
+  const host=window.document.createElement('div');window.document.body.append(host);root=createRoot(host);
+  const actions=[];let finishResult=true,acknowledgements=0,pose=null,sceneToken=0,frameId=0,contact=null,activeRig=makeRig();
+  let targetPins={left:new THREE.Vector3(.26,1.72,.24),right:new THREE.Vector3(-.28,1.68,.21)};
+  let staleOffsetMs=0,autoPose=true;
+  const poseFrame=()=>{
+   frameId++;
+   if(pose==='pull'){
+    activeRig.restore();
+    activeRig.grip(targetPins,1/60,1);
+    const c=activeRig.contacts();
+    contact={sceneToken,frameId,atMs:performance.now()-staleOffsetMs,left:c.left,right:c.right};
+   }else{contact=null;}
+  };
+  let timer=null;
+  const startPoseLoop=()=>{clearInterval(timer);timer=setInterval(()=>{if(autoPose&&pose==='pull')poseFrame();},10);};
+  const menu=[{id:'layout-confirm-1',label:'Center active window…',enabled:true}];
+  const presentation={getSnapshot:()=>({contractVersion:1,activity:{phase:'idle',conversationId:'c',runId:null},capabilities:{cancelRun:false},workspace:{activeConversationId:'c'}}),subscribe:()=>()=>{},async dispatch(){throw new Error('Unexpected dispatch');}};
+  const overlay={async acquire(){return{supported:true,async resize(){},nonactivating:true,async setRegions(){},async placement(){return 0;},async settingsMenu(){return menu;},async settingsAction(id){actions.push(id);if(id.startsWith('finish-layout-')){if(finishResult instanceof Error)throw finishResult;return finishResult;}return 'armed';},async release(){}};}};
+  const renderer=node=>{node.innerHTML='<canvas></canvas>';return{
+   update(){},wave(){},setQuiet(){},
+   sceneAction(action){sceneToken++;contact=null;activeRig.reset();pose=action;return true;},
+   sceneActive(){return pose!==null;},
+   pullReady(){
+    if(pose!=='pull'||!contact||contact.sceneToken!==sceneToken||contact.frameId!==frameId)return false;
+    if(performance.now()-contact.atMs>120)return false;
+    return Boolean(contact.left?.inContact&&contact.right?.inContact);
+   },
+   acknowledgeLayout(){acknowledgements++;},
+   geometry:()=>({seatX:100,seatY:150,feetY:300,hit:{x:50,y:50,width:150,height:250}}),
+   setSeated(){},async loadModel(){return true;},dispose(){clearInterval(timer);},
+  };};
+  await act(async()=>{root.render(React.createElement(NativeAvatarPresentation,{presentation,overlay,createRenderer:renderer}));});
+  const ext=host.querySelector('.avatar-extension');ext.getBoundingClientRect=()=>({left:0,top:0,right:420,bottom:660});
+  const canvas=host.querySelector('canvas'),popup=host.querySelector('.avatar-settings');
+  const triggerMove=async()=>{
+   await act(async()=>canvas.dispatchEvent(new window.MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:100,clientY:100,button:2})));
+   await act(async()=>popup.querySelector('[data-settings-id="layout-confirm-1"]').click());
+  };
+  startPoseLoop();
+  // 1. Missing hand -> times out with zero finish calls.
+  activeRig=makeRig(['leftHand']);
+  await triggerMove();await new Promise(r=>setTimeout(r,1550));
+  assert.equal(actions.filter(a=>a.startsWith('finish-layout-')).length,0,'missing hand must never call finish');
+  assert.equal(acknowledgements,0);
+  // 2. Unreachable pin -> times out with zero finish calls.
+  activeRig=makeRig();targetPins={left:new THREE.Vector3(.26,1.72,.24),right:new THREE.Vector3(-2.5,1.68,.21)};
+  await triggerMove();await new Promise(r=>setTimeout(r,1550));
+  assert.equal(actions.filter(a=>a.startsWith('finish-layout-')).length,0,'unreachable pin must never call finish');
+  // 3. Stale frame -> zero finish calls.
+  targetPins={left:new THREE.Vector3(.26,1.72,.24),right:new THREE.Vector3(-.28,1.68,.21)};staleOffsetMs=250;
+  await triggerMove();await new Promise(r=>setTimeout(r,1550));
+  assert.equal(actions.filter(a=>a.startsWith('finish-layout-')).length,0,'stale frame must never call finish');
+  staleOffsetMs=0;
+  // 4. Escape during reach -> zero finish calls.
+  autoPose=false;
+  await triggerMove();
+  window.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape'}));
+  await new Promise(r=>setTimeout(r,90));
+  assert.equal(actions.filter(a=>a.startsWith('finish-layout-')).length,0,'Escape must cancel before finish');
+  autoPose=true;
+  // 5. Confirmed reachable pull -> exactly one finish call and one nod.
+  await triggerMove();await new Promise(r=>setTimeout(r,450));
+  assert.equal(actions.filter(a=>a.startsWith('finish-layout-')).length,1,'confirmed reachable pull executes once');
+  assert.equal(acknowledgements,1);
+  // 6. Native failure -> no nod and scene cleared.
+  finishResult=new Error('Window changed.');
+  await triggerMove();await new Promise(r=>setTimeout(r,450));
+  assert.equal(acknowledgements,1,'native failure must not nod');
+  assert.equal(pose,null,'native failure clears the pull scene');
+  finishResult=false;
+  await triggerMove();await new Promise(r=>setTimeout(r,450));
+  assert.equal(acknowledgements,1,'unverified false result must not nod');
+  // 7. Quiet path -> confirmed move runs immediately without pull animation or nod.
+  finishResult=true;autoPose=false;
+  await act(async()=>canvas.dispatchEvent(new window.MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:100,clientY:100,button:2})));
+  await act(async()=>popup.querySelector('[data-settings-id="stage-quiet"]').click());
+  const beforeQuiet=actions.filter(a=>a.startsWith('finish-layout-')).length;
+  await triggerMove();await new Promise(r=>setTimeout(r,80));
+  assert.equal(actions.filter(a=>a.startsWith('finish-layout-')).length,beforeQuiet+1,'quiet path still runs confirmed move without animation');
+  assert.equal(pose,null,'quiet path starts no pull animation');
+  assert.equal(acknowledgements,1,'quiet path does not nod');
+  clearInterval(timer);
+  await act(async()=>root.unmount());root=undefined;
+ }finally{if(root)await act(async()=>root.unmount());for(const[key,value]of saved){if(value)Object.defineProperty(globalThis,key,value);else delete globalThis[key];}await window.happyDOM.close();}
+});

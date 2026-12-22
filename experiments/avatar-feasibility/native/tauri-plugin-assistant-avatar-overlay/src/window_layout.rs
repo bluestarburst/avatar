@@ -377,14 +377,32 @@ mod tests {
                 Bounds::from(r)
             };
             let before = read();
-            let target = Bounds {
-                x: 120,
-                y: 150,
-                ..before
+            let mut monitor: MONITORINFO = std::mem::zeroed();
+            monitor.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            assert_ne!(
+                GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL), &mut monitor),
+                0
+            );
+            let work = Bounds::from(monitor.rcWork);
+            let start = Snapshot {
+                hwnd: hwnd as isize,
+                pid: 4242,
+                thread: 7,
+                rect: before,
+                work,
             };
-            assert!(reposition(hwnd, target));
-            assert_eq!(read(), target);
-            assert!(reposition(hwnd, before));
+            let center = Operation::center(start).expect("disposable window should be centerable");
+            assert!(reposition(hwnd, center.after.rect));
+            let centered = read();
+            assert_eq!(centered, center.after.rect);
+            assert_eq!((centered.w, centered.h), (before.w, before.h));
+            let undo = center
+                .reverse(Snapshot {
+                    rect: centered,
+                    ..start
+                })
+                .expect("centered disposable window should allow undo");
+            assert!(reposition(hwnd, undo.after.rect));
             assert_eq!(read(), before);
             assert_eq!(IsWindowVisible(hwnd), 0);
         }

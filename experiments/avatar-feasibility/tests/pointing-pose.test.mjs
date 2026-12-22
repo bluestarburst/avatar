@@ -131,3 +131,36 @@ test('independent grips track moving pins, release one hand, then restore both c
   rig.reset();root.updateMatrixWorld(true);
   assert.ok(position(nodes.get('rightHand')).distanceTo(start)<1e-5);
 });
+
+test('grip contact measures each solved hand against its pin and clears on missing hand, unreachable pin or release', () => {
+  const { rig, nodes } = skeleton();
+  const armLength = 0.3 + 0.27;
+  const left = new THREE.Vector3(.26, 1.72, .24), right = new THREE.Vector3(-.28, 1.68, .21);
+  for (let i = 0; i < 60; i++) { rig.restore(); rig.grip({ left, right }, 1 / 60); }
+  const settled = rig.contacts();
+  assert.equal(settled.left?.inContact, true);
+  assert.equal(settled.right?.inContact, true);
+  assert.ok(settled.left.ratio < 0.05 && Math.abs(settled.left.armLength - armLength) < 1e-6);
+  assert.ok(settled.right.ratio < 0.05 && Math.abs(settled.right.armLength - armLength) < 1e-6);
+  // An unreachable pin clamps the elbow and fails the 5% arm-length contact gate.
+  const farRight = new THREE.Vector3(-2.5, 1.68, .21);
+  for (let i = 0; i < 60; i++) { rig.restore(); rig.grip({ left, right: farRight }, 1 / 60); }
+  const clamped = rig.contacts();
+  assert.equal(clamped.left?.inContact, true);
+  assert.equal(clamped.right?.inContact, false);
+  assert.ok(clamped.right.ratio > 0.05);
+  assert.equal(rig.canReach('right', farRight), false);
+  assert.equal(rig.canReach('left', left), true);
+  // Releasing one hand clears its contact immediately on that frame.
+  rig.restore(); rig.grip({ left }, 1 / 60);
+  assert.equal(rig.contacts().right, undefined);
+  assert.equal(rig.contacts().left?.inContact, true);
+  // Cancellation / reset clears both hands.
+  rig.reset();
+  assert.deepEqual(rig.contacts(), {});
+  // A missing hand bone cannot prove contact even if upper arm poses.
+  const missingHand = skeleton(1, 0, ['leftHand']);
+  for (let i = 0; i < 60; i++) { missingHand.rig.restore(); missingHand.rig.grip({ left, right }, 1 / 60); }
+  assert.equal(missingHand.rig.contacts().left, undefined);
+  assert.equal(missingHand.rig.contacts().right?.inContact, true);
+});
