@@ -4,6 +4,61 @@ Studio item `avatar-directed-performance` · Windows · branch `avatar/expressiv
 Trace the original code at local commit `5da4ddd`. Links below follow the working tree. The original design is in Studio entries
 `ctx-15ca6b12-3817-4add-aa14-4d8a32a0fd3f` and `ctx-cad91f63-8d5f-4d26-8cc8-2955a7bad3a1`.
 
+## Execution order for the original ten phases
+
+**Next implementation — P6.1 only.** The six priorities below record work already delivered locally. A–E and the six priorities are checkpoints within phases 1–6. They do not restart the roadmap. The installed app has not been updated.
+
+When asked for the next implementation, take the first ready ID in order. Include its tests and evidence. Keep the ID through fixes. Record the commit, result and remaining blocker here and in Studio before advancing. Skip a blocked check only for independent work. If no implementation is ready, name the outstanding decision or check. New ideas require a scope decision before joining this list.
+
+### Remaining work in phases 1–6
+
+The order prioritizes the confirmed window operation, then the original playable moment and the shared resource budget. Numeric contact tolerances below are proposed test thresholds. Record measured errors alongside them.
+
+**P6.1 · Ready · Tie the confirmed window move to observed grip contact**
+Original phase 6, synchronized computer use.
+
+- [Current readiness](../experiments/avatar-feasibility/src/renderer.ts#L805) checks 480 ms and an unoccupied motion layer. [The arm solver](../experiments/avatar-feasibility/src/pointingPose.ts#L139) can clamp an unreachable target. A count of active chains cannot prove contact.
+- Measure each solved hand against its requested virtual pin after posing. Clear the result on release, cancellation and scene change. For an animated pull, require both hands within 5% of their respective arm lengths on the current frame before [the menu](../experiments/avatar-feasibility/src/NativeAvatarPresentation.tsx#L202) requests the move. Retain the existing timeout, native consent, final recheck, verified nod and undo. Preserve the explicitly confirmed quiet path without an animation.
+- **Pass** when tests show zero finish calls for a missing hand, unreachable pin, stale frame, Escape or timeout, exactly one for a confirmed reachable pull, and no nod after native failure. Exercise center and undo against the disposable Windows fixture. The pins are visual. This grants no new window access and does not add continuous dragging.
+
+**P3.1 · Ready after P6.1 · Keep a hand on the moving reply edge**
+Original phases 3–5, moving anchors and the first playable moment.
+
+- [The reply reveal](../experiments/avatar-feasibility/src/performance.ts#L433) moves text and canvas over 620 ms after a 280 ms delay. [Grip placement](../experiments/avatar-feasibility/src/renderer.ts#L451) derives pins from the body. Use one reveal trajectory for the content and a named contact point on the nearest edge. Reproject that point on layout change. Keep the existing borderless canvas.
+- **Pass** when a recorded wide reply from either side shows gaze before reach, the leading hand within 5% of arm length throughout reachable contact, and release on removal. Test resize halfway through, unreachable layout, typing, Escape and reduced motion. No stale grip, queued reveal or native move may survive dismissal. Use a calm static explanation when reach fails.
+
+**P2.1 · Ready after P3.1 · Verify the original result-to-reply sequence**
+Original phases 2 and 5, continuity and performance. This is an integration test, with behavior changes only for demonstrated failures.
+
+- Connect [activity memory](../experiments/avatar-feasibility/src/embodiment.ts), [the director](../experiments/avatar-feasibility/src/life.ts), the renderer and reply presentation in one deterministic fixture. Start perched with an unfinished activity, deliver a result while typing, then replay with and without an invitation. Remove the support during the reach in a third run.
+- **Pass** when the event trace shows no unsolicited presentation, a quiet wait while typing, invitation before reveal, recovery on support loss and resumption from the saved offset when eligible. Stop must discard the pending return. Save a short capture and the ordered assertions. Run with inference disabled.
+
+**P1.1 · Independent · Verify one motion budget across active and dormant surfaces**
+Original phase 1, resource limits.
+
+- [The budget](../experiments/avatar-feasibility/src/embodiment.ts#L40) is exported by a JavaScript module. Trace actual webview ownership before changing it. Instrument two surfaces and repeated profile switches. If multiple directors can claim the same interval, enforce one active owner through the existing desktop lifecycle. Do not add an inference client.
+- **Pass** when inactive surfaces perform no planning, switching clears the previous character’s state and idle motion adds zero model calls, tokens or slots. Compare direction off/on during idle, speech and concurrent generation. Record director CPU p95 against the original <1 ms target, frame time, input latency, RAM/VRAM, first-token latency and audio gaps. Record missing metrics as open. The earlier 3.7-second draw sample covers only rendering.
+
+### Acceptance checks for existing behavior
+
+| ID | Status | Evidence required to close |
+| --- | --- | --- |
+| P4.V | Awaiting reviewer | Review the planted-feet comparison at `24f84b2`. Record whether knees, weight transfer and soles look natural. If rejected, identify the clip and frame before opening a fix. |
+| P5.V | Needs two physical displays | Move Avatar both ways between different DPI settings. Record scales, position, hit testing and Escape on each. Browser scale tests are already complete. |
+| P6.V | Needs human input after P6.1 | In the development overlay, decline, confirm, undo, then independently move the disposable window. Record the observed gesture, unchanged size, restored position and stale undo rejection. Automated dialog coverage is already complete. |
+| P2.V | Needs ordinary use | During a work session record repeated interruptions, missed quiet cues and distraction. A was preferred. B was acceptable if infrequent. Check the existing 60-second investigation limit before proposing another adjustment. |
+
+### Original phases 7–10, in order
+
+These are planned deliverables. Optional experiments can close with a documented negative result. No model download, paid work or device enrollment is authorized by this plan.
+
+| ID | First deliverable | Exit evidence |
+| --- | --- | --- |
+| P7.1 · Optional novel motion | Review Kimodo and the Qwen adapter for license, weight size and local requirements. Compare one retargeted motion with the same procedural action if weights are approved. | Record the go/no-go decision. For a trial, report cold start, peak memory, latency, contact error, cancellation, cache reuse and offline fallback. Limit generation to one optional job per host. |
+| P8.1 · Appearance | Export a renderer-independent pose, gaze, face, camera, contact and visibility snapshot. Replay one gesture through native and toon output, then prototype an illustrated frame. | Switch appearance mid-gesture without resetting pose, speech, hit testing or Stop. Keep the VRM authoritative. |
+| P9.1 · Sparse neural frames | Replay the P8.1 gesture with cached art, CPU-only and VRAM-capped keyframes, then continuous generation where feasible. Use Studio matrix `ctx-ed8548fa-c11d-4066-bda2-a87f068017ff`. | Compare consistency, late frames, memory, token throughput, speech and Stop latency. Drop stale art and show native fallback under contention. |
+| P10.1 · Enrolled handoff | Transfer expiring intention, mood and progress between same-profile enrolled surfaces. Recompute local geometry and wait for readiness before retiring the source. | Demonstrate desktop-to-phone success and disconnect recovery with one speaker, unchanged inference host and no transferred permissions, screenshots or transcript. |
+
 ## Windows implementation and evidence
 
 The six priorities extend the A–E checkpoint at `420790c`. All links refer to this checkout. The behavior remains local to the active character. No new inference slot, network transport or computer-use executor is involved.
@@ -39,8 +94,6 @@ The six priorities extend the A–E checkpoint at `420790c`. All links refer to 
 - At 100%, 125%, 150% and 200% Chrome device scale, a 1080 × 600 logical viewport produced canvases from 1080 × 600 through 2160 × 1200. End-presentation hit testing and Escape passed at each scale. Windows exposed one 1920 × 1080 display.
 - Chrome with hardware D3D11 on an RTX 4090 ran the sample VRM hanging scene twice. A temporary counter after the renderer draw call recorded 278 draws over 3.71 seconds in each sample (75 draws/s). The 95th percentile interval rose from 13.6 ms to 14.0 ms during local generation. The longest interval during generation was 14.9 ms. The local model produced 512 tokens in 6.85 seconds. This short check measures draw submissions on one GPU. Sustained performance and lower-memory devices remain uncharacterized.
 - A paired capture fed the same synthetic window movement to two idle characters. Setting gesture frequency, movement energy and expressiveness together to 0.22 produced a nod and 0.96 produced an investigation. The clips establish a behavioral difference only.
-
-Remaining acceptance requires a second physical display at a different scale for handoff, a person using the live Avatar menu through the gesture and confirmation sequence, and human ratings of naturalness, repetition and distraction during ordinary work.
 
 ### Standing contact and character review
 
