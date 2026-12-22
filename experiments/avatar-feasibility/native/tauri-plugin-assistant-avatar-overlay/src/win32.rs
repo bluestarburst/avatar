@@ -29,7 +29,7 @@ use windows_sys::{core::BOOL, Win32::{
     },
     System::Threading::GetCurrentProcessId,
     UI::{
-        HiDpi::GetDpiForWindow,
+        HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
         Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, VK_LBUTTON, VK_RBUTTON},
         WindowsAndMessaging::{
             EnumWindows, GetWindow, GW_CHILD, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetSystemMetrics,
@@ -121,7 +121,13 @@ pub fn monitors() -> Vec<Monitor> {
         let mut info: MONITORINFO = std::mem::zeroed();
         info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
         if GetMonitorInfoW(monitor, &mut info) != 0 {
-            out.push(Monitor { frame: rect_of(&info.rcMonitor), work: rect_of(&info.rcWork) });
+            let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
+            let scale = if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) == 0 && dpi_x > 0 {
+                dpi_x as f64 / 96.0
+            } else {
+                1.0
+            };
+            out.push(Monitor { frame: rect_of(&info.rcMonitor), work: rect_of(&info.rcWork), scale });
         }
         1
     }
@@ -528,9 +534,10 @@ pub fn set_visible(app: &AppHandle<Wry>, visible: bool) -> Result<(), String> {
 
 pub fn next_display(app:&AppHandle<Wry>)->Result<(),String>{
     let overlay=attached(app).ok_or("Avatar unavailable.")?;
-    let origin=overlay.with_engine(|engine,frame,_|engine.next_display(frame))?.ok_or("Another display is unavailable.")?;
-    let view=overlay.observe().ok_or("Display unavailable.")?;
-    overlay.layout(origin,view.size,&view)
+    let (origin,size,target_scale)=overlay.with_engine(|engine,frame,_|engine.next_display_transfer(frame))?.ok_or("Another display is unavailable.")?;
+    let mut view=overlay.observe().ok_or("Display unavailable.")?;
+    view.scale=target_scale;
+    overlay.layout(origin,size,&view)
 }
 
 /// Tray placement modes (auto, taskbar, display bottom, free).
@@ -571,8 +578,8 @@ mod click_through_tests {
     fn host_uses_local_work_area_and_never_encloses_an_auto_hide_display() {
         let frame = Rect::new(-1920.0, 0.0, 1920.0, 1080.0);
         let work = Rect::new(-1920.0, 0.0, 1920.0, 1032.0);
-        assert_eq!(host_bounds(&Monitor { frame, work }), work);
-        assert_eq!(host_bounds(&Monitor { frame, work: frame }).bottom(), 1079.0);
+        assert_eq!(host_bounds(&Monitor { frame, work, scale: 1.0 }), work);
+        assert_eq!(host_bounds(&Monitor { frame, work: frame, scale: 1.0 }).bottom(), 1079.0);
     }
 
     #[test]

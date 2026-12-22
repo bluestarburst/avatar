@@ -607,7 +607,7 @@ mod tests {
         }
     }
 
-    const MONITORS: [Monitor; 1] = [Monitor { frame: Rect { x: 0.0, y: 0.0, width: 1920.0, height: 1080.0 }, work: Rect { x: 0.0, y: 0.0, width: 1920.0, height: 1032.0 } }];
+    const MONITORS: [Monitor; 1] = [Monitor { frame: Rect { x: 0.0, y: 0.0, width: 1920.0, height: 1080.0 }, work: Rect { x: 0.0, y: 0.0, width: 1920.0, height: 1032.0 }, scale: 1.0 }];
 
     // Pelvis at (500, 220), feet at (500, 390) in a 1000x800 CSS overlay.
     fn geometry(placement: i32, autonomy: f64) -> Geometry {

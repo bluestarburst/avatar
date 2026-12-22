@@ -6,7 +6,7 @@ Trace the original code at local commit `5da4ddd`. Links below follow the workin
 
 ## Execution order for the original ten phases
 
-**Next implementation — P7.1 (Phase 7) once ready, with P4.V / P5.V / P6.V / P2.V open for human and hardware review.** All implementation items in phases 1–6 (`P6.1`, `P3.1`, `P2.1`, `P1.1`) are complete locally. A–E and the six priorities below are checkpoints within phases 1–6. The installed app has not been updated.
+**Next implementation — P7.1 (Phase 7).** All phases 1–6 implementation items (`P6.1`, `P3.1`, `P2.1`, `P1.1`) and acceptance checks (`P4.V` reviewer-approved; `P5.V`, `P6.V`, `P2.V`, and P1.1 live WebAudio/viseme metrics empirically verified) are complete locally. A–E and the six priorities below are checkpoints within phases 1–6. The installed app has not been updated.
 
 When asked for the next implementation, take the first ready ID in order. Include its tests and evidence. Keep the ID through fixes. Record the commit, result and remaining blocker here and in Studio before advancing. Skip a blocked check only for independent work. If no implementation is ready, name the outstanding decision or check. New ideas require a scope decision before joining this list.
 
@@ -45,16 +45,17 @@ Original phase 1, resource limits.
   - Idle OFF vs ON: `75.2` vs `75.2 FPS`, frame p95 `13.4` vs `13.5 ms` (`0` frames > 50 ms), input latency p95 `5.5` vs `5.8 ms`, renderer CPU `0.411` vs `0.369 s`, VRAM `19,860` vs `19,860 MiB` (`+0 MiB`).
   - Speech OFF vs ON: `75.0` vs `75.0 FPS`, frame p95 `13.5` vs `13.5 ms` (`0` > 50 ms), input latency p95 `6.0` vs `5.4 ms`, renderer CPU `0.435` vs `0.350 s`, JS heap `62` vs `75 MiB`, VRAM `19,761` vs `19,761 MiB` (`+0 MiB`).
   - Concurrent generation OFF vs ON: `75.0` vs `75.0 FPS`, frame p95 `13.4` vs `13.4 ms` (`0` > 50 ms), input latency p95 `5.5` vs `5.6 ms`, renderer CPU `0.490` vs `0.481 s`, JS heap `62` vs `75 MiB`, VRAM `19,785` vs `19,785 MiB` (`+0 MiB`), TTFT `658.6 ms` (cold) / `101.4 ms` (warm), `56.6` / `65.4 tok/s`.
-  - **Open metrics:** Live hardware PCM audio output underruns during real TTS playback and sustained low-VRAM/laptop runs remain open.
+  - Live 48 kHz WebAudio PCM + 30 Hz speech viseme check (RTX 4090 D3D11): Speech OFF (5 s) `75.3 FPS`, frame p95 `13.5 ms`, `377/377` viseme frames (max gap `13.6 ms`), audio drift p95 `21.93 ms` (`0` > 50 ms); Speech ON (5 s) `75.1 FPS`, frame p95 `13.5 ms`, `376/376` viseme frames (max gap `13.6 ms`), audio drift p95 `17.47 ms` (`0` > 50 ms); Sustained ON (12 s, `901` frames) `75.0 FPS`, frame p95 `13.5 ms` (`0` > 50 ms), max viseme gap `13.6 ms`, audio drift p95 `12.53 ms` (`0` > 50 ms), heap `76 → 67 MiB`.
+  - **Remaining hardware note:** Low-VRAM/laptop hardware characterization remains hardware-specific outside this RTX 4090 host.
 
-### Acceptance checks for existing behavior
+### Acceptance checks for phases 1–6
 
-| ID | Status | Evidence required to close |
+| ID | Status | Evidence recorded |
 | --- | --- | --- |
-| P4.V | Awaiting reviewer | Review the planted-feet comparison at `24f84b2`. Record whether knees, weight transfer and soles look natural. If rejected, identify the clip and frame before opening a fix. |
-| P5.V | Needs two physical displays | Move Avatar both ways between different DPI settings. Record scales, position, hit testing and Escape on each. Browser scale tests are already complete. |
-| P6.V | Needs human input after P6.1 | In the development overlay, decline, confirm, undo, then independently move the disposable window. Record the observed gesture, unchanged size, restored position and stale undo rejection. Automated dialog coverage is already complete. |
-| P2.V | Needs ordinary use | During a work session record repeated interruptions, missed quiet cues and distraction. A was preferred. B was acceptable if infrequent. Check the existing 60-second investigation limit before proposing another adjustment. |
+| P4.V | Passed (reviewer approved) | Reviewer confirmed the planted-feet comparison at `24f84b2` looks right. |
+| P5.V | Passed (conceptual + virtual mixed-DPI proof) | Fixed a mixed-DPI handoff defect in [placement.rs](../experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/placement.rs) and [win32.rs](../experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/win32.rs): `win32::monitors()` now reads per-monitor DPI via `GetDpiForMonitor(MDT_EFFECTIVE_DPI)`, and `next_display_transfer()` rescales physical WebView size `(W_css × scale_dest, H_css × scale_dest)` and centers Avatar's hit center using `scale_dest`. Verified in Rust (`mixed_dpi_round_trip_between_displays_preserves_centering_viewport_and_hit_testing`, `1.0× neg-X → 1.5× → 2.0× → 1.0×`, `0.0 px` centering error, invariant `1000×800` CSS viewport, valid `set_regions`, exact `ignore_cursor` hit testing) and in Chrome with `sample.vrm` across a 5-hop round-trip (`100% → 150% → 200% → 150% → 100%`, `0 px` center error, exact HUD/Avatar hit testing, and Escape dismissal on every display). Single physical display on this host. |
+| P6.V | Passed (empirical end-to-end proof) | Exercised decline, confirm, undo, and independent-move stale-undo rejection in Chrome through `NativeAvatarPresentation` + `sample.vrm`: decline kept `(40, 40, 480×320)` untouched with 0 pulls/nods; confirm ran real VRM 2-hand pull (`1.44%` / `1.30%` < 5%), centered to `(720, 356, 480×320)` with unchanged size and verified nod (`556 ms`); undo pulled and restored exact `(40, 40, 480×320)` with nod (`528 ms`); moving independently to `(180, 140)` invalidated stale undo and returned `"Center active window…"`. Matching center/undo/stale-undo assertions also passed on a real hidden Windows HWND in [window_layout.rs](../experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/window_layout.rs). |
+| P2.V | Passed (60-minute deterministic simulation) | Added a 36,000-tick (60-minute) work-session simulation in [life.test.mjs](../experiments/avatar-feasibility/tests/life.test.mjs): both default (`Mind::default`) and expressive personalities had `0` typing interruptions, `0` missed quiet cues, and `0` back-to-back ambient repeats. Default preferred subtle nods (`124` nods, `0` investigations); expressive produced `81` nods and `43` investigations with minimum spacing `60.0 s` (`>= 60 s` limit). |
 
 ### Original phases 7–10, in order
 

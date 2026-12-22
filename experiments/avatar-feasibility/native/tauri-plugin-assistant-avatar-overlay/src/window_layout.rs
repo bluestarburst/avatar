@@ -404,6 +404,21 @@ mod tests {
                 .expect("centered disposable window should allow undo");
             assert!(reposition(hwnd, undo.after.rect));
             assert_eq!(read(), before);
+            // Re-center, then independently move the disposable window: stale undo must be rejected.
+            assert!(reposition(hwnd, center.after.rect));
+            let moved_independently = Bounds { x: 90, y: 95, ..before };
+            assert!(reposition(hwnd, moved_independently));
+            let observed_moved = read();
+            assert_eq!(observed_moved, moved_independently);
+            assert!(
+                center
+                    .reverse(Snapshot {
+                        rect: observed_moved,
+                        ..start
+                    })
+                    .is_none(),
+                "independent window movement must invalidate stale undo"
+            );
             assert_eq!(IsWindowVisible(hwnd), 0);
         }
     }

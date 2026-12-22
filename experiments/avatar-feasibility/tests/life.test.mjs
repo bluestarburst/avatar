@@ -11,6 +11,7 @@ async function local(name){
 }
 const {createLife,framing}=await local('life');
 const {createBodyDirector,createBudget,createActivityMemory,createSupportTracker}=await local('embodiment');
+const {createFlourishes}=await import('../src/motionScript.mjs');
 const calm={movementEnergy:.3,gestureFrequency:.3,expressiveness:.3};
 const bold={movementEnergy:.95,gestureFrequency:.95,expressiveness:.95};
 
@@ -104,4 +105,74 @@ test('a second window change earns a nod instead of another investigation',()=>{
     life.event('moved',now);
     assert.equal(life.notice(now,style),expected);
   }
+});
+
+test('P2.V 60-minute deterministic work session enforces zero typing interruptions, zero missed quiet cues, no back-to-back repeats and 60s investigation limit',t=>{
+  function runSession(label,style){
+    const life=createLife(seededRandom(1337));
+    const budget=createBudget();
+    const body=createBodyDirector(seededRandom(7331),budget);
+    const memory=createActivityMemory();
+    const flourishes=createFlourishes(seededRandom(4242));
+    let typingUntil=0,quietUntil=0,workingUntil=0,flourish=null,response=null,lastAmbient=null;
+    let typingInterruptions=0,missedQuietCues=0,nods=0,investigations=0,backToBackRepeats=0;
+    const investigationTimes=[],ambientCounts={};
+    for(let tick=0;tick<36000;tick++){
+      const now=tick/10;
+      if(tick%450===50)typingUntil=now+12;
+      if(tick%6000===3000){quietUntil=now+30;life.event('stop',now);memory.reset();body.stop(now);flourish=null;response=null;}
+      if(tick%1800===900){workingUntil=now+6;life.event('working',now);}
+      if(tick%1800===960){life.event('result',now);body.finish(now);}
+      const windowEvent=tick%150===75?(tick%300===75?'moved':'resized'):null;
+      const isWorking=now<workingUntil,isTyping=now<typingUntil,isQuiet=now<quietUntil;
+      if(windowEvent&&!isWorking&&!isQuiet&&!isTyping&&!response&&!budget.constrained){
+        life.event(windowEvent,now);
+        const reaction=life.notice(now,style);
+        if(reaction){
+          response={name:reaction,until:now+(reaction==='investigate'?3.2:1.6)};
+          if(reaction==='nod')nods++;
+          else if(reaction==='investigate'){investigations++;investigationTimes.push(now);}
+        }
+      }
+      if(response&&now>=response.until)response=null;
+      const beat=body.step({now,clockMs:now*1000,style,supported:true,blocked:isTyping||isQuiet,busy:isWorking||Boolean(response),guide:false,card:false});
+      if(isQuiet){
+        memory.reset();flourish=null;response=null;
+        if(beat.intent!=='rest'||beat.layers.length>0)missedQuietCues++;
+      }else if(isTyping||isWorking||response){
+        if(flourish){memory.pause(now,flourish,1.5);flourish=null;}else memory.pause(now,null,0);
+        if(isTyping&&(beat.intent!=='rest'||beat.layers.length>0||response))typingInterruptions++;
+      }else{
+        if(flourish&&now>=flourish.until)flourish=null;
+        const resumed=!flourish&&memory.resume(now);
+        if(resumed)flourish=resumed;
+        if(!flourish&&!memory.waiting){
+          const suggestion=flourishes.pick(now,{seated:true,expressive:style.expressiveness>.8&&style.movementEnergy>.7,energy:Math.min(1,2*style.gestureFrequency),sleepy:false});
+          const pick=suggestion?life.choose(suggestion,style,now):null;
+          if(pick){
+            if(pick===lastAmbient)backToBackRepeats++;
+            lastAmbient=pick;ambientCounts[pick]=(ambientCounts[pick]??0)+1;
+            flourish={name:pick,until:now+8};
+          }
+        }
+      }
+    }
+    let minInvestigationSpacingSec=null;
+    for(let i=1;i<investigationTimes.length;i++){
+      const gap=Math.round((investigationTimes[i]-investigationTimes[i-1])*10)/10;
+      if(minInvestigationSpacingSec===null||gap<minInvestigationSpacingSec)minInvestigationSpacingSec=gap;
+    }
+    return {label,typingInterruptions,missedQuietCues,backToBackRepeats,nods,investigations,minInvestigationSpacingSec,ambientCounts};
+  }
+  const defaultRun=runSession('default',{movementEnergy:.5,gestureFrequency:.5,expressiveness:.6});
+  const expressiveRun=runSession('expressive',{movementEnergy:.9,gestureFrequency:.9,expressiveness:.95});
+  t.diagnostic(JSON.stringify({defaultRun,expressiveRun}));
+  for(const r of [defaultRun,expressiveRun]){
+    assert.equal(r.typingInterruptions,0,r.label+' must never interrupt typing');
+    assert.equal(r.missedQuietCues,0,r.label+' must never miss a quiet cue');
+    assert.equal(r.backToBackRepeats,0,r.label+' must not repeat ambient clips back-to-back');
+    if(r.minInvestigationSpacingSec!==null)assert.ok(r.minInvestigationSpacingSec>=60,r.label+' must respect 60s investigation cooldown');
+  }
+  assert.equal(defaultRun.investigations,0,'default Mind personality prefers subtle nods (A) over investigations (B)');
+  assert.ok(defaultRun.nods>0&&expressiveRun.nods>expressiveRun.investigations);
 });

@@ -133,6 +133,18 @@ pub struct Monitor {
     pub frame: Rect,
     /// Display minus the taskbar and other reserved bars.
     pub work: Rect,
+    /// Effective DPI scale factor for this display (physical px per CSS px).
+    pub scale: f64,
+}
+
+impl Monitor {
+    pub fn dpi_scale(&self, fallback: f64) -> f64 {
+        if self.scale.is_finite() && self.scale > 0.0 {
+            self.scale
+        } else {
+            fallback
+        }
+    }
 }
 
 /// One possible seat: another application's window, or a monitor's bottom taskbar strip.
@@ -472,18 +484,42 @@ impl Engine {
         Some(origin)
     }
 
-    pub fn next_display(&mut self,frame:&Frame)->Option<Point>{
-        if frame.monitors.len()<2 || self.dragging() || frame.primary_down{return None;}
-        let current=self.current_monitor(frame)?;
-        let index=frame.monitors.iter().position(|m|std::ptr::eq(m,current))?;
-        let work=frame.monitors[(index+1)%frame.monitors.len()].work;
-        let hit=self.geometry.as_ref()?.hit;
-        let target=Point{x:work.x+work.width*0.5-(hit.x+hit.width*0.5)*frame.scale,
-                         y:work.y+work.height*0.5-(hit.y+hit.height*0.5)*frame.scale};
-        if !target.x.is_finite()||!target.y.is_finite(){return None;}
-        self.move_by(0.,0.,frame)?;
-        self.origin=target;
-        Some(target)
+    /// Move Avatar to the next display's work-area center, rescaling the
+    /// physical WebView size to match the destination display's DPI so CSS
+    /// viewport size and hit regions remain invariant across mixed-DPI hops.
+    pub fn next_display_transfer(&mut self, frame: &Frame) -> Option<(Point, Point, f64)> {
+        if frame.monitors.len() < 2 || self.dragging() || frame.primary_down {
+            return None;
+        }
+        let current = self.current_monitor(frame)?;
+        let index = frame.monitors.iter().position(|m| std::ptr::eq(m, current))?;
+        let next = frame.monitors[(index + 1) % frame.monitors.len()];
+        let target_scale = next.dpi_scale(frame.scale);
+        let hit = self.geometry.as_ref()?.hit;
+        let target_size = Point {
+            x: frame.size.x * target_scale / frame.scale,
+            y: frame.size.y * target_scale / frame.scale,
+        };
+        let target = Point {
+            x: next.work.x + next.work.width * 0.5 - (hit.x + hit.width * 0.5) * target_scale,
+            y: next.work.y + next.work.height * 0.5 - (hit.y + hit.height * 0.5) * target_scale,
+        };
+        if ![target.x, target.y, target_size.x, target_size.y, target_scale]
+            .iter()
+            .all(|v| v.is_finite())
+            || target_size.x <= 0.0
+            || target_size.y <= 0.0
+        {
+            return None;
+        }
+        self.move_by(0., 0., frame)?;
+        self.origin = target;
+        Some((target, target_size, target_scale))
+    }
+
+    #[cfg(test)]
+    pub fn next_display(&mut self, frame: &Frame) -> Option<Point> {
+        self.next_display_transfer(frame).map(|(origin, _, _)| origin)
     }
 
     /// Explicit nudges and tray moves take the avatar off whatever it sat on.
@@ -929,7 +965,7 @@ mod tests {
     }
 
     fn monitor() -> Monitor {
-        Monitor { frame: Rect::new(0.0, 0.0, 1920.0, 1080.0), work: Rect::new(0.0, 0.0, 1920.0, 1032.0) }
+        Monitor { frame: Rect::new(0.0, 0.0, 1920.0, 1080.0), work: Rect::new(0.0, 0.0, 1920.0, 1032.0), scale: 1.0 }
     }
 
     // A 1000x800 CSS overlay, avatar 100x300 CSS centred, pelvis at (500, 220).
@@ -1004,7 +1040,7 @@ mod tests {
     #[test]
     fn click_through_follows_regions_in_css_space_at_any_scale() {
         for scale in [1.0, 1.25, 1.5, 2.0] {
-            let monitors = [Monitor { frame: Rect::new(0.0, 0.0, 3840.0, 2160.0), work: Rect::new(0.0, 0.0, 3840.0, 2112.0) }];
+            let monitors = [Monitor { frame: Rect::new(0.0, 0.0, 3840.0, 2160.0), work: Rect::new(0.0, 0.0, 3840.0, 2112.0), scale }];
             let mut e = engine(scale);
             let origin = Point { x: 200.0, y: 100.0 };
             let mut f = frame(&monitors, scale, origin);
@@ -1127,6 +1163,7 @@ mod tests {
         let monitors: &'static [Monitor] = Box::leak(Box::new([Monitor {
             frame: Rect::new(0.0, 0.0, 1920.0 * scale, 1080.0 * scale),
             work: Rect::new(0.0, 0.0, 1920.0 * scale, 1032.0 * scale),
+            scale,
         }]));
         let mut e = engine(scale);
         let mut d = Fake { windows };
@@ -1202,7 +1239,7 @@ mod tests {
         assert_eq!(e.kind(), TASKBAR);
         assert!((moved.y + 220.0 - 1032.0).abs() < 1e-9, "pelvis on the work-area bottom");
         // The taskbar disappears (auto-hide): the avatar drops to the display bottom.
-        let hidden = [Monitor { frame: monitors[0].frame, work: monitors[0].frame }];
+        let hidden = [Monitor { frame: monitors[0].frame, work: monitors[0].frame, scale: 1.0 }];
         f.monitors = &hidden;
         f.origin = moved;
         f.now += 1.0;
@@ -1231,11 +1268,11 @@ mod tests {
     #[test]
     fn taskbar_strip_only_comes_from_a_bottom_reserved_bar() {
         assert!(taskbar_strip(0, &monitor()).is_some());
-        let side = Monitor { frame: monitor().frame, work: Rect::new(60.0, 0.0, 1860.0, 1080.0) };
+        let side = Monitor { frame: monitor().frame, work: Rect::new(60.0, 0.0, 1860.0, 1080.0), scale: 1.0 };
         assert!(taskbar_strip(0, &side).is_none(), "a side taskbar is not a seat");
-        let top = Monitor { frame: monitor().frame, work: Rect::new(0.0, 48.0, 1920.0, 1032.0) };
+        let top = Monitor { frame: monitor().frame, work: Rect::new(0.0, 48.0, 1920.0, 1032.0), scale: 1.0 };
         assert!(taskbar_strip(0, &top).is_none());
-        let none = Monitor { frame: monitor().frame, work: monitor().frame };
+        let none = Monitor { frame: monitor().frame, work: monitor().frame, scale: 1.0 };
         assert!(taskbar_strip(0, &none).is_none());
     }
 
@@ -1365,15 +1402,69 @@ mod tests {
     #[test]
     fn next_display_uses_actor_centre_negative_coordinates_and_live_topology(){
         let mut e=Engine::new();
+        let mut first=monitor();
+        first.scale=1.5;
         let mut second=monitor();
-        second.work.x=-1920.; second.frame.x=-1920.;
-        let screens=[monitor(),second];
+        second.work.x=-1920.; second.frame.x=-1920.; second.scale=1.5;
+        let screens=[first,second];
         let f=frame(&screens,1.5,Point{x:0.,y:0.});
         assert!(e.set_geometry(geometry(None),f.size,f.scale));
         let to=e.next_display(&f).unwrap();
         assert_eq!(to.x+500.*1.5,-960.);
         assert_eq!(to.y+250.*1.5,516.);
         assert!(e.next_display(&frame(&screens[..1],1.,to)).is_none());
+    }
+
+    #[test]
+    fn mixed_dpi_round_trip_between_displays_preserves_centering_viewport_and_hit_testing() {
+        let screens = [
+            Monitor { frame: Rect::new(-1920.0, 0.0, 1920.0, 1080.0), work: Rect::new(-1920.0, 0.0, 1920.0, 1032.0), scale: 1.0 },
+            Monitor { frame: Rect::new(0.0, 0.0, 2880.0, 1620.0), work: Rect::new(0.0, 0.0, 2880.0, 1548.0), scale: 1.5 },
+            Monitor { frame: Rect::new(2880.0, 0.0, 3840.0, 2160.0), work: Rect::new(2880.0, 0.0, 3840.0, 2064.0), scale: 2.0 },
+        ];
+        let mut e = Engine::new();
+        let mut d = Fake { windows: vec![] };
+        let g = geometry(None); // 1000x800 CSS, hit center = (500, 250)
+        let ui = Rect::new(40.0, 40.0, 80.0, 32.0);
+        let mut cur_scale = screens[0].scale;
+        let mut cur_origin = Point { x: -1460.0, y: 266.0 };
+        let mut cur_size = Point { x: 1000.0 * cur_scale, y: 800.0 * cur_scale };
+        assert!(e.set_geometry(g, cur_size, cur_scale));
+
+        // Walk the full loop: 1.0x (negative X) -> 1.5x -> 2.0x -> 1.0x (both directions covered).
+        for expected_idx in [1usize, 2, 0] {
+            let before = Frame { size: cur_size, ..frame(&screens, cur_scale, cur_origin) };
+            let (next_origin, next_size, next_scale) = e.next_display_transfer(&before).expect("display transfer succeeds");
+            let dest = screens[expected_idx];
+            assert_eq!(next_scale, dest.scale);
+            // Physical size scales proportionally so logical CSS viewport stays exactly 1000x800.
+            assert!((next_size.x / next_scale - 1000.0).abs() < 1e-9);
+            assert!((next_size.y / next_scale - 800.0).abs() < 1e-9);
+            // Actor hit center lands exactly on the destination monitor's work-area center.
+            let actor_cx = next_origin.x + 500.0 * next_scale;
+            let actor_cy = next_origin.y + 250.0 * next_scale;
+            assert!((actor_cx - (dest.work.x + dest.work.width * 0.5)).abs() < 1e-9);
+            assert!((actor_cy - (dest.work.y + dest.work.height * 0.5)).abs() < 1e-9);
+
+            let mut landed = Frame { size: next_size, ..frame(&screens, next_scale, next_origin) };
+            assert!(std::ptr::eq(e.current_monitor(&landed).unwrap(), &screens[expected_idx]));
+            assert!(e.set_regions(vec![ui, g.hit], Point { x: 1000.0, y: 800.0 }, &landed).is_ok());
+            // Visible viewport reflects the destination display in CSS pixels.
+            let reply = e.reply(&landed);
+            let vis = reply.visible_viewport.expect("visible viewport present");
+            assert!(vis.width > 0.0 && vis.height > 0.0 && vis.width <= 1000.0 + 1e-9 && vis.height <= 800.0 + 1e-9);
+            // Hit testing: interactive on avatar & UI HUD, click-through outside.
+            landed.cursor = Point { x: next_origin.x + 500.0 * next_scale, y: next_origin.y + 250.0 * next_scale };
+            assert!(!e.tick(&landed, &mut d).ignore_cursor, "avatar interactive at scale {next_scale}");
+            landed.cursor = Point { x: next_origin.x + 60.0 * next_scale, y: next_origin.y + 52.0 * next_scale };
+            assert!(!e.tick(&landed, &mut d).ignore_cursor, "ui interactive at scale {next_scale}");
+            landed.cursor = Point { x: next_origin.x + 420.0 * next_scale, y: next_origin.y + 250.0 * next_scale };
+            assert!(e.tick(&landed, &mut d).ignore_cursor, "transparent margin clicks through at scale {next_scale}");
+
+            cur_origin = next_origin;
+            cur_size = next_size;
+            cur_scale = next_scale;
+        }
     }
     #[test]
     fn move_by_scales_with_dpi_and_releases_the_seat() {
@@ -1391,8 +1482,8 @@ mod tests {
     #[test]
     fn visible_viewport_uses_the_display_holding_most_of_the_overlay() {
         let monitors = [
-            Monitor { frame: Rect::new(0.0, 0.0, 1920.0, 1080.0), work: Rect::new(0.0, 0.0, 1920.0, 1032.0) },
-            Monitor { frame: Rect::new(1920.0, 0.0, 2560.0, 1440.0), work: Rect::new(1920.0, 0.0, 2560.0, 1392.0) },
+            Monitor { frame: Rect::new(0.0, 0.0, 1920.0, 1080.0), work: Rect::new(0.0, 0.0, 1920.0, 1032.0), scale: 1.0 },
+            Monitor { frame: Rect::new(1920.0, 0.0, 2560.0, 1440.0), work: Rect::new(1920.0, 0.0, 2560.0, 1392.0), scale: 1.5 },
         ];
         let mut e = engine(1.0);
         let f = frame(&monitors, 1.0, Point { x: 1700.0, y: 100.0 });
