@@ -29,15 +29,15 @@ export function sampleReveal(
   const u = Math.min(1, Math.max(0, raw));
   const progress = u * u * (3 - 2 * u);
   const offsetX = reveal.pull * (1 - progress);
-  const active = ageMs < reveal.delayMs + reveal.durationMs;
+  const done = raw >= 1 - 1e-9;
   return {
     ageMs,
     progress,
     offsetX,
     opacity: progress,
     point: { x: reveal.anchor.x + offsetX, y: reveal.anchor.y },
-    moving: ageMs >= reveal.delayMs && active,
-    done: !active,
+    moving: ageMs >= reveal.delayMs && !done,
+    done,
   };
 }
 

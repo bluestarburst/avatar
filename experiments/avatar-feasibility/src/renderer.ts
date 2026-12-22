@@ -32,6 +32,8 @@ export interface AvatarRenderer {
   wave(): void;
   /** Play a built-in or supplied motion script; throws when the script is unusable. */
   playMotion?(spec:{name?:string;motion?:unknown;seconds?:number}):{name:string;label:string;seconds:number;deferred?:string};
+  /** Play an optional retargeted humanoid clip one-shot with standing foot planting active. */
+  playNovelClip?(clip:THREE.AnimationClip,options?:{seconds?:number}):{name:string;duration:number}|null;
   stopMotion?():void;
   /** Hermes work it is doing on its own, such as a scheduled exploration. */
   setBackgroundWork?(kind:'explore'|'research'|null):void;
@@ -207,6 +209,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   const shoulderPoint = new THREE.Vector3();
   function resetBody() {
     clearScene();life.reset();
+    stopNovelClip();
     memory.reset();supports.reset();typingUntil=0;response=undefined;flourish=null;flourishes.reset();
     requested=null;background=null;stageCue=null;delete host.dataset.replyContact;
     motionLayer?.stop();mood.reset();director.stop();
@@ -262,7 +265,18 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   let stableSupport:{x:number;y:number}|undefined;let captureSupportAt=0;
   let mixer:THREE.AnimationMixer|undefined;
   let active:THREE.AnimationAction|undefined;
+  let novelAction:THREE.AnimationAction|undefined;
   let gestureUntil=0;
+  function stopNovelClip(){
+    if(!novelAction)return;
+    const clip=novelAction.getClip();
+    novelAction.stop();
+    mixer?.uncacheAction(clip);
+    if(active===novelAction)active=undefined;
+    novelAction=undefined;
+    gestureUntil=0;
+    if(vrm&&mixer)chooseAnimation();
+  }
   let attachedGesture:ReturnType<typeof createAttachedGesture>|undefined;
   const actions=new Map<AnimationKind,THREE.AnimationAction>();
   const animationBytes=new Map<AnimationKind,ArrayBuffer>();
@@ -388,6 +402,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       pointing?.restore();
       const pose = sampleMotion(phase, elapsed, reducedMotion.matches);
       if(!seated&&phase==='idle'&&elapsed>=gestureUntil&&elapsed>=idleSwitchAt){idleAlternate=!idleAlternate;idleSwitchAt=elapsed+45;}
+      if(novelAction&&elapsed>=gestureUntil)stopNovelClip();
       if(elapsed>=gestureUntil)chooseAnimation();
       if(!reducedMotion.matches)mixer?.update(delta);else if(active){active.time=0;mixer?.update(0);}
       vrm.scene.position.copy(rootRest);
@@ -817,8 +832,28 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const deferred=motion.stance==='stand'&&(seated||lying)?'This motion needs it standing. It will wait up to ten minutes.':undefined;
       return {name:motion.name,label:motion.label,seconds,...(deferred?{deferred}:{})};
     },
+    playNovelClip(clip,options){
+      if(!vrm||!mixer||reducedMotion.matches||quiet||dragging||lying||staged)return null;
+      stopNovelClip();
+      clearScene();
+      interruptActivity();
+      director.stop();response=undefined;
+      const duration=Math.min(30,Math.max(.2,options?.seconds??clip.duration));
+      const action=mixer.clipAction(clip);
+      action.setLoop(THREE.LoopOnce,1);
+      action.clampWhenFinished=true;
+      action.reset().setEffectiveWeight(1).setEffectiveTimeScale(1).play();
+      if(active)action.crossFadeFrom(active,.2,false);
+      active=action;
+      novelAction=action;
+      gestureUntil=elapsed+duration;
+      host.dataset.animation=clip.name;
+      headChanged();
+      return {name:clip.name,duration};
+    },
     stopMotion(){
       clearScene();life.event('stop',elapsed);
+      stopNovelClip();
       if(stageCue?.reveal){pointing?.reset();delete host.dataset.replyContact;delete host.dataset.grips;}
       memory.reset();flourishes.dismiss(elapsed);
       body.stop(elapsed);
@@ -869,7 +904,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     },
     setCursor(position){cursor=position&&[position.x,position.y].every(Number.isFinite)?position:null;},
     setQuiet(value){
-      if(value){clearScene();if(stageCue?.reveal){pointing?.reset();delete host.dataset.replyContact;delete host.dataset.grips;}}
+      if(value){clearScene();stopNovelClip();if(stageCue?.reveal){pointing?.reset();delete host.dataset.replyContact;delete host.dataset.grips;}}
       memory.reset();quiet=value;
       flourish=null;
       flourishes.reset();
@@ -877,6 +912,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     },
     typing(){
       clearScene();
+      stopNovelClip();
       if(stageCue?.reveal){pointing?.reset();delete host.dataset.replyContact;delete host.dataset.grips;}
       typingUntil=elapsed+1.8;
       response=undefined;
@@ -1099,6 +1135,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       pointing?.reset();pointingTarget=null;motionLayer?.dispose();
       if (vrm) VRMUtils.deepDispose(vrm.scene);
       bones.clear();
+      stopNovelClip();
       attachedGesture?.dispose();mixer?.stopAllAction();if(vrm)mixer?.uncacheRoot(vrm.scene);animationBytes.clear();actions.clear();
       renderer.dispose();
       renderer.domElement.remove();
