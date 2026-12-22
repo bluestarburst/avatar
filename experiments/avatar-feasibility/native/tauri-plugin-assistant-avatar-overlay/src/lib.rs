@@ -486,7 +486,7 @@ async fn placement(window:WebviewWindow,state:tauri::State<'_,OverlayState>,geom
             let rect=|r:&placement::Rect|serde_json::json!({"x":r.x,"y":r.y,"width":r.width,"height":r.height});
             Ok(serde_json::json!({
                 "supportSurface":reply.support_surface.map(|(r,radius)|serde_json::json!({"x":r.x,"y":r.y,"width":r.width,"height":r.height,"cornerRadius":radius})),
-                "kind":kind,"spaceTransitions":0,"systemQuiet":quiet,"dismissPerformance":dismiss,
+                "kind":kind,"spaceTransitions":0,"systemQuiet":quiet,"dismissPerformance":dismiss,"windowNotice":window_layout::notice(quiet||dismiss||reply.dragging),
                 "avatarClicks":reply.avatar_clicks,"avatarDoubleClicks":reply.avatar_double_clicks,"avatarSingleClicks":reply.avatar_single_clicks,
                 "panelPosition":{"x":reply.position.x,"y":reply.position.y,"dragging":reply.dragging},
                 "avatarContextClick":{"revision":reply.context_click.0,"x":reply.context_click.1.x,"y":reply.context_click.1.y},
@@ -518,14 +518,26 @@ async fn settings_menu(window:WebviewWindow)->Result<Vec<tray::SettingsMenuItem>
     }).await
 }
 #[tauri::command]
-async fn settings_action(window:WebviewWindow,id:String)->Result<bool,String>{
+async fn settings_action(window:WebviewWindow,id:String)->Result<serde_json::Value,String>{
     caller(&window)?;
     on_main(window,move |window| {
         #[cfg(windows)]
         if id.starts_with("layout-confirm-") {
-            return window_layout::confirm(&id);
+            return window_layout::confirm(&id).map(|yes|if yes {serde_json::json!("armed")}else{serde_json::json!(false)});
         }
-        tray::settings_action(window.app_handle(),&id).map(|_| false)
+        #[cfg(windows)]
+        if let Some(token)=id.strip_prefix("finish-layout-"){
+            return window_layout::finish(token).map(serde_json::Value::Bool);
+        }
+        #[cfg(windows)]
+        if id=="notice-start"||id=="notice-stop"{
+            return window_layout::watch(id=="notice-start").map(|_|serde_json::Value::Null);
+        }
+        #[cfg(windows)]
+        if id=="avatar-next-display"{
+            return win32::next_display(window.app_handle()).map(|_|serde_json::Value::Null);
+        }
+        tray::settings_action(window.app_handle(),&id).map(|_| serde_json::Value::Null)
     }).await
 }
 #[tauri::command]

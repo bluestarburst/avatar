@@ -111,3 +111,23 @@ test('brace follows a moving reachable contact without curling the pointing fing
   rig.restore();
   assert.equal(rig.update(null,1/60,{reducedMotion:true}).supported,false);
 });
+
+test('independent grips track moving pins, release one hand, then restore both chains',()=>{
+  const {rig,nodes,root}=skeleton();
+  const left=new THREE.Vector3(.26,1.72,.24), right=new THREE.Vector3(-.28,1.68,.21);
+  const start=position(nodes.get('rightHand'));
+  for(let i=0;i<60;i++){rig.restore();assert.equal(rig.grip({left,right},1/60),2);}
+  assert.ok(position(nodes.get('leftHand')).distanceTo(left)<.015);
+  assert.ok(position(nodes.get('rightHand')).distanceTo(right)<.015);
+  // The nearest valid distance follows from the 125 degree elbow limit.
+  left.y-=.26;
+  for(let i=0;i<40;i++){rig.restore();rig.grip({left,right},1/60);}
+  const minimum=Math.sqrt(.3**2+.27**2+2*.3*.27*Math.cos(125*Math.PI/180));
+  assert.ok(Math.abs(position(nodes.get('leftHand')).distanceTo(position(nodes.get('leftUpperArm')))-minimum)<.001);
+  left.z=.34;
+  for(let i=0;i<80;i++){rig.restore();rig.grip({left},1/60);}
+  assert.ok(position(nodes.get('leftHand')).distanceTo(left)<.015);
+  assert.ok(position(nodes.get('rightHand')).distanceTo(start)<.015);
+  rig.reset();root.updateMatrixWorld(true);
+  assert.ok(position(nodes.get('rightHand')).distanceTo(start)<1e-5);
+});

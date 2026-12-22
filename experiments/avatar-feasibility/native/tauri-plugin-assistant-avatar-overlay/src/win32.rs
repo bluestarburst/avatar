@@ -115,7 +115,7 @@ fn frameless_style(style: u32) -> u32 {
     style & !(WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME)
 }
 
-fn monitors() -> Vec<Monitor> {
+pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
         let out = &mut *(data as *mut Vec<Monitor>);
         let mut info: MONITORINFO = std::mem::zeroed();
@@ -524,6 +524,13 @@ fn attached(app: &AppHandle<Wry>) -> Option<Arc<Overlay>> {
 pub fn set_visible(app: &AppHandle<Wry>, visible: bool) -> Result<(), String> {
     let window = app.get_webview_window(AVATAR_WINDOW_LABEL).ok_or("Avatar window unavailable.")?;
     if visible { window.show() } else { window.hide() }.map_err(|e| e.to_string())
+}
+
+pub fn next_display(app:&AppHandle<Wry>)->Result<(),String>{
+    let overlay=attached(app).ok_or("Avatar unavailable.")?;
+    let origin=overlay.with_engine(|engine,frame,_|engine.next_display(frame))?.ok_or("Another display is unavailable.")?;
+    let view=overlay.observe().ok_or("Display unavailable.")?;
+    overlay.layout(origin,view.size,&view)
 }
 
 /// Tray placement modes (auto, taskbar, display bottom, free).

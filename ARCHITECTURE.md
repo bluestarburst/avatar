@@ -689,7 +689,7 @@ To retire or rename a profile:
     A narrow seat can reduce scale to 55% of the wheel setting. Seated scaling
     pivots near the pelvis and leaves the wheel preference unchanged.
 
-  The renderer can suspend one idle activity for up to 45 seconds of animation
+  The renderer can suspend one idle activity for up to 180 seconds of animation
   time, preserving the local clip name, sample offset and remaining duration.
   Composer input suppresses optional gestures and wandering for 1.8 seconds.
   After an interruption, a 650 ms pause precedes resumption. Stop, quiet mode,
@@ -697,6 +697,14 @@ To retire or rename a profile:
   discard the activity. Requested clips and tool executions never enter this
   memory. A moving support produces a short counterbalance and losing it can
   trigger a settling motion. See the [implementation tracker](docs/avatar-living-character.md).
+
+  `life.ts` holds one four-minute interest, a task expectation, a return
+  opportunity and decaying affect, attention and restraint. These live only
+  in the current renderer and reset with the character. Idle opportunities
+  reuse the existing clock and no inference. The Movement menu offers a
+  camera close-up, a peek from the nearest side, a top-edge hang and a
+  pull. The grip solver tracks each hand separately and clamps unreachable
+  targets. The frames release on interruption and respect reduced motion.
 
   A finished run offers a brief opportunity to react. The local body director
   (`embodiment.ts`) may stay still, lean in, or cheer. It weighs personality,
@@ -732,10 +740,19 @@ To retire or rename a profile:
   pointing. Reduced motion starts paused. Quiet movement is a session
   preference. Windows also uses the shell notification state and checks Escape
   during presentations because the overlay does not take focus.
+- **Window events and displays (Windows).** The local overlay menu offers
+  a one-minute watch on the selected eligible foreground window. Native code
+  compares positions and sizes and sends only moved, resized or lost. Focus
+  loss ends the watch. Quiet system state, dragging and explicit cancellation
+  also end it. The monitor command recomputes the next work area and moves
+  only Avatar. It is available when Windows reports multiple monitors.
 - **Window centering (Windows).** Only the local overlay settings command
   offers a short-lived operation on the foreground window. The native menu
   captures identity and bounds, asks for confirmation with No selected,
-  rechecks before moving, then verifies the observed position. Undo requires
+  then arms one move for at most two seconds. For an animated move the
+  surface waits for the pull beat, with a 1.4 second timeout. Native code
+  checks the title, foreground, geometry, input and identity again immediately
+  before moving and verifies the observed position. Undo requires
   a new confirmation within five minutes and matching foreground window,
   geometry and work area. No window handle, coordinates or title pass through
   the stage. Only verified completion can trigger a local nod, subject to

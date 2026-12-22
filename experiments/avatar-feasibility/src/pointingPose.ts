@@ -45,6 +45,8 @@ export function createPointingRig(getBone: BoneLookup) {
   let weight = 0;
   let contact = false;
   const armWeight = { left: 0, right: 0 };
+  const grips:Partial<Record<Side,THREE.Vector3>>={};
+  const strength={left:0,right:0};
   let smoothedTarget: THREE.Vector3 | undefined;
 
   function restore() {
@@ -59,7 +61,7 @@ export function createPointingRig(getBone: BoneLookup) {
     node.updateWorldMatrix(false, true);
   }
 
-  function solve(side: Side, target: THREE.Vector3, amount: number) {
+  function solve(side: Side, target: THREE.Vector3, amount: number, gripping=false) {
     const upper = nodes.get(side + 'UpperArm'), lower = nodes.get(side + 'LowerArm'), hand = nodes.get(side + 'Hand');
     if (!upper || amount < .0001) return false;
     if (!lower || !hand) {
@@ -120,11 +122,11 @@ export function createPointingRig(getBone: BoneLookup) {
     blend(upper, upperBase, amount);
     blend(lower, lowerBase, amount);
     blend(hand, handBase, amount);
-    if (!contact) for (const finger of ['Index', 'Middle', 'Ring', 'Little']) for (const joint of ['Proximal', 'Intermediate', 'Distal']) {
+    if (!contact || gripping) for (const finger of ['Index', 'Middle', 'Ring', 'Little']) for (const joint of ['Proximal', 'Intermediate', 'Distal']) {
       const node = nodes.get(side + finger + joint); if (!node) continue;
       const base = remember(node);
       // Normalized finger axes extend outwards along X. Keep the index nearly straight.
-      const curl = finger === 'Index' ? .025 : joint === 'Proximal' ? .45 : .65;
+      const curl = gripping ? (joint==='Proximal'?.65:.85) : finger === 'Index' ? .025 : joint === 'Proximal' ? .45 : .65;
       node.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, outward), -curl));
       blend(node, base, amount);
     }
@@ -133,8 +135,31 @@ export function createPointingRig(getBone: BoneLookup) {
 
   return {
     restore,
-    reset() { restore(); weight = 0; armWeight.left = armWeight.right = 0; smoothedTarget = undefined; candidateTime = 0; },
+    // Latch each hand independently. Move an anchor without restarting the blend.
+    grip(points:Partial<Record<Side,THREE.Vector3>>,delta:number,amount=1){
+      weight=0;smoothedTarget=undefined;contact=true;
+      const fade=1-Math.exp(-Math.min(.05,Math.max(0,delta))*16);
+      let held=0;
+      for(const side of sides){
+        const p=points[side];
+        const valid=p && p.toArray().every(Number.isFinite);
+        if(valid)grips[side]=p.clone();
+        strength[side]+=((valid?THREE.MathUtils.clamp(amount,0,1):0)-strength[side])*fade;
+        const pin=grips[side];
+        if(!pin||strength[side]<.001){delete grips[side];continue;}
+        if(solve(side,pin,strength[side],true))held++;
+      }
+      return held;
+    },
+    reset() { restore(); delete grips.left;delete grips.right;strength.left=strength.right=0; weight = 0; armWeight.left = armWeight.right = 0; smoothedTarget = undefined; candidateTime = 0; },
     update(target: THREE.Vector3 | null, delta: number, options: { reducedMotion?: boolean; pose?: string; contact?: boolean } = {}) {
+      if(grips.left||grips.right){
+        if(!target&&!options.reducedMotion){
+          this.grip({},delta,0);
+          return {supported:false,side:selected,weight:0,target:null};
+        }
+        delete grips.left;delete grips.right;strength.left=strength.right=0;
+      }
       const dt = Number.isFinite(delta) ? THREE.MathUtils.clamp(delta, 0, .05) : 0;
       const valid = target && target.toArray().every(Number.isFinite) && !options.reducedMotion;
       if (options.reducedMotion || (valid && contact !== Boolean(options.contact))) {

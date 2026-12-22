@@ -91,10 +91,10 @@ test('resume an interrupted activity once, preserving its exact sample and remai
   assert.deepEqual(memory.resume(10),{name:'read',offset:3.1,until:20});
   assert.equal(memory.resume(11),undefined);
   memory.pause(12,{name:'sip',until:16},1);
-  assert.equal(memory.resume(60),undefined);
-  memory.pause(65,{name:'read',until:70},1);
+  assert.equal(memory.resume(193),undefined);
+  memory.pause(195,{name:'read',until:200},1);
   memory.reset();
-  assert.equal(memory.resume(66),undefined);
+  assert.equal(memory.resume(196),undefined);
 });
 
 test('moving support generates a brief counterbalance and releases when geometry disappears',()=>{

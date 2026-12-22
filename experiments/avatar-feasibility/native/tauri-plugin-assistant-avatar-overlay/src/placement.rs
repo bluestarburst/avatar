@@ -472,6 +472,20 @@ impl Engine {
         Some(origin)
     }
 
+    pub fn next_display(&mut self,frame:&Frame)->Option<Point>{
+        if frame.monitors.len()<2 || self.dragging() || frame.primary_down{return None;}
+        let current=self.current_monitor(frame)?;
+        let index=frame.monitors.iter().position(|m|std::ptr::eq(m,current))?;
+        let work=frame.monitors[(index+1)%frame.monitors.len()].work;
+        let hit=self.geometry.as_ref()?.hit;
+        let target=Point{x:work.x+work.width*0.5-(hit.x+hit.width*0.5)*frame.scale,
+                         y:work.y+work.height*0.5-(hit.y+hit.height*0.5)*frame.scale};
+        if !target.x.is_finite()||!target.y.is_finite(){return None;}
+        self.move_by(0.,0.,frame)?;
+        self.origin=target;
+        Some(target)
+    }
+
     /// Explicit nudges and tray moves take the avatar off whatever it sat on.
     pub fn move_by(&mut self, dx: f64, dy: f64, frame: &Frame) -> Option<Point> {
         if ![dx, dy].iter().all(|v| v.is_finite() && v.abs() <= 4096.0) {
@@ -1348,6 +1362,19 @@ mod tests {
         assert!(e.has_geometry());
     }
 
+    #[test]
+    fn next_display_uses_actor_centre_negative_coordinates_and_live_topology(){
+        let mut e=Engine::new();
+        let mut second=monitor();
+        second.work.x=-1920.; second.frame.x=-1920.;
+        let screens=[monitor(),second];
+        let f=frame(&screens,1.5,Point{x:0.,y:0.});
+        assert!(e.set_geometry(geometry(None),f.size,f.scale));
+        let to=e.next_display(&f).unwrap();
+        assert_eq!(to.x+500.*1.5,-960.);
+        assert_eq!(to.y+250.*1.5,516.);
+        assert!(e.next_display(&frame(&screens[..1],1.,to)).is_none());
+    }
     #[test]
     fn move_by_scales_with_dpi_and_releases_the_seat() {
         let monitors = [monitor()];

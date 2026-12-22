@@ -4,29 +4,18 @@ Studio item `avatar-directed-performance` · Windows · branch `avatar/expressiv
 Trace the original code at local commit `5da4ddd`. Links below follow the working tree. The original design is in Studio entries
 `ctx-15ca6b12-3817-4add-aa14-4d8a32a0fd3f` and `ctx-cad91f63-8d5f-4d26-8cc8-2955a7bad3a1`.
 
-## Implementation sequence and acceptance
+## Windows implementation and evidence
 
-1. A · Continuity (phase 2). [Renderer activity selection](../experiments/avatar-feasibility/src/renderer.ts#L592-L632) currently drops idle play on interruption. Save one unfinished local activity and its playback offset. Resume after a short quiet beat. Forget it on stop, profile change, drag, expiry or dismissal. No transcript, model or new timer per profile.
-2. B · Spatial contact (phase 3). [Anchor tracking](../experiments/avatar-feasibility/src/embodiment.ts#L14-L36) and [window attachment](../experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/placement.rs#L626) provide the geometry. Keep one normalized contact along a moving edge. Reject invalid geometry and recover from support loss.
-3. C · Body coordination (phases 3–4). [Pose composition](../experiments/avatar-feasibility/src/renderer.ts#L340-L413) and [motion playback](../experiments/avatar-feasibility/src/motionLayer.ts#L74-L105) own the limbs. Let gaze lead the reach, release props before pointing and settle after lost contact. Stop and reduced motion override all optional layers.
-4. D · Stage (phase 5). [Presentation placement](../experiments/avatar-feasibility/src/performance.ts#L336-L441) and [scale](../experiments/avatar-feasibility/src/renderer.ts#L551) share a moving visual target. Draw the explanation out from the actor on a user-invited wide presentation. Fit to available space without changing the person's wheel preference. Keep the calm version still.
-5. E · Authorized interaction (phase 6). [Native confirmation](../experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/window_layout.rs#L155-L225) verifies window position. Return a minimal observed result for the local menu. Acknowledge only verified success, never refusal or a stale response. No new model-accessible operation.
+The six priorities extend the A–E checkpoint at `420790c`. All links refer to this checkout. The behavior remains local to the active character. No new inference slot, network transport or computer-use executor is involved.
 
-## Review
-
-Exercise an interrupted activity, a moving target, target loss, quiet mode, stale confirmation and a successful result. Run targeted tests, frontend build and Chrome VRM checks. No real third-party windows or accounts in tests. Track remaining work explicitly below.
-
-## Progress on the Windows branch
-
-These checkpoints describe local behavior. Studio tracks the larger feature separately from release status.
-
-| Milestone | Implemented and checked | Remaining acceptance work |
+| Priority | Code map | Acceptance and limits |
 | --- | --- | --- |
-| A | [Activity memory](../experiments/avatar-feasibility/src/embodiment.ts#L169) saves one ambient clip for 45 seconds. Local composer input holds initiative for 1.8 seconds. [Tests](../experiments/avatar-feasibility/tests/embodiment.test.mjs#L86) cover expiry, reset, timing and one-shot resumption. | Compare contrasting personalities across repeat interruptions. Longer intentions and social context remain open. |
-| B | [Support tracker](../experiments/avatar-feasibility/src/embodiment.ts#L213) reacts to lateral displacement and loss using geometry alone. The existing fractional ledge anchor stays local. | Verify live multi-monitor DPI changes and occlusion. Window grips and collision planning remain open. |
-| C | [Motion layer](../experiments/avatar-feasibility/src/motionLayer.ts#L74) fades props before a pointing reach. [Renderer](../experiments/avatar-feasibility/src/renderer.ts#L105) sequences gaze, arm and torso with the visual reveal. | Independent left/right hand reservations, a sustained grasp and a physical two-hand pull remain open. |
-| D | [Scale solver](../experiments/avatar-feasibility/src/embodiment.ts#L192) limits wide growth and adapts to narrow seats. [Reveal](../experiments/avatar-feasibility/src/performance.ts#L388) moves the drawing and text together. | Validate more rigs and extreme displays. No cross-display travel or camera cut to a face close-up yet. |
-| E | [Local menu](../experiments/avatar-feasibility/src/NativeAvatarPresentation.tsx#L170) accepts a verified boolean from Windows. [Integration test](../experiments/avatar-feasibility/tests/presentation-extension.test.mjs#L271) checks approval and refusal feedback. | Exercise native center, manual intervention and conditional undo in a disposable window. No added rights to manipulate applications or bypass Hermes approvals. |
+| 1. Intentions | [Life state](../experiments/avatar-feasibility/src/life.ts#L10), [interruption memory](../experiments/avatar-feasibility/src/embodiment.ts#L169), [motion selection](../experiments/avatar-feasibility/src/renderer.ts#L663) | Interests last four minutes. Working creates an expectation for up to three minutes and results offer a return for 90 seconds. Affect, attention and restraint decay separately. One unfinished ambient clip can resume from its sample for up to three minutes. Reset on conversation or model change. No cross-session storage. |
+| 2. Contact | [Hand solver](../experiments/avatar-feasibility/src/pointingPose.ts#L139), [grip composition](../experiments/avatar-feasibility/src/renderer.ts#L451) | Independent hand targets acquire and release with separate weights. Pull and hang add finger curl, torso lean and weight shift. Reach is limited by bone lengths and elbow angles. This is procedural animation with visual anchors, not a rigid-body simulation. |
+| 3. Space | [Framing curves](../experiments/avatar-feasibility/src/life.ts#L73), [viewport edges](../experiments/avatar-feasibility/src/renderer.ts#L800), [display placement](../experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/placement.rs#L475) | Right-click Avatar and choose Movement. Close-up reaches 2.65× camera zoom. Peek uses the nearest side and hang uses the upper edge. Move Avatar to next display relocates the actor to the next work area on request. It does not span monitors continuously. |
+| 4. Awareness | [Window observation](../experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/window_layout.rs#L160) | Select **Notice this window’s movement for 1 minute**. The native selection expires, is checked on start and never follows focus into another application. The character receives event categories only. Reactions have an eight-second cooldown. Stop watching from the same menu. |
+| 5. Agency | [Menu choreography](../experiments/avatar-feasibility/src/NativeAvatarPresentation.tsx#L195), [native commit](../experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/window_layout.rs#L300) | The visual Pull command alone never moves a window. Confirmed center and undo use one native operation, checked again after the reach. Camera and hand animations have no authority. The OS move is atomic during the pull, not a continuous drag. A nod requires observed success. |
+| 6. Evaluation | [Seeded sequence and resource test](../experiments/avatar-feasibility/tests/life.test.mjs), [arm constraints](../experiments/avatar-feasibility/tests/pointing-pose.test.mjs#L115), [Windows test](../experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/window_layout.rs#L346) | Repeated scenes compare quiet and expressive preferences. Tests cover repetition, interrupted activity, lost support, one-hand release, stale approvals, reduced motion and monitor removal. |
 
 ### How to review
 
@@ -35,11 +24,12 @@ These checkpoints describe local behavior. Studio tracks the larger feature sepa
 3. With an idle completed reply, choose **Present last reply → Use full display this time**. Check gaze before reach and Escape during the reveal. Repeat in Quiet movement and reduced motion.
 4. On Windows, use only a disposable foreground window for the native menu check. Decline once. Confirm once. Move the window by hand and verify that stale undo is unavailable.
 
-The Chrome check used a sample VRM, synthetic support geometry and a test acknowledgment. It did not move a real third-party window. No release, install, model inference or hosted interaction is required for the automated checks.
+5. Try Movement → Hang and swing, Peek in, Come closer and Pull. Escape during each. Confirm the character returns to rest. Switch on reduced motion and verify optional scenes stay disabled.
+6. If two displays are attached, select Move Avatar to next display. Check hit testing at both DPI settings. With an eligible disposable foreground app, opt into movement notifications. Move, resize, then switch focus. Confirm observation ends.
 
-### Evidence
+### Verification record
 
-- 91 distinct frontend, motion and contract tests passed across the main and focused runs, including stale acknowledgment and interruption during reveal.
-- 50 locked offline Rust overlay tests and 36 repository tooling tests passed. Type checking and desktop frontend build passed.
-- Chrome observed a wide presentation at 1.241 times baseline and a 150 px support at 0.724 times baseline, with reported seat Y stable at 288.12 px. These readings are from one sample, not universal performance targets.
-- During simulated composer activity the renderer reported zero autonomous movement and a resting intent. A test success signal produced the nod. No native walking goal came from the presentation.
+- Windows local branch, 96 distinct renderer, integration and contract tests across initial and focused runs, 53 native tests and 36 tooling tests. The reach test checks both the joint-limit clamp on an unreachable pin and exact contact on a reachable pin.
+- The Chrome check ran the actual renderer with a sample VRM. Both grip scenes reported two active chains. The close-up and edge poses rendered and reduced motion declined the close-up. A separate run observed sip → work typing → user input/rest → resumed sip → Stop/rest. The sample used synthetic task and support events.
+- A seeded 3,600-frame Node run of the life state and body director measured approximately 0.0025 ms p95 and 32 ms process CPU. Heap delta was negative after collection. This is a local microbenchmark, not a memory plateau or end-to-end rendering measurement. Run `node --test tests/life.test.mjs` from `experiments/avatar-feasibility` to collect another sample.
+- Windows created a private hidden test window, moved it through the real positioning function and restored its bounds. Native consent, verification and cancellation paths were exercised separately. No user application was moved. A live human confirmation, mixed-DPI hardware, extended human ratings of personality and simultaneous LLM/GPU contention remain unverified.

@@ -1,3 +1,4 @@
+import {createLife,framing,type SceneAction,type Observation} from './life.js';
 import { createActivityMemory, createSupportTracker, fitBody, createBodyDirector, ledgeContact, overlayBudget, trackAnchor, type Anchor } from './embodiment.js';
 import { conversationDirector, type reaction } from './conversationDirector.js';
 import * as THREE from 'three';
@@ -41,6 +42,10 @@ export interface AvatarRenderer {
   setQuiet?(value:boolean):void;
   typing?():void;
   acknowledgeLayout?():void;
+  sceneAction?(action:SceneAction|null):boolean;
+  observeWindow?(change:Observation):void;
+  sceneActive?():boolean;
+  pullReady?():boolean;
   setPerformance?(cue:import('./performance.js').StageCue|null):void;
   /** Interface element it should attend to, such as the approval card. */
   setUiFocus?(position:{x:number;y:number}|null):void;
@@ -138,6 +143,21 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   // idle flourishes and on-demand motions, with props. See motionLayer.ts.
   let motionLayer:MotionLayer|undefined,toolId:string|null=null,background:'explore'|'research'|null=null;
   let requested:{motion:MotionScript;seconds:number;expires:number}|null=null,flourish:{name:string;until:number}|null=null;
+  const life=createLife();
+  let sceneAction:SceneAction|null=null,sceneStart=0;
+  let edgeOffset=0,edgeSide=1;
+  let framingState:ReturnType<typeof framing>|undefined;
+  function clearScene(){
+    if(!sceneAction)return;
+    sceneAction=null;framingState=undefined;
+    pointing?.reset();
+    camera.zoom=1;
+    camera.position.y=pivotCenter.y;
+    camera.updateProjectionMatrix();
+    applyPivotScale();
+    delete host.dataset.sceneAction;
+    delete host.dataset.grips;
+  }
   const flourishes=createFlourishes();
   const memory=createActivityMemory(), supports=createSupportTracker();
   let screenBounds:typeof pointerHit;
@@ -153,6 +173,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   const bendAxis = new THREE.Vector3(1,0,0);
   const shoulderPoint = new THREE.Vector3();
   function resetBody() {
+    clearScene();life.reset();
     memory.reset();supports.reset();typingUntil=0;response=undefined;flourish=null;flourishes.reset();
     body.reset();
     anchor = undefined;
@@ -332,9 +353,35 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       if(elapsed>=gestureUntil)chooseAnimation();
       if(!reducedMotion.matches)mixer?.update(delta);else if(active){active.time=0;mixer?.update(0);}
       vrm.scene.position.y = rootY + (active||seated?0:pose.bob);
+      if(sceneAction){
+        framingState=framing(sceneAction,elapsed-sceneStart);
+        if(framingState.done||quiet||dragging||staged||stageCue||pointingTarget||phase!=='idle'||requested||
+           motionLayer?.request||reducedMotion.matches||elapsed<typingUntil||document.hidden)clearScene();
+      }
       animateLocomotion(delta);
       animateLiveliness(delta);
       animateMotion(delta);
+      const frame=framingState;
+      if(frame && modelPivot){
+        const h=modelHeight*developmentModelScale*autoScale;
+        applyPivotScale();
+        modelPivot.position.x+=sceneAction==='peek'?edgeOffset*frame.weight:h*frame.shift;
+        modelPivot.rotation.z+=sceneAction==='peek'?edgeSide*frame.lean:frame.lean;
+        if(sceneAction==='close'){
+          const head=vrm.humanoid.getNormalizedBoneNode('head');
+          const y=head?.getWorldPosition(new THREE.Vector3()).y??pivotCenter.y;
+          camera.zoom=frame.zoom;
+          camera.position.y=pivotCenter.y+(y-pivotCenter.y)*frame.weight*.84;
+          camera.updateProjectionMatrix();
+        }
+        if(sceneAction==='hang'){
+          modelPivot.position.y+=edgeOffset*frame.weight;
+          turnBone('leftUpperLeg',bendAxis,.25*frame.weight);
+          turnBone('rightUpperLeg',bendAxis,-.12*frame.weight);
+          turnBone('leftLowerLeg',bendAxis,-.4*frame.weight);
+        }
+        if(sceneAction==='pull')turnBone('spine',bendAxis,frame.lean);
+      }
       const explicit = Boolean(requested || motionLayer?.request || elapsed < gestureUntil);
       const blocked = reducedMotion.matches || dragging || idleTracker.sleeping || explicit || staged;
       const target = blocked || motionLayer?.occupied ? null : pointTarget();
@@ -342,7 +389,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const beat = body.step({
         now: elapsed, clockMs: time, wallMs:personality.mood ? Date.now() : undefined, style: personality, supported,
         blocked: blocked || quiet || elapsed<typingUntil || lying || Boolean(locomotion && locomotion.kind !== 'ready'),
-        busy: phase !== 'idle' || Boolean(stageCue || motionLayer?.name || background || response) ||
+        busy: phase !== 'idle' || Boolean(sceneAction || stageCue || motionLayer?.name || background || response) ||
           speech.speaking(performance.now()/1000),
         guide: Boolean(pointingTarget), card: Boolean(target && !pointingTarget),
       });
@@ -366,7 +413,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
 
       let pointAt = target;
       const hip = vrm.humanoid.getNormalizedBoneNode('hips');
-      const brace = beat.layers.includes('brace') && !target && !overlayBudget.constrained;
+      const brace = !sceneAction && beat.layers.includes('brace') && !target && !overlayBudget.constrained;
       if (!brace) ledgeFraction = undefined;
       if (brace && hip) {
         const shoulder = vrm.humanoid.getNormalizedBoneNode('rightUpperArm');
@@ -398,7 +445,25 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       anchor = pointWorld ? trackAnchor(brace ? 'ledge' : pointingTarget ? 'guidance' : 'card',
         pointWorld,extent,elapsed,anchor) : undefined;
       if (blocked) pointing?.reset();
-      const gesture=pointing?.update(anchor ? pointWorld : null,delta,{
+      // Keep the two pins in stage space as the pelvis moves underneath.
+      // On a pull the leading hand closes first and the second follows.
+      const pulling=Boolean(pull && effort>.02 && !pointingTarget);
+      const hold=!blocked && !motionLayer?.occupied && !pointingTarget && (frame?.grip||pulling);
+      if(hold && pointing){
+        const h=modelHeight*developmentModelScale*autoScale;
+        const hang=sceneAction==='hang';
+        const slide=pulling ? (pull!<0?1:-1)*.14*effort : frame ? .13*(1-frame.draw) : 0;
+        const center=vrm.humanoid.getNormalizedBoneNode('chest')?.getWorldPosition(new THREE.Vector3())??pivotCenter.clone();
+        center.x=pivotCenter.x+h*slide;
+        center.y=hang?pivotCenter.y+h*.54+edgeOffset*(frame?.weight??0):center.y;
+        center.z+=h*(hang ? .03 : .16);
+        const left=center.clone(),right=center.clone();
+        left.x+=h*.115;right.x-=h*.115;
+        const age=pulling?elapsed-beatStart:elapsed-sceneStart;
+        const held=pointing.grip(age>.14?{left,right}:{right},delta,frame?.weight??effort);
+        host.dataset.grips=String(held);
+      }else delete host.dataset.grips;
+      const gesture=hold?undefined:pointing?.update(anchor ? pointWorld : null,delta,{
         reducedMotion:reducedMotion.matches, contact:anchor?.id==='ledge',
         pose:attachedGesture?.pose?.name??active?.getClip().name,
       });
@@ -532,6 +597,12 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     // Lip sync from speech loudness; a speaking avatar stays awake.
     const loudness=speech.level(performance.now()/1000);
     speechAccent=approach(speechAccent,loudness,delta,8);
+    if(showMood && !quiet && !sceneAction){
+      const mood=life.state(elapsed);
+      const face=mood.affect<0?'sad':'happy';
+      const mix=Math.abs(mood.affect)*personality.expressiveness*.34;
+      if(mix>.01)vrm.expressionManager?.setValue(face,Math.max(mix,vrm.expressionManager.getValue(face)??0));
+    }
     const shapes=mouth.sample(loudness,delta);
     for(const name of VISEMES)vrm.expressionManager?.setValue(name,shapes[name]);
     host.dataset.mouth=Math.max(...VISEMES.map(name=>shapes[name])).toFixed(2);
@@ -610,7 +681,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       let offset=0;
       if(quiet||dragging||idleTracker.sleeping||reducedMotion.matches||lying||phase==='approval'||phase==='error'){
         memory.reset();flourish=null;
-      }else if(elapsed<typingUntil||stageCue||name||phase!=='idle'||(locomotion&&locomotion.kind!=='ready')||pointingTarget)interruptActivity();
+      }else if(sceneAction||elapsed<typingUntil||stageCue||name||phase!=='idle'||(locomotion&&locomotion.kind!=='ready')||pointingTarget)interruptActivity();
       else {
         if(flourish&&elapsed>=flourish.until)flourish=null;
         const resume=!flourish && memory.resume(elapsed);
@@ -619,7 +690,8 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
         }
         if(!flourish&&!memory.waiting){
           const energy=autonomyEnergy(phase,{reducedMotion:reducedMotion.matches,sleeping:idleTracker.sleeping,dragging,speaking:false});
-          const pick=flourishes.pick(elapsed,{seated,expressive:personality.expressiveness>.8&&personality.movementEnergy>.7,energy:Math.min(1,energy*2*personality.gestureFrequency),sleepy:false});
+          const suggestion=flourishes.pick(elapsed,{seated,expressive:personality.expressiveness>.8&&personality.movementEnergy>.7,energy:Math.min(1,energy*2*personality.gestureFrequency),sleepy:false});
+          const pick=suggestion?life.choose(suggestion,personality,elapsed):null;
           const m=pick?builtinMotion(pick):undefined;
           if(pick&&m&&allowed(m))flourish={name:pick,until:elapsed+(m.loop?m.duration*2:m.duration)};
         }
@@ -644,7 +716,12 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     observeGeometry(listener){geometryListeners.add(listener);return()=>geometryListeners.delete(listener);},
     observeConversation(id,message){if(conversation!==id){conversation=id;resetBody();}react(director.observe(id,message,elapsed));},
     replayReactions(){return phase==='idle' && !reducedMotion.matches ? director.replay(elapsed) : 0;},
-    update(next,detail) { const previous=phase;phase = next;toolId=next==='working'&&typeof detail?.toolId==='string'?detail.toolId:null;if(vrm&&!response&&finishedRun(previous,next))body.finish(elapsed);if(elapsed>=gestureUntil)chooseAnimation(); },
+    update(next,detail) { const previous=phase;phase = next;
+      if(next!==previous){
+        if(next==='working'||next==='error')life.event(next,elapsed);
+        else if(finishedRun(previous,next))life.event('result',elapsed);
+      }
+      toolId=next==='working'&&typeof detail?.toolId==='string'?detail.toolId:null;if(vrm&&!response&&finishedRun(previous,next))body.finish(elapsed);if(elapsed>=gestureUntil)chooseAnimation(); },
     wave: startWave,
     playMotion(spec){
       const motion=spec.motion!==undefined?normalizeMotion(spec.motion):builtinMotion(String(spec.name??''));
@@ -655,6 +732,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       return {name:motion.name,label:motion.label,seconds,...(deferred?{deferred}:{})};
     },
     stopMotion(){
+      clearScene();life.event('stop',elapsed);
       memory.reset();flourishes.dismiss(elapsed);
       body.stop(elapsed);
       director.stop();
@@ -666,6 +744,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     },
     setBackgroundWork(kind){background=kind==='explore'||kind==='research'?kind:null;},
     touch(point){
+      life.event('touch',elapsed);
       if(!vrm)return;
       flourishes.reset();
       const at=point&&[point.x,point.y].every(Number.isFinite)?point:cursor;
@@ -697,22 +776,52 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       if(![value.x,value.y].every(Number.isFinite))return;
       inertia.observe(value,elapsed);
       if(dragging&&!value.dragging&&vrm)mood.react('land',elapsed);
-      if(value.dragging)idleTracker.activity(elapsed);
+      if(value.dragging){clearScene();idleTracker.activity(elapsed);}
       if(value.dragging){memory.reset();flourish=null;}
       dragging=value.dragging;
     },
     setCursor(position){cursor=position&&[position.x,position.y].every(Number.isFinite)?position:null;},
     setQuiet(value){
+      if(value)clearScene();
       memory.reset();quiet=value;
       flourish=null;
       flourishes.reset();
       body.stop(elapsed);
     },
     typing(){
+      clearScene();
       typingUntil=elapsed+1.8;
       response=undefined;
       director.stop();
       interruptActivity();
+    },
+    sceneActive(){return sceneAction!==null;},
+    pullReady(){return sceneAction==='pull' && elapsed-sceneStart>=.48 && !motionLayer?.occupied;},
+    sceneAction(action){
+      clearScene();
+      if(!action)return true;
+      if(!vrm||phase!=='idle'||dragging||stageCue||quiet||staged||requested||motionLayer?.request||
+        reducedMotion.matches||elapsed<typingUntil||pointingTarget||lying)return false;
+      interruptActivity();
+      idleTracker.activity(elapsed);
+      director.stop();response=undefined;
+      const bounds=host.getBoundingClientRect();
+      const view=screenBounds??{x:0,y:0,width:innerWidth,height:innerHeight};
+      const worldPerPixel=2*(camera.position.z-pivotCenter.z)*Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV()/2))/Math.max(1,bounds.height);
+      const cx=bounds.x+bounds.width/2,cy=bounds.y+bounds.height/2;
+      const left=Math.max(view.x,bounds.x),right=Math.min(view.x+view.width,bounds.right);
+      edgeSide=cx-left<right-cx?-1:1;
+      edgeOffset=action==='peek'?((edgeSide<0?left:right)-cx)*worldPerPixel:
+        (cy-Math.max(view.y,bounds.y)-6)*worldPerPixel-modelHeight*developmentModelScale*autoScale*.54;
+      sceneAction=action;sceneStart=elapsed;host.dataset.sceneAction=action;
+      return true;
+    },
+    observeWindow(change){
+      if(phase!=='idle'||quiet||sceneAction||stageCue||dragging||elapsed<typingUntil||reducedMotion.matches||
+        motionLayer?.request||requested||idleTracker.sleeping||overlayBudget.constrained||response)return;
+      life.event(change,elapsed);
+      const name=life.notice(elapsed,personality);
+      if(name)response={name,until:elapsed+(name==='investigate'?3.2:1.6)};
     },
     acknowledgeLayout(){
       if(phase!=='idle'||quiet||elapsed<typingUntil||dragging||requested||motionLayer?.request||stageCue||reducedMotion.matches||idleTracker.sleeping)return;
@@ -720,6 +829,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       response={name:'nod',until:elapsed+1.4};
     },
     setPerformance(cue){
+      if(cue)clearScene();
       if(cue && cue.beat!==stageCue?.beat){
         beatStart=elapsed;
         idleTracker.activity(elapsed);
@@ -730,7 +840,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       stageCue=cue;
     },
     setUiFocus(position){const next=position&&[position.x,position.y].every(Number.isFinite)?position:null;if(next&&!uiFocus)uiFocusAt=elapsed;uiFocus=next;},
-    setPointingTarget(position){pointingTarget=position&&[position.x,position.y].every(Number.isFinite)?position:null;},
+    setPointingTarget(position){if(position)clearScene();pointingTarget=position&&[position.x,position.y].every(Number.isFinite)?position:null;},
     scaleByWheel(deltaPixels){
       const next=scalePreference.wheel(deltaPixels,false),ratio=next/developmentModelScale;
       if(next===developmentModelScale)return;
@@ -790,7 +900,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       // A motion that holds it in place, or one it was asked to play, keeps it put.
       const autonomy=motionLayer?.holding||motionLayer?.source==='request'?0:autonomyEnergy(phase,{reducedMotion:reducedMotion.matches,sleeping:idleTracker.sleeping,dragging,speaking:speech.speaking(performance.now()/1000)});
       const goal=pointingTarget?{goalX:pointingTarget.x,goalY:pointingTarget.y}:{};
-      return{placement:placementKind,supportReady,headReady:elapsed>=headSettlesAt,seatX:support.x,seatY:support.y,feetY:bottom,standX:Math.max(0,stand.x),standY:Math.max(0,stand.y),autonomy:quiet||elapsed<typingUntil||stageCue||memory.waiting?0:Math.min(1,autonomy*2*personality.movementEnergy),...goal,hit:pointerHit,head};
+      return{placement:placementKind,supportReady,headReady:elapsed>=headSettlesAt,seatX:support.x,seatY:support.y,feetY:bottom,standX:Math.max(0,stand.x),standY:Math.max(0,stand.y),autonomy:sceneAction||quiet||elapsed<typingUntil||stageCue||memory.waiting?0:Math.min(1,autonomy*2*personality.movementEnergy),...goal,hit:pointerHit,head};
     },
     async loadModel(file) {
       validateModelSize(file.size);

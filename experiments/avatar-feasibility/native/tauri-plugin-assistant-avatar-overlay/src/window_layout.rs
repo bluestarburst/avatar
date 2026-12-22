@@ -76,6 +76,9 @@ struct Menu {
     pending: Option<(String, Instant, Operation)>,
     undo: Option<(Instant, Operation)>,
     confirming: bool,
+    armed: Option<(String, Instant, Operation, Vec<u16>)>,
+    candidate: Option<(Instant, Snapshot)>,
+    watch: Option<(Instant, Snapshot)>,
 }
 thread_local! {static MENU:RefCell<Menu>=RefCell::default();}
 
@@ -118,6 +121,8 @@ pub fn offer() -> Option<(String, &'static str)> {
     let current = snapshot(unsafe { GetForegroundWindow() });
     MENU.with_borrow_mut(|m| {
         m.pending = None;
+        m.armed = None;
+        m.candidate = current.map(|snapshot| (Instant::now(), snapshot));
         if m.confirming {
             return None;
         }
@@ -152,16 +157,86 @@ impl Menu {
     }
 }
 
+pub fn watch_menu() -> Option<(&'static str, &'static str)> {
+    MENU.with_borrow(|m| {
+        if m.watch.is_some() {
+            Some(("notice-stop", "Stop watching window"))
+        } else {
+            m.candidate
+                .map(|_| ("notice-start", "Notice this window’s movement for 1 minute"))
+        }
+    })
+}
+
+pub fn watch(start: bool) -> Result<(), String> {
+    MENU.with_borrow_mut(|m| {
+        m.watch = None;
+        if start {
+            let (at, s) = m.candidate.take().ok_or("Reopen the menu.")?;
+            if at.elapsed() > Duration::from_secs(20)
+                || snapshot(unsafe { GetForegroundWindow() }) != Some(s)
+            {
+                return Err("The foreground window changed.".into());
+            }
+            m.watch = Some((Instant::now(), s));
+        }
+        Ok(())
+    })
+}
+
+fn change(old: Snapshot, next: Option<Snapshot>) -> Option<&'static str> {
+    match next {
+        Some(n) if n.pid == old.pid && n.thread == old.thread && n.hwnd == old.hwnd => {
+            if n.rect.w != old.rect.w || n.rect.h != old.rect.h {
+                Some("resized")
+            } else if n.rect != old.rect {
+                Some("moved")
+            } else {
+                None
+            }
+        }
+        _ => Some("lost"),
+    }
+}
+
+// Only disclose the event class. No identifiers, names, pixels or bounds.
+pub fn notice(cancel: bool) -> Option<&'static str> {
+    MENU.with_borrow_mut(|m| {
+        if cancel
+            || m.armed
+                .as_ref()
+                .is_some_and(|(_, at, _, _)| at.elapsed() >= Duration::from_secs(2))
+        {
+            m.armed = None;
+        }
+        if m.candidate
+            .is_some_and(|(at, _)| at.elapsed() >= Duration::from_secs(20))
+        {
+            m.candidate = None;
+        }
+        let (at, prior) = m.watch.take()?;
+        if cancel || at.elapsed() >= Duration::from_secs(60) {
+            return None;
+        }
+        let next = snapshot(unsafe { GetForegroundWindow() });
+        let event = change(prior, next);
+        if event != Some("lost") {
+            m.watch = next.map(|s| (at, s));
+        }
+        event
+    })
+}
+
 pub fn confirm(id: &str) -> Result<bool, String> {
     let op = MENU
         .with_borrow_mut(|m| m.take_offer(id))
         .ok_or("Reopen Avatar's menu and select the window again.")?;
-    let result = apply(op);
+    let result = ask(op, id);
     MENU.with_borrow_mut(|m| m.confirming = false);
     result
 }
 
-fn apply(op: Operation) -> Result<bool, String> {
+fn ask(op: Operation, id: &str) -> Result<bool, String> {
     let hwnd = op.before.hwnd as HWND;
     let stale = "The active window changed. Nothing was moved.";
     if unsafe { GetForegroundWindow() } != hwnd || snapshot(hwnd) != Some(op.before) {
@@ -206,7 +281,50 @@ fn apply(op: Operation) -> Result<bool, String> {
     {
         return Err(stale.into());
     }
-    let dest = op.after.rect;
+    MENU.with_borrow_mut(|m| {
+        m.armed = Some((
+            id.into(),
+            Instant::now(),
+            op,
+            title[..len as usize].to_vec(),
+        ))
+    });
+    Ok(true)
+}
+
+fn consume(m: &mut Menu, id: &str) -> Option<(Operation, Vec<u16>)> {
+    let (token, at, op, title) = m.armed.take()?;
+    (id == token && at.elapsed() < Duration::from_secs(2)).then_some((op, title))
+}
+
+pub fn finish(id: &str) -> Result<bool, String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON,
+    };
+    let (op, title) = MENU
+        .with_borrow_mut(|m| consume(m, id))
+        .ok_or("Confirmation expired.")?;
+    let hwnd = op.before.hwnd as HWND;
+    let mut rechecked = [0u16; 512];
+    let len = unsafe { GetWindowTextW(hwnd, rechecked.as_mut_ptr(), 512) };
+    if len <= 0
+        || rechecked[..len as usize] != title
+        || unsafe { GetForegroundWindow() } != hwnd
+        || unsafe {
+            GetAsyncKeyState(VK_LBUTTON as i32) < 0 || GetAsyncKeyState(VK_ESCAPE as i32) < 0
+        }
+        || snapshot(hwnd) != Some(op.before)
+    {
+        return Err("Window or input changed. Nothing moved.".into());
+    }
+    if !reposition(hwnd, op.after.rect) || snapshot(hwnd) != Some(op.after) {
+        return Err("Could not verify the new window position.".into());
+    }
+    MENU.with_borrow_mut(|m| m.undo = op.reverse(op.after).map(|op| (Instant::now(), op)));
+    Ok(true)
+}
+
+fn reposition(hwnd: HWND, dest: Bounds) -> bool {
     let ok = unsafe {
         SetWindowPos(
             hwnd,
@@ -218,16 +336,60 @@ fn apply(op: Operation) -> Result<bool, String> {
             SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
         )
     };
-    if ok == 0 || snapshot(hwnd) != Some(op.after) {
-        return Err("Could not verify the new window position.".into());
-    }
-    MENU.with_borrow_mut(|m| m.undo = op.reverse(op.after).map(|op| (Instant::now(), op)));
-    Ok(true)
+    ok != 0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn real_hidden_test_window_moves_and_restores_without_resizing() {
+        unsafe {
+            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            let null = std::ptr::null_mut();
+            let hwnd = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_POPUP,
+                20,
+                30,
+                240,
+                145,
+                null,
+                null,
+                null,
+                null,
+            );
+            assert!(!hwnd.is_null());
+            struct Owned(HWND);
+            impl Drop for Owned {
+                fn drop(&mut self) {
+                    unsafe {
+                        DestroyWindow(self.0);
+                    }
+                }
+            }
+            let _owned = Owned(hwnd);
+            let read = || {
+                let mut r: RECT = std::mem::zeroed();
+                assert_ne!(GetWindowRect(hwnd, &mut r), 0);
+                Bounds::from(r)
+            };
+            let before = read();
+            let target = Bounds {
+                x: 120,
+                y: 150,
+                ..before
+            };
+            assert!(reposition(hwnd, target));
+            assert_eq!(read(), target);
+            assert!(reposition(hwnd, before));
+            assert_eq!(read(), before);
+            assert_eq!(IsWindowVisible(hwnd), 0);
+        }
+    }
+
     fn sample() -> Operation {
         let rect = Bounds {
             x: -900,
@@ -250,6 +412,33 @@ mod tests {
         Operation::center(before).unwrap()
     }
 
+    #[test]
+    fn notice_scope_and_final_authorization_are_bounded() {
+        let op = sample();
+        assert_eq!(change(op.before, Some(op.after)), Some("moved"));
+        assert_eq!(change(op.before, Some(op.before)), None);
+        assert_eq!(
+            change(
+                op.before,
+                Some(Snapshot {
+                    pid: 45,
+                    ..op.before
+                })
+            ),
+            Some("lost")
+        );
+        assert_eq!(change(op.before, None), Some("lost"));
+        let mut m = Menu::default();
+        let arm = |time| Some(("choice".into(), time, op, vec![1u16]));
+        m.armed = arm(Instant::now());
+        assert!(consume(&mut m, "other").is_none());
+        assert!(consume(&mut m, "choice").is_none());
+        m.armed = arm(Instant::now() - Duration::from_secs(3));
+        assert!(consume(&mut m, "choice").is_none());
+        m.armed = arm(Instant::now());
+        assert!(consume(&mut m, "choice").is_some());
+        assert!(consume(&mut m, "choice").is_none());
+    }
     #[test]
     fn offers_expire_and_cannot_be_forged_replayed_or_nested() {
         let mut menu = Menu::default();

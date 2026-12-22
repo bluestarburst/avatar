@@ -173,7 +173,7 @@ export function createActivityMemory() {
     reset(){saved=undefined;},
     pause(now:number, activity:{name:string;until:number}|null, offset:number) {
       if(activity && activity.until-now>.65 && Number.isFinite(offset) && offset>=0)
-        saved={name:activity.name, offset, remaining:activity.until-now, expires:now+45};
+        saved={name:activity.name, offset, remaining:activity.until-now, expires:now+180};
       readyAt=now+.65;
     },
     get waiting(){return Boolean(saved);},

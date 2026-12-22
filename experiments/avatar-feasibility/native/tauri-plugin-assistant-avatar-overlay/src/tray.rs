@@ -225,6 +225,12 @@ pub fn with_window_layout(mut items: Vec<SettingsMenuItem>) -> Vec<SettingsMenuI
             id, label: label.into(), enabled: true, items: None, checked: None,
         });
     }
+    if let Some((id,label))=super::window_layout::watch_menu(){
+        items.push(SettingsMenuItem{id:id.into(),label:label.into(),enabled:true,items:None,checked:None});
+    }
+    if super::win32::monitors().len()>1{
+        items.push(SettingsMenuItem{id:"avatar-next-display".into(),label:"Move Avatar to next display".into(),enabled:true,items:None,checked:None});
+    }
     items
 }
 fn project_menu(items: Vec<MenuItemKind<Wry>>) -> Result<Vec<SettingsMenuItem>, String> {
