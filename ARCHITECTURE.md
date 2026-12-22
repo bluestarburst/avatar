@@ -689,6 +689,11 @@ To retire or rename a profile:
     A narrow seat can reduce scale to 55% of the wheel setting. Seated scaling
     pivots near the pelvis and leaves the wheel preference unchanged.
 
+  Standing VRMs use neutral ankle anchors and a two-bone solve per leg before
+  hand and prop placement. The pelvis carries shared sway. Locomotion, airborne
+  poses, special framing scenes and scripted leg motion retain their own poses.
+  Watched-window investigations have a separate 60-second cooldown.
+
   The renderer can suspend one idle activity for up to 180 seconds of animation
   time, preserving the local clip name, sample offset and remaining duration.
   Composer input suppresses optional gestures and wandering for 1.8 seconds.

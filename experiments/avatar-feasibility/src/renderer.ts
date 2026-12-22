@@ -1,3 +1,4 @@
+import { createStance } from './standing';
 import {createLife,framing,type SceneAction,type Observation} from './life.js';
 import { createActivityMemory, createSupportTracker, fitBody, createBodyDirector, ledgeContact, overlayBudget, trackAnchor, type Anchor } from './embodiment.js';
 import { conversationDirector, type reaction } from './conversationDirector.js';
@@ -93,7 +94,8 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   const headChanged=()=>{headSettlesAt=elapsed+.4;headTransition=true;};
   let elapsed = 0;
   let previousTime = 0;
-  let rootY = 0;
+  const rootRest = new THREE.Vector3();
+  let plant: ReturnType<typeof createStance>;
   let modelHeight=1;
   const scalePreference=createAvatarScalePreference();
   let scaleSaveTimer:ReturnType<typeof setTimeout>|undefined;
@@ -352,7 +354,8 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       if(!seated&&phase==='idle'&&elapsed>=gestureUntil&&elapsed>=idleSwitchAt){idleAlternate=!idleAlternate;idleSwitchAt=elapsed+45;}
       if(elapsed>=gestureUntil)chooseAnimation();
       if(!reducedMotion.matches)mixer?.update(delta);else if(active){active.time=0;mixer?.update(0);}
-      vrm.scene.position.y = rootY + (active||seated?0:pose.bob);
+      vrm.scene.position.copy(rootRest);
+      if (!active && !seated) vrm.scene.position.y += pose.bob;
       if(sceneAction){
         framingState=framing(sceneAction,elapsed-sceneStart);
         if(framingState.done||quiet||dragging||staged||stageCue||pointingTarget||phase!=='idle'||requested||
@@ -700,7 +703,10 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const m=name?builtinMotion(name):undefined;
       motionLayer.play(allowed(m)?m:null,elapsed,'activity',undefined,offset);
     }
-    const result=motionLayer.apply(elapsed,delta);
+    const grounded = standing && !dragging && dragWeight < .01 && !sceneAction &&
+      (!locomotion || locomotion.kind==='ready') && elapsed-hopStart>.35 &&
+      elapsed-squashStart>.4 && walkWeight+tuckWeight+floatWeight<.01;
+    const result=motionLayer.apply(elapsed,delta,grounded ? plant : undefined);
     if(result.weight>0&&vrm.expressionManager)for(const [name,value] of Object.entries(result.face)){const current=vrm.expressionManager.getValue(name)??0;vrm.expressionManager.setValue(name,current+(value-current)*result.weight);}
     host.dataset.motion=motionLayer.name??'none';
   }
@@ -940,7 +946,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       for(const [kind,bytes] of animationBytes)installAnimation(kind,bytes);
       chooseAnimation();
       modelHeight=size.y;gazeBones.length=0;gazeYaw=0;gazePitch=0;hoverAttention.reset();pointerHit=undefined;
-      rootY = next.scene.position.y;
+
       bones.clear();
       for (const name of Object.keys(next.humanoid.humanBones) as import('@pixiv/three-vrm').VRMHumanBoneName[]) {
         const node = next.humanoid.getNormalizedBoneNode(name);
@@ -955,8 +961,11 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       camera.far = Math.max(100, distance * 4);
       camera.lookAt(center);
       camera.updateProjectionMatrix();
-      modelPivot=new THREE.Group();modelPivot.position.copy(center);next.scene.position.sub(center);rootY=next.scene.position.y;modelPivot.add(next.scene);scene.add(modelPivot);pivotCenter.copy(center);feetOffset=bounds.min.y-center.y;autoScale=1;bodyYaw=0;applyPivotScale();modelPivot.rotation.set(0,0,0);
+      modelPivot=new THREE.Group();modelPivot.position.copy(center);next.scene.position.sub(center);rootRest.copy(next.scene.position);modelPivot.add(next.scene);scene.add(modelPivot);pivotCenter.copy(center);feetOffset=bounds.min.y-center.y;autoScale=1;bodyYaw=0;applyPivotScale();modelPivot.rotation.set(0,0,0);
       motionLayer?.dispose();requested=null;flourish=null;flourishes.reset();floatWeight=leanRoll=0;
+      plant=createStance(modelPivot,next.scene,
+        name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName),
+        node=>gazeBones.push({node,base:node.quaternion.clone()}));
       motionLayer=createMotionLayer({vrm:next,pivot:modelPivot,scene,modelHeight:size.y,floorLocal:feetOffset,remember:node=>gazeBones.push({node,base:node.quaternion.clone()})});
       resetBody();
       mood.reset();inertia.reset();idleTracker.reset(elapsed);sleepWeight=0;dragWeight=0;hopStart=patStart=-Infinity;lastHead=undefined;pokes.length=0;springBase.clear();mouth.reset();speech.reset();speechAccent=0;locomotion=null;stand=undefined;walkWeight=crouchWeight=tuckWeight=armsUp=flail=0;squashStart=cheerStart=-Infinity;

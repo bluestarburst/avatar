@@ -10,7 +10,7 @@ const smooth=(n:number)=>clamp(n)**2*(3-2*clamp(n));
 export function createLife(random=Math.random){
   let interest:Interest|undefined, last='', until=0, attention=0, patience=0;
   let expectation:'answer'|'return'|undefined, deadline=0, lastAt=0, nextNotice=0;
-  let affect=0, observed:Observation|undefined;
+  let nextInvestigation=0, affect=0, observed:Observation|undefined;
   function advance(now:number){
     const dt=Math.max(0,now-lastAt);
     lastAt=now;
@@ -23,7 +23,7 @@ export function createLife(random=Math.random){
   return {
     reset(){
       interest=expectation=observed=undefined;
-      last='';until=attention=patience=deadline=lastAt=nextNotice=affect=0;
+      last='';until=attention=patience=deadline=lastAt=nextNotice=nextInvestigation=affect=0;
     },
     event(kind:'working'|'result'|'error'|'touch'|'stop'|Observation,now:number){
       advance(now);
@@ -64,7 +64,11 @@ export function createLife(random=Math.random){
       const event=observed;observed=undefined;
       if(!event || patience>.4 || attention<.55 || style.gestureFrequency<=0)return;
       if(event==='lost')return 'think';
-      return style.expressiveness>.7 && style.movementEnergy>.65?'investigate':'nod';
+      if(style.expressiveness>.7 && style.movementEnergy>.65 && now>=nextInvestigation){
+        nextInvestigation=now+60;
+        return 'investigate';
+      }
+      return 'nod';
     },
     state(now:number){advance(now);return {interest,expectation,affect,attention,patience};}
   };

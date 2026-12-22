@@ -89,7 +89,7 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
       if (current && weight > .02) { next = playing; stopping = true; } else { next = null; begin(playing); }
     },
     stop() { stopping = true; next = null; },
-    apply(elapsed: number, delta: number) {
+    apply(elapsed: number, delta: number, plant?: () => void) {
       const result = { yaw: 0, face: {} as Record<string, number>, weight: 0 };
       if (current && !stopping && elapsed - current.start >= current.seconds) stopping = true;
       weight += ((current && !stopping ? 1 : 0) - weight) * (1 - Math.exp(-delta * 7));
@@ -98,7 +98,7 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
         if (next) { const playing = next; next = null; playing.start = elapsed; begin(playing); }
         else { current = null; stopping = false; rebuildProps(null); }
       }
-      if (!current || weight < 1e-3) return result;
+      if (!current || weight < 1e-3) { plant?.(); return result; }
       const sample = sampleMotionScript(current.motion, current.offset + elapsed - current.start);
       if (!current.motion.loop && sample.done && !stopping) stopping = true;
       const w = weight * weight * (3 - 2 * weight);
@@ -106,6 +106,9 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
       for (const [name, angles] of Object.entries(sample.bones)) setRotation(name, angles, w);
       if (sample.root.y !== undefined) vrm.scene.position.y += sample.root.y * modelHeight * w;
       if (sample.root.yaw !== undefined) { result.yaw = deg(sample.root.yaw) * w; pivot.rotation.y += result.yaw; }
+      // Resolve support before computing the world-space hand and prop anchors.
+      const freeLegs = Object.keys(sample.bones).some(name => /(?:Leg|Foot|Toes)$/.test(name));
+      if (!freeLegs && (sample.root.y === undefined || current.motion === builtinMotion('stretch'))) plant?.();
       for (const [name, value] of Object.entries(sample.face)) result.face[name] = value;
 
       pivot.updateMatrixWorld(true);

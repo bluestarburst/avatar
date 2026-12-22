@@ -96,3 +96,12 @@ test('measure director frame cost and bound history during a seeded local sessio
   assert.ok(director.history().length<=12);
   t.diagnostic(JSON.stringify({frames:times.length,p95ms:times[3420],cpuMs:(used.user+used.system)/1000,heapDelta}));
 });
+
+test('a second window change earns a nod instead of another investigation',()=>{
+  const life=createLife();
+  const style={expressiveness:.9,movementEnergy:.9,gestureFrequency:.9};
+  for(const [now,expected] of [[1,'investigate'],[3,undefined],[10,'nod'],[52,'nod'],[61,'investigate']]){
+    life.event('moved',now);
+    assert.equal(life.notice(now,style),expected);
+  }
+});
