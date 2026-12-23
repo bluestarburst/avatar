@@ -210,6 +210,14 @@ export function MobileApp({
     },
     createAudio: createCallAudio,
     stopSpeech: () => stopSpeaking(),
+    onFloor: floor => {
+      if (floor !== "stop") { ttsEngineRef.current.setFloor(floor); return; }
+      const clause = playingCallClause.current;
+      const heard = clause && responseSpeechRef.current.heard(ttsEngineRef.current.heardFraction(clause.text.length));
+      playingCallRequest.current = undefined; // This answer replaces the usual end-of-playback one.
+      void voiceCall.setPlaying(false, { heard });
+      stopSpeaking();
+    },
   }));
   const callState = useSyncExternalStore(voiceCall.subscribe, voiceCall.getSnapshot);
   const voiceError = useVoiceErrorNotice(callState.error);
@@ -246,6 +254,7 @@ export function MobileApp({
   }
   const speechRequestRef = useRef(0);
   const playingCallRequest = useRef<number | undefined>(undefined);
+  const playingCallClause = useRef<SpeechSentence | undefined>(undefined);
   const speechContextRef = useRef("");
   const hostVoiceWarmRef = useRef<{ key: string; work: Promise<void>; readyAt?: number } | undefined>(undefined);
   const upcomingSpeech = useRef(new WeakMap<SpeechSentence, Promise<Uint8Array<ArrayBuffer>> | CallSpeechQueue>());
@@ -764,7 +773,8 @@ export function MobileApp({
       // Generation and decoding can stall. Keep listening until playback starts.
       if (voiceCall.getSnapshot().active && playingCallRequest.current !== request) {
         playingCallRequest.current = request;
-        void voiceCall.setPlaying(true);
+        playingCallClause.current = automatic;
+        void voiceCall.setPlaying(true, { text });
       }
     });
     try {
@@ -823,7 +833,7 @@ export function MobileApp({
     } finally {
       unsubscribe();
       if (playingCallRequest.current === request) {
-        playingCallRequest.current = undefined;
+        playingCallRequest.current = playingCallClause.current = undefined;
         await voiceCall.setPlaying(false);
       }
       if (speechRequestRef.current === request) setSpeakingMessageId(undefined);
@@ -837,8 +847,10 @@ export function MobileApp({
       playingCallRequest.current = undefined;
       void voiceCall.setPlaying(false);
     }
+    playingCallClause.current = undefined;
     setSpeakingMessageId(undefined);
     void ttsEngineRef.current.stop();
+    ttsEngineRef.current.setFloor("play");
   }
 
   const composerReady = Boolean(meshChat && (agentThreadOpen || (workspace && activeConversation?.conversationMode === "assistant"))) && !activeConversation?.archivedAt;

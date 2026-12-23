@@ -350,6 +350,7 @@ def install_plugin(home, source, report_source=None, management_sources=None, vo
             'hermes_persona_control',
             'hermes_voice',
             'hermes_voice_stt',
+            'hermes_voice_duplex',
         }:
             raise ValueError('Unsupported management module')
         atomic_write_text(dashboard / (name + '.py'), content)

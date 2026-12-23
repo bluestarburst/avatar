@@ -7,6 +7,7 @@ import { MobileApp, MobileConversation } from "../src/MobileApp.js";
 import { MobileLocalSpeechEngine } from "../src/localSpeechEngine.js";
 import type { DeviceModelCatalog, HarnessModelStatus } from "@assistant/core/harness-fleet";
 import * as callAudio from "../src/callAudio.js";
+import { LocalTtsEngine } from "@assistant/core/browser";
 import type { VoiceCallRequest } from "@assistant/core/conversation";
 import type { ReplicatedTranscript } from "@assistant/core/conversation";
 import { readCachedTranscript, writeCachedTranscript } from "../src/transcriptCache.js";
@@ -713,6 +714,39 @@ describe("MobileApp", () => {
       reply("fresh", "Fresh reply.");
       await waitFor(() => expect(clips).toHaveLength(1));
       fireEvent.click(screen.getByRole("button", { name: "Hang up call" }));
+    });
+
+    it("stops the reply when the caller interrupts, tells the host what was heard and speaks the next answer", async () => {
+      const { clips, controls, reply } = setup("pocket", false, false);
+      let hear!: (pcm: string) => void;
+      vi.spyOn(callAudio, "createCallAudio").mockReturnValue({
+        start: async (_id, audio) => { hear = audio; }, stop: async () => {}, mute: async () => {}, speaker: async () => {},
+      });
+      const stop = vi.spyOn(LocalTtsEngine.prototype, "heardFraction").mockReturnValue(0.5);
+      const mesh = meshHarness.instances.at(-1)!;
+      Object.assign(mesh, { async controlVoiceCall(request: VoiceCallRequest) {
+        controls.push(request);
+        return { active: request.action !== "stop", pending: false, status: "Listening…", floor: request.action === "audio" ? "stop" : "play" };
+      } });
+      vi.spyOn(mesh, "streamCallSpeech").mockImplementation(async (id, _model, _speed, signal, _range, output) => {
+        output.append(new Uint8Array(480).fill(7));
+        if (id === "long") await new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new DOMException("Cancelled", "AbortError"))));
+        output.complete();
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "Start call" }));
+      const hangup = await screen.findByRole("button", { name: "Hang up call" });
+      reply("long", "One two three four. Never said.");
+      const playback = () => controls.flatMap(request => request.action === "playback" ? [[request.enabled, request.text ?? request.heard]] : []);
+      await waitFor(() => expect(playback()).toEqual([[true, "One two three four."]]));
+      await act(async () => { hear("AAAA"); });
+      await waitFor(() => expect(playback()).toEqual([[true, "One two three four."], [false, "One two"]]));
+      expect(screen.getByRole("button", { name: "Hang up call" })).toBeTruthy();
+      const before = clips.length;
+      reply("answer", "The answer.");
+      await waitFor(() => expect(clips.length).toBeGreaterThan(before));
+      await waitFor(() => expect(playback().slice(2)).toEqual([[true, "The answer."], [false, undefined]]));
+      stop.mockRestore();
+      fireEvent.click(hangup);
     });
 
     it("keeps the Avatar call when the visible thread changes to a specialist", async () => {

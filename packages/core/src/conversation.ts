@@ -23,6 +23,7 @@ export * from "./conversation/personaConversation.js";
 export * from "./conversation/assistantTaskSummary.js";
 export * from "./conversation/hostMaintenance.js";
 export * from "./conversation/voiceCall.js";
+export * from "./conversation/callMicrophone.js";
 
 export * from "./conversation/deviceState.js";
 export * from "./conversation/replicated/approvalRegister.js";

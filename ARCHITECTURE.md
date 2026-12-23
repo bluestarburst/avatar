@@ -1022,11 +1022,33 @@ To retire or rename a profile:
   **Continuous voice STT (Parakeet Ultra).** Hands-free and Discord voice calls
   transcribe through Hermes' continuous recorder with a host-managed Parakeet
   Ultra INT8 model and Silero VAD under `{app_data}/speech-models/` (composer
-  push-to-talk keeps Moonshine in `assistant-local-speech`). A Silero speech
-  rising edge during playback barge-ins Hermes TTS and drains queued Pocket
-  playback on the desktop via `voice.barge_in`.
+  push-to-talk keeps Moonshine in `assistant-local-speech`). Parakeet is a
+  Hermes streaming transcription provider (`open_stream_session`), so words are
+  read during speech and little is left to do when the turn ends.
   Calls default to 0.9 seconds of trailing silence unless Hermes has an explicit
   setting. Parakeet receives the original sample rate for resampling.
+  **Full-duplex calls.** Every call is client audio: the phone or the desktop
+  page captures the microphone and plays the reply, so the platform's own echo
+  canceller sees both. The desktop page speaks calls made there
+  (`desktopCallSpeech.ts`); a paired device's call uses that device's microphone
+  and speaker. While a reply plays, `hermes_voice_duplex.py` holds the caller's
+  audio with a 1.2 s lead-in, counted in samples rather than clock time. The
+  `floor` in each `audio` and `playback` answer tells the speaker to `duck`
+  after 0.2 s of speech, `pause` after 0.5 s, and `play` or `stop` once the held
+  words are read. Listening words ("mm hmm", "okay") and the reply's own echo
+  resume it, except that "yeah" answers a question it just asked. An
+  interruption hands every held word to Hermes, and `voice.barge_in` cancels the
+  run still writing that reply. The call goes on. The client names each clause
+  it plays (`text`) and, when interrupted, returns the reply text actually
+  played (`heard`).
+  The managed `assistant-voice-turn` plugin in the companion profile uses
+  Hermes' public `pre_llm_call` hook and `llm_execution` middleware. The voice
+  process reaches it over an authenticated local pipe. It reads the conversation
+  into a loopback model's prompt cache while the caller talks and drafts the
+  reply from the words heard at a pause. A draft runs no tool and writes no
+  history; it is used only when the real request matches it exactly, and is
+  otherwise dropped. Later requests carry an interrupted reply only as far as it
+  was heard, followed by a dash. The stored chat keeps the full text.
   **Local response speech (Pocket TTS).** Once Hermes is ready the desktop warms
   the selected installed voice, falling back to the other installed engine.
   Native rendering reuses one application-owned Hermes Python helper for the
@@ -1035,11 +1057,12 @@ To retire or rename a profile:
   Phone and browser capture send 100 ms mono PCM16 frames. Under backpressure
   pending frames coalesce into at most 500 ms per request with six seconds of
   queued input at most. A confirmed remote call start includes voice preparation. The phone requests
-  audio without repeating setup on the first reply. Calls follow Avatar's
+  audio without repeating setup on the first reply. The desktop page uses the
+  same capture and limits. Calls follow Avatar's
   main thread independently of the visible pane. The phone signals playback
   after decoding, when the playback engine enters playing. Call-scoped control
   messages serialize start and end so a short clip cannot leave the host
-  suppressing capture after a delayed acknowledgement. The provider releases
+  holding the caller's audio after a delayed acknowledgement. The provider releases
   weights after an idle hour. Long replies are split at sentence or
   soft punctuation within Pocket's tokenizer chunk budget and Hermes'
   `max_text_length` (800 characters). Desktop native playback (`local_tts.rs`)

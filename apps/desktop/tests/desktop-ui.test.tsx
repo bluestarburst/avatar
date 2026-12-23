@@ -15,6 +15,7 @@ import { ConversationWorkspaceHostProtocol } from "../src/conversationWorkspaceH
 import { ASSISTANT_CONVERSATION_WORKSPACE_PROTOCOL_VERSION, InMemoryConversationWorkspaceClientStore, createDeviceSigningIdentity, signConversationWorkspaceEnvelope, type ConversationDeviceEnrollmentResult } from "@assistant/core/conversation";
 import { createDesktopClientEnrollmentRequest, verifyDesktopEnrollmentResult } from "../src/desktopClientEnrollment.js";
 import { TauriHermesHarnessAdapter } from "../src/tauriBridge.js";
+import { BrowserCallAudio, LocalTtsEngine } from "@assistant/core/browser";
 import { mockTranscriptViewport, renderTranscript as render } from "./transcriptViewport.js";
 
 const meshHarness = vi.hoisted(() => ({
@@ -644,28 +645,57 @@ describe("DesktopApp", () => {
     expect(screen.getByRole("button", { name: "Read message aloud" })).toBeTruthy();
   });
 
-  it("stops the playing reply and its queued clauses when the host reports barge-in", async () => {
-    speechHarness.readPreferences.mockResolvedValue({ autoResponse: true });
-    const held = deferred<void>();
-    const native = speechHarness.invoke.getMockImplementation()!;
-    speechHarness.invoke.mockImplementation((command, args) => command === "assistant_desktop_tts_play" && args?.text === "hermes reply: Hold."
-      ? held.promise : native(command, args));
-    const played = () => speechHarness.invoke.mock.calls.filter(([command]) => command === "assistant_desktop_tts_play").map(([, args]) => args?.text);
+  it("speaks its own call, and an interruption cancels the rest of the reply without ending the call", async () => {
+    let hear!: (pcm: string) => void;
+    let floor = "play";
+    const microphone = vi.spyOn(BrowserCallAudio.prototype, "start").mockImplementation(async (_id, audio) => { hear = audio; });
+    const play = vi.spyOn(LocalTtsEngine.prototype, "playStreamed").mockImplementation(async function (this: LocalTtsEngine) {
+      (this as unknown as { setState(state: unknown): void }).setState({ phase: "playing", message: "" });
+      await new Promise((_resolve, reject) => { stopped = () => reject(new DOMException("", "AbortError")); });
+    });
+    let stopped = () => {};
+    const stopPlayback = vi.spyOn(LocalTtsEngine.prototype, "stop").mockImplementation(async () => stopped());
+    const heard = vi.spyOn(LocalTtsEngine.prototype, "heardFraction").mockReturnValue(0.5);
+    const cancel = vi.spyOn(DesktopConversationWorkspaceController.prototype, "cancelRun");
+    const original = tauriHarness.controlHermesGateway.getMockImplementation()!;
+    const calls: Record<string, unknown>[] = [];
+    tauriHarness.controlHermesGateway.mockImplementation(async (_method, params) => {
+      calls.push(params);
+      return { active: params.action !== "stop" && params.action !== "status", muted: false, speaker: true, floor: params.action === "audio" ? floor : "play" } as never;
+    });
+    const rest = deferred<void>();
+    vi.spyOn(TauriHermesHarnessAdapter.prototype, "prompt").mockImplementation(async function* (sessionId, input) {
+      yield { kind: "message", sessionId, requestId: input.requestId, role: "assistant", text: "One two three four. " };
+      await rest.promise;
+    });
     const user = userEvent.setup();
     render(<DesktopApp />);
     await screen.findByText("Avatar: Ready", { selector: "[role=status]" });
-    await waitFor(() => expect(tauriHarness.gatewayListeners.length).toBeGreaterThan(0));
-    await user.type(screen.getByRole("textbox", { name: "Message to Avatar" }), "Hold. Later.{Enter}");
-    await waitFor(() => expect(played()).toEqual(["hermes reply: Hold."]));
-    const stops = () => speechHarness.invoke.mock.calls.filter(([command]) => command === "assistant_desktop_tts_stop").length;
-    const stopsBefore = stops();
-    act(() => {
-      for (const listener of [...tauriHarness.gatewayListeners]) listener({ type: "voice.barge_in", sessionId: "call-1", payload: {} });
-    });
-    await waitFor(() => expect(stops()).toBeGreaterThan(stopsBefore));
-    held.resolve();
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(played()).toEqual(["hermes reply: Hold."]);
+    try {
+      tauriHarness.nativeEnvironment = true;
+      await user.type(screen.getByRole("textbox", { name: "Message to Avatar" }), " ");
+      await user.click(await screen.findByRole("button", { name: "Start call" }));
+      await waitFor(() => expect(microphone).toHaveBeenCalledOnce());
+      const start = calls.find(call => call.action === "start")!;
+      expect(start).toEqual({ action: "start", model: expect.any(String), session_id: expect.any(String) });
+      const sessionId = start.session_id as string;
+      const emit = (type: string, payload = {}) => { for (const listener of [...tauriHarness.gatewayListeners]) listener({ type, sessionId, payload }); };
+      act(() => emit("voice.transcript", { text: "Count for me" }));
+      const playback = () => calls.filter(call => call.action === "playback").map(({ enabled, text, heard }) => [enabled, text ?? heard]);
+      await waitFor(() => expect(playback()).toEqual([[true, "One two three four."]]));
+      floor = "stop";
+      act(() => { hear("AAAA"); emit("voice.barge_in"); });
+      await waitFor(() => expect(playback()).toEqual([[true, "One two three four."], [false, "One two"]]));
+      await waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+      expect(calls.some(call => call.action === "stop")).toBe(false);
+      await user.click(screen.getAllByRole("button", { name: /Hang up/ })[0]!);
+      await waitFor(() => expect(calls.at(-1)).toEqual({ action: "stop", session_id: sessionId }));
+    } finally {
+      rest.resolve();
+      tauriHarness.nativeEnvironment = false;
+      tauriHarness.controlHermesGateway.mockImplementation(original);
+      for (const spy of [microphone, play, stopPlayback, heard, cancel]) spy.mockRestore();
+    }
   });
 
   it("a manual read-aloud of an earlier reply stops a queued automatic reply and never plays its held clauses", async () => {

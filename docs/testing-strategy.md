@@ -156,6 +156,25 @@ and application overhead. Do not subtract clocks on different machines.
 Verify the physical output separately with speaker, receiver and Bluetooth,
 including an interruption, backgrounding, hang-up and redial.
 
+## Full-duplex voice replay
+
+`scripts/voice-duplex-replay.py` qualifies turn-taking without a microphone, a
+room or a clock. It plays recorded speech, listening words, noise and echo at
+several levels through the shipped Silero, Parakeet, floor and Hermes listener
+in sample time. It checks that every word survives an interruption, that
+listening words and echo never stop the reply, and how long each step takes.
+Run it after changing `hermes_voice*.py` or updating Hermes, Silero or Parakeet.
+It takes about half a minute and exits nonzero when a gate fails.
+
+~~~shell
+<hermes-python> scripts/voice-duplex-replay.py --hermes-source <release> --models <app-data>/speech-models --fixtures <cache-folder>
+~~~
+
+The same input prints the same trace digest, so a changed digest is a changed
+decision. Transcription time is measured apart from it. The replay cannot
+establish how well a real room, speaker or Bluetooth headset cancels echo.
+`hermes-voice-turn.test.py` covers early drafts and heard-only history.
+
 ## Bounded native scenarios
 
 | Scenario | Command | Stops after proving |
