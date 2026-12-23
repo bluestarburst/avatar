@@ -95,7 +95,7 @@ pub struct Geometry {
     pub hit: Rect,
     pub placement: Option<i32>,
     pub support_ready: Option<bool>,
-    /// Standing feet contact, used while she walks, hops or falls.
+    /// Standing feet contact, used while she floats or falls.
     #[serde(default)]
     pub stand_x: Option<f64>,
     #[serde(default)]
@@ -389,9 +389,6 @@ pub struct Engine {
     motion: Option<Motion>,
     pending: Option<Pending>,
     facing: f64,
-    walk_speed: f64,
-    /// Screen distance of the current float, for the renderer's drift speed.
-    float_distance: f64,
     flight_height: f64,
     last_scale: f64,
     landed_at: f64,
@@ -890,7 +887,7 @@ impl Engine {
             return out;
         }
         self.last_scale = frame.scale;
-        if !self.moving() || self.stroll(frame.now).is_some() {
+        if !self.moving() || self.idling() {
             self.run_errand(frame, desktop);
         }
         if !self.moving() {

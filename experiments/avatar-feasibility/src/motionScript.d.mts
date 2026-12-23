@@ -3,7 +3,7 @@ export type HandShape = 'relaxed' | 'open' | 'fist' | 'point' | 'peace' | 'thumb
 export interface HandTarget { direction?: number[]; palm?: 'in' | 'up' | 'down' | 'front' | 'back'; at: string | number[]; offset: number[]; shape: HandShape | null; elbow: 'down' | 'out' }
 export interface RootPose { x?: number; y?: number; z?: number; yaw?: number; pitch?: number; roll?: number }
 export interface MotionKey {
-  t: number; ease: 'inOut' | 'linear' | 'in' | 'out' | 'snap' | 'whip';
+  t: number; ease: 'inOut' | 'linear' | 'in' | 'out' | 'settle';
   bones?: Record<string, number[]>;
   hands?: { left?: HandTarget | null; right?: HandTarget | null };
   root?: RootPose;
@@ -23,6 +23,7 @@ export interface MotionSample {
   root: RootPose;
   face: Record<string, number>;
   props: Array<MotionPropSpec & { scale: number }>;
+  spans: Record<string, number>;
 }
 export const MOTION_BONES: string[];
 export const HAND_ANCHORS: string[];
@@ -40,7 +41,7 @@ export const AIR_FLOURISHES: string[];
 export function airborne(motion: Motion): boolean;
 export function mirrorMotion(motion: Motion): Motion;
 export function toolMotion(toolId: string | null | undefined): string;
-export function activityMotion(state: { phase: string; toolId?: string | null; speaking?: boolean; seated?: boolean; lying?: boolean; sleeping?: boolean; background?: 'explore' | 'research' | null }): string | null;
+export function activityMotion(state: { phase: string; toolId?: string | null; speaking?: boolean; spoken?: number; seated?: boolean; lying?: boolean; sleeping?: boolean; background?: 'explore' | 'research' | null }): string | null;
 export const STANDING_FLOURISHES: Array<[string, number]>;
 export const SEATED_FLOURISHES: Array<[string, number]>;
 export function createFlourishes(random?: () => number): {

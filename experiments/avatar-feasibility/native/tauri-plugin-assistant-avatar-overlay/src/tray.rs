@@ -34,8 +34,8 @@ fn model_id_from_internal_path(app:&AppHandle<Wry>,path:&Path)->Option<String> {
     valid_model_id(stem).then(||stem.to_owned())
 }
 /// Clip slots the tray can fill. Movement and celebration slots are optional:
-/// without them the renderer animates walking, hopping and falling procedurally.
-const ANIMATION_KINDS:[&str;9]=["idle","idle-alt","thinking","sitting","wave","walk","jump","fall","celebrate"];
+/// without them the renderer moves her itself.
+const ANIMATION_KINDS:[&str;7]=["idle","idle-alt","thinking","sitting","wave","fall","celebrate"];
 /// Humanoid FBX (e.g. Mixamo, exported "In Place") or VRM Animation (.vrma).
 fn animation_extension(path:&Path)->bool { path.extension().is_some_and(|v|v.eq_ignore_ascii_case("fbx")||v.eq_ignore_ascii_case("vrma")) }
 fn filter_animation_paths(map:std::collections::HashMap<String,PathBuf>)->std::collections::HashMap<String,PathBuf> {
@@ -366,11 +366,9 @@ pub fn install(app: &AppHandle<Wry>) -> tauri::Result<()> {
     let thinking=MenuItem::with_id(app,"avatar-animation-thinking","Thinking…",true,None::<&str>)?;
     let sitting=MenuItem::with_id(app,"avatar-animation-sitting","Sitting…",true,None::<&str>)?;
     let waving=MenuItem::with_id(app,"avatar-animation-wave","Waving…",true,None::<&str>)?;
-    let walking=MenuItem::with_id(app,"avatar-animation-walk","Walking…",true,None::<&str>)?;
-    let jumping=MenuItem::with_id(app,"avatar-animation-jump","Jumping…",true,None::<&str>)?;
     let falling=MenuItem::with_id(app,"avatar-animation-fall","Falling…",true,None::<&str>)?;
     let celebrating=MenuItem::with_id(app,"avatar-animation-celebrate","Celebrating…",true,None::<&str>)?;
-    let animations=Submenu::with_items(app,"Load animation",true,&[&idle,&idle_alt,&thinking,&sitting,&waving,&walking,&jumping,&falling,&celebrating])?;
+    let animations=Submenu::with_items(app,"Load animation",true,&[&idle,&idle_alt,&thinking,&sitting,&waving,&falling,&celebrating])?;
     let credits=MenuItem::with_id(app,"avatar-credits","Model credits…",true,None::<&str>)?;
     let quit=MenuItem::with_id(app,"avatar-quit","Close avatar",true,None::<&str>)?;
     let debug=MenuItem::with_id(app,"avatar-debug","Show window outlines",true,None::<&str>)?;

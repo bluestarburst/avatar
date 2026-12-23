@@ -13,7 +13,7 @@ pub const MOTION_EVENT: &str = "assistant-avatar-motion";
 pub const BUILTIN_MOTIONS: &[&str] = &[
     "think", "read", "write", "type", "talk", "story", "investigate", "stretch", "hum", "sip", "phone", "levitate",
     "pushups", "clap", "yawn", "shrug", "nod", "present", "carry", "point", "wave",
-    "cloud", "cloud-laugh", "upside-down", "swim", "flip", "swoop", "perch-lean",
+    "cloud", "cloud-laugh", "belly", "wiggle", "drift", "swim", "cheer", "swoop", "peer", "perch-lean",
 ];
 const MAX_SAVED: usize = 200;
 const MAX_BYTES: usize = 64 * 1024;

@@ -1,7 +1,7 @@
 ---
 name: assistant-avatar-motion
 description: Use the avatar CLI to act out a desktop gesture, story, activity or exercise. Author a short JSON motion with poses and props when no existing motion fits.
-version: 1.2.0
+version: 1.3.0
 ---
 
 # Acting through the desktop avatar
@@ -17,8 +17,9 @@ already have automatic animation. Let those run between requests.
   Other built-ins include `read`, `write`, `think`, `talk`, `type`, `investigate`,
   `stretch`, `hum`, `sip`, `phone`, `levitate`, `clap`, `yawn`, `shrug`,
   `present`, `carry` (moves a parcel across), `point` and `wave`. In the air:
-  `cloud` (lounges on nothing), `cloud-laugh`, `upside-down`, `swim` (up to the
-  screen), `flip` and `swoop` (pops up close). Seated: `perch-lean`.
+  `cloud` (lounges on nothing), `cloud-laugh`, `belly` (chin on its hands, feet
+  kicking), `wiggle` (hugs itself and sways), `drift`, `swim` (up to the
+  screen), `cheer`, `swoop` (pops up close) and `peer`. Seated: `perch-lean`.
 - Use `avatar motion list` to find saved variants or check a name before saving.
   For a specific sequence, rhythm or prop, adapt one example below. Send the
   whole script once via `avatar motion play -` (JSON on stdin), a single inline
@@ -59,29 +60,30 @@ Computer use needs no motion from you: it flies over and acts out each step itse
   `"hold":true` discourages wandering.
   `"gaze":"own"` suppresses ordinary cursor tracking for reading or a
   deliberate head turn. `"gaze":"viewer"` keeps its face to the person as far as
-  a neck allows, even lying down or upside down. Interface attention can still
+  a neck allows, even lying down. Interface attention can still
   take priority.
 - Start with 3–8 keys. Set increasing `t` fractions from 0 to 1. In a 4 s
-  scene, 0.25 means 1 s. Make a small preparation opposite the main sweep,
-  lead with the head by 0.1–0.25 s, then let the hand settle. Repeat a pose
-  to hold it for 0.3–0.6 s before recovery.
+  scene, 0.25 means 1 s. Keys are poses to head for, not exact frames: the
+  body follows them on soft springs, so it starts and stops gently, limbs trail
+  the torso by themselves and hands swing round the body. Leave 0.4–1.2 s
+  between big poses. A key it has no time to reach is cut short.
 - `ease` applies **into** a key. Use default `inOut` for a soft start and stop,
   `in` to accelerate, `out` for a quick start and `linear` for a pen stroke.
-  `snap` bursts there in under half the interval, a touch past it, then stays.
-  `whip` draws back first, then bursts.
+  `settle` gets there a little early and rests.
 - Each bone, hand, face expression and root axis interpolates independently
   between keys that specify it. A single value applies throughout, even before
   its key. Omission continues interpolation. For a one-shot, bookend changing
   offsets with zeros and reaching hands with `null`. For loops, match the first
   pose at 1 or leave time after the last key to blend back across the seam.
 
-## Move in the air like it means it
+## Move in the air as if weightless
 
-Never glide at one speed or hover with a steady bob. Draw back (5–10% of the
-time, `z` −0.2 or less), burst into a strong pose with `snap` (0.3–0.5 s), hold
-it for 1–2 s while one leg or hand keeps moving, then burst away. Use depth:
-the hold should be much nearer the viewer than the start. Give every key that
-starts and ends a hold the full `root`, or an axis will creep through it.
+Drift, do not dart. Give a big change of the whole body 0.6 s or more, then stay
+in the pose for 1–3 s with a small change of `roll`, a leg or the head every
+second or so. It already bobs, sways and dangles its legs in the air, so do not
+key that. Bend the two legs differently. Lean back as if on a cloud, lie on its
+front, or come towards the screen: use depth. It never turns over; keep `pitch`
+within ±80 and `roll` within ±20.
 
 ## Place the wrists first
 
@@ -100,7 +102,9 @@ The arm solver aims the wrist and limits reach. Avoid also posing that arm.
 - Also available are `hips`, `belly`, `lap`, `hip`, `side`, `back`, `mouth`,
   `eyes`, `forehead`, `top`, `ear`, `shoulder`, `up`, `forward`, `floor`.
   `ledge` is the real window edge it sits on, `cursor` the person's pointer and
-  `target` the control being operated during computer use.
+  `target` the control being operated during computer use. Name one hand for
+  these two: the body turns, and the other hand takes over when the thing is on
+  its side.
   Each falls back to a nearby pose without one. Offset away from the shoulder joint. Keep `elbow` consistent (`down` by
   default, `out` for a wider bend).
 - `shape` sets absolute finger curls. Choose `relaxed`, `open`, `fist`, `point`,
@@ -141,8 +145,7 @@ Zero leaves its pose intact. Start small since parent and child turns add up.
   (−0.9 to 1.5) and `x` moves to the viewer's right (±1.5). `z` moves towards the
   viewer (−2.5 to 1.1): 1 fills the view with its face, −1.4 is far away.
   `yaw` turns (±180°, positive toward its left). `pitch` 90 lies face down with
-  the head at the viewer, −60 lies back. `roll` 180 hangs upside down. `pitch`
-  and `roll` go to ±720 and do not wrap: end a somersault on 360, not 0.
+  the head at the viewer, −60 lies back. `roll` leans it sideways.
 - `face` blends named weights from 0 to 1. Try 0.2–0.5 of `happy`, `relaxed`,
   `surprised`, `sad` or `angry`. Leave `blink`, `aa` and `oh` free during speech.
 
@@ -182,19 +185,19 @@ Dip, look up, then sweep a hand toward the reveal. Give the audience a beat.
  ]}
 ```
 
-### Dive at the screen and knock on it
+### Float up to the screen and knock on it
 
 ```json
-{"name":"knock-knock","duration":4,"stance":"stand","hold":true,"gaze":"viewer",
+{"name":"knock-knock","duration":6,"stance":"stand","hold":true,"gaze":"viewer",
  "keys":[
   {"t":0,"root":{"x":0,"y":0,"z":0,"yaw":0,"pitch":0,"roll":0},"hands":{"left":null,"right":null},"face":{"happy":0.2}},
-  {"t":0.08,"root":{"y":0,"z":-0.7,"pitch":-10,"roll":0},"bones":{"leftUpperLeg":[-40,0,0],"leftLowerLeg":[70,0,0],"rightUpperLeg":[-40,0,0],"rightLowerLeg":[70,0,0]}},
-  {"t":0.22,"ease":"snap","root":{"y":-0.05,"z":0.9,"pitch":50,"roll":6},"hands":{"right":{"at":"up","offset":[0.06,-0.2,0.12],"shape":"fist"}},"bones":{"leftUpperLeg":[8,0,0],"leftLowerLeg":[20,0,0],"rightUpperLeg":[8,0,0],"rightLowerLeg":[70,0,0]},"face":{"happy":0.7}},
-  {"t":0.38,"ease":"whip","hands":{"right":{"at":"up","offset":[0.06,-0.1,0.12],"shape":"fist"}}},
-  {"t":0.5,"ease":"whip","hands":{"right":{"at":"up","offset":[0.06,-0.2,0.12],"shape":"fist"}}},
-  {"t":0.62,"ease":"whip","hands":{"right":{"at":"up","offset":[0.06,-0.1,0.12],"shape":"fist"}}},
-  {"t":0.78,"root":{"y":-0.05,"z":0.94,"pitch":50,"roll":6},"hands":{"right":{"at":"up","offset":[0.06,-0.2,0.12],"shape":"fist"}}},
-  {"t":0.92,"ease":"snap","root":{"y":0,"z":0,"pitch":0,"roll":0},"hands":{"left":null,"right":null},"bones":{"leftUpperLeg":[0,0,0],"leftLowerLeg":[0,0,0],"rightUpperLeg":[0,0,0],"rightLowerLeg":[0,0,0]},"face":{"happy":0.3}},
+  {"t":0.07,"root":{"y":-0.02,"pitch":5},"bones":{"leftUpperLeg":[-16,0,0],"leftLowerLeg":[30,0,0],"rightUpperLeg":[-10,0,0],"rightLowerLeg":[22,0,0]}},
+  {"t":0.3,"root":{"y":0.02,"z":0.75,"pitch":24,"roll":6},"hands":{"right":{"at":"up","offset":[0.06,-0.2,0.12],"shape":"fist"},"left":{"at":"out","offset":[-0.15,-0.12,0.05],"shape":"relaxed"}},"bones":{"leftUpperLeg":[4,0,0],"leftLowerLeg":[30,0,0],"rightUpperLeg":[-8,0,0],"rightLowerLeg":[62,0,0]},"face":{"happy":0.6}},
+  {"t":0.4,"hands":{"right":{"at":"up","offset":[0.06,-0.1,0.14],"shape":"fist"}}},
+  {"t":0.48,"hands":{"right":{"at":"up","offset":[0.06,-0.19,0.12],"shape":"fist"}}},
+  {"t":0.56,"hands":{"right":{"at":"up","offset":[0.06,-0.1,0.14],"shape":"fist"}}},
+  {"t":0.72,"root":{"y":0.04,"z":0.7,"pitch":18,"roll":-4},"hands":{"right":{"at":"up","offset":[0.08,-0.17,0.08],"shape":"open"}},"bones":{"head":[0,0,-6]}},
+  {"t":0.95,"root":{"y":0,"z":0,"pitch":0,"roll":0},"hands":{"left":null,"right":null},"bones":{"leftUpperLeg":[0,0,0],"leftLowerLeg":[0,0,0],"rightUpperLeg":[0,0,0],"rightLowerLeg":[0,0,0],"head":[0,0,0]},"face":{"happy":0.3}},
   {"t":1,"root":{"x":0,"y":0,"z":0,"yaw":0,"pitch":0,"roll":0}}
  ]}
 ```

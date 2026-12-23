@@ -736,7 +736,7 @@ To retire or rename a profile:
   short arrow diagrams connected on the canvas. It never fetches assets or
   invokes speech, inference, tools or navigation. The renderer receives only a
   point, beat index, energy and display mode. It can follow already playing
-  audio. Only real guidance can supply a native walking goal. Only the minimal
+  audio. Only real guidance can supply a native destination. Only the minimal
   control strip adds an input region. Highlight pointer follows the local
   cursor for ten seconds when explicitly selected from the menu. End or Escape clears the canvas.
   Conversation changes, approvals, guidance and loss of space interrupt
@@ -785,30 +785,38 @@ To retire or rename a profile:
   matches a few plain words in the newest message and picks a reaction, in the
   air when personality and free space allow. A reaction to the person's message
   plays as soon as they send it, before the thinking pose.
+  Scripts are poses to head for. `motionSprings.mjs` follows them with one damped
+  spring per joint that carries on from motion to motion, so nothing starts, stops
+  or changes direction at once and limbs trail the torso. On the ground the trunk leans and twists into what the
+  hands do; in the air it bobs, sways and streams back from its own velocity.
+  `armSpace.ts` treats the head and trunk as capsules. Scripted hands and
+  pointing both use it: the hand travels round the shoulder by way of the front,
+  the elbow turns out of the body's way at a limited speed, and the body turns
+  when a target is across it. `movement-quality.test.mjs` fails on a sudden
+  jump or an arm inside the body for any built-in motion or pointing direction.
   Agents list, play, save and remove motions with `avatar motion`, and the
   bundled `assistant-avatar-motion` skill teaches them to write new ones. No
   thinking clip ships; thinking is a motion script.
 - **Avatar movement (Windows).** The placement engine
-  (`placement/locomotion.rs`) moves the avatar on its own: strolls along the
-  seated edge, hops to another visible window, falls to the next edge below
-  when the seat closes or is covered, and flies, bounces and lands after a
-  fast drag release (automatic placement only). Destinations that are far away
-  or well above it are reached by flight instead of a hop: it draws back, dashes to
-  a point in the air, hangs there, dashes again and lands. A standing motion
+  (`placement/locomotion.rs`) moves the avatar on its own (automatic placement
+  only). It never walks or hops: it floats along the seated edge or over to
+  another visible window on one soft arc that starts and ends at rest, sinks to
+  the next edge below when the seat closes or is covered, and drifts to a
+  landing after a fast drag release. A standing motion
   asked for while seated makes it rise, act and return to its seat. Movement waits for the renderer
   to stand, positions the standing feet contact (`standX`/`standY` in the
   geometry), and seats it with the existing `place` rules when it ends.
   - **Energy:** the renderer sends `autonomy` in the geometry: 1 when idle,
     less when busy, 0 for approval, error, sleep, speech, drag or reduced
     motion.
-  - **Goals:** a guidance point is sent as `goalX`/`goalY` and makes it walk
-    or hop beside it.
+  - **Goals:** a guidance point is sent as `goalX`/`goalY` and makes it float
+    over beside it.
   - **Computer use:** `avatar drive` gives the engine an errand, the window and
     control Hermes operates. It dashes beside it, hovers there following the
     window, and returns to its seat afterwards.
-  - **Renderer state:** scene events carry `motion` (ready, walk, hop, float,
-    fall, thrown, stand, dash, hover). The renderer animates these procedurally unless the tray's
-    optional Walking, Jumping, Falling or Celebrating slot holds a humanoid
+  - **Renderer state:** scene events carry `motion` (ready, float, fall,
+    thrown, stand, dash, hover). The renderer plays motion scripts for these unless the tray's
+    optional Falling or Celebrating slot holds a humanoid
     FBX (Mixamo, "In Place") or VRM Animation (`.vrma`, for example VRoid's
     official motion pack).
   - **macOS:** the Swift controller does not move the avatar on its own, and

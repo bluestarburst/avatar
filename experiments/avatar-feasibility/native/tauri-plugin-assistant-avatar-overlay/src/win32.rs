@@ -396,7 +396,7 @@ impl Overlay {
                 "revision": scene.revision,
                 "panelPosition": {"x": scene.position.x, "y": scene.position.y, "dragging": scene.dragging},
                 "visibleViewport": {"x": scene.visible.x, "y": scene.visible.y, "width": scene.visible.width, "height": scene.visible.height},
-                "motion": scene.motion.map(|m| serde_json::json!({"kind": m.kind, "facing": m.facing, "progress": m.progress, "duration": m.duration, "speed": m.speed})),
+                "motion": scene.motion.map(|m| serde_json::json!({"kind": m.kind, "facing": m.facing, "progress": m.progress, "duration": m.duration})),
             });
             let _ = self.window.eval(format!("document.dispatchEvent(new CustomEvent('avatar-native-scene',{{detail:{detail}}}))"));
         }

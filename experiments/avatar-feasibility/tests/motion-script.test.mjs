@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import ts from 'typescript';
 import * as THREE from 'three';
+import { loadTs } from './load-ts.mjs';
 import { normalizeMotion, sampleMotionScript, toolMotion, activityMotion, airborne, createFlourishes, ease, mirrorMotion, AIR_FLOURISHES, STANDING_FLOURISHES, SEATED_FLOURISHES } from '../src/motionScript.mjs';
-import { MOTION_LIBRARY, TRAVEL_LIBRARY, BUILTIN_MOTION_NAMES } from '../src/motionLibrary.mjs';
+import { CARRIED, DRIVE_LIBRARY, FLOATING, MOTION_LIBRARY, SINKING, TRAVEL_LIBRARY, BUILTIN_MOTION_NAMES } from '../src/motionLibrary.mjs';
+import { drifting, follow, followHz, spring } from '../src/motionSprings.mjs';
 
 const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
 
@@ -137,98 +138,112 @@ test('seated flourishes and gesture contacts stay compatible with the active pos
   }
 });
 
-// Load the same TypeScript layer used by the renderer, with a small real Three.js arm.
-async function loadLayer() {
-  const emitted = ['motionProps', 'motionLayer'].map(name => new URL(`./.${name}-${process.pid}.mjs`, import.meta.url));
-  try {
-    for (const [i, name] of ['motionProps', 'motionLayer'].entries()) {
-      const source = fs.readFileSync(new URL(`../src/${name}.ts`, import.meta.url), 'utf8');
-      const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
-      fs.writeFileSync(emitted[i], outputText.replaceAll("'./motion", "'../src/motion").replace('../src/motionProps.js', emitted[0].href));
-    }
-    return await import(emitted[1].href);
-  } finally {
-    for (const file of emitted) fs.rmSync(file, { force: true });
-  }
-}
-
-test('queued one-shots keep their duration, and shoulder targets leave a finite, bent arm', async () => {
-  const { createMotionLayer } = await loadLayer();
-  const pivot = new THREE.Group(), scene = new THREE.Scene();
+/** A small real Three.js arm under a layer, stepped at 60 frames a second. */
+async function armRig() {
+  const { createMotionLayer } = await loadTs('motionLayer');
+  const pivot = new THREE.Group(), scene = new THREE.Scene(), body = new THREE.Group();
+  pivot.rotation.order = 'YXZ'; scene.add(pivot); pivot.add(body);
   const upper = new THREE.Bone(), lower = new THREE.Bone(), wrist = new THREE.Bone();
-  scene.add(pivot); pivot.add(upper); upper.add(lower); lower.add(wrist);
+  body.add(upper); upper.add(lower); lower.add(wrist);
   lower.position.x = wrist.position.x = -.15;
   const nodes = { rightUpperArm: upper, rightLowerArm: lower, rightHand: wrist };
-  const vrm = { scene: pivot, meta: { metaVersion: '1' }, humanoid: { getNormalizedBoneNode: name => nodes[name] } };
-  const layer = createMotionLayer({ vrm, pivot, scene, modelHeight: 1, floorLocal: 0, remember() {} });
-  const reach = normalizeMotion({ name: 'reach', duration: 1, keys: [{ hands: { right: { at: 'shoulder', direction: [0, 1, 0] } } }] });
+  const vrm = { scene: body, meta: { metaVersion: '1' }, humanoid: { getNormalizedBoneNode: name => nodes[name] } };
+  const saved = [];
+  const layer = createMotionLayer({ vrm, pivot, scene, modelHeight: 1, floorLocal: 0, remember: node => saved.push([node, node.quaternion.clone()]) });
+  let now = 0;
+  const step = (frames, before = () => {}) => {
+    for (let i = 0; i < frames; i++) {
+      while (saved.length) { const [node, rest] = saved.pop(); node.quaternion.copy(rest); }
+      pivot.rotation.set(0, 0, 0); body.position.set(0, 0, 0); now += 1 / 60; before(now);
+      layer.apply(now, 1 / 60); pivot.updateMatrixWorld(true);
+    }
+  };
+  return { layer, pivot, body, wrist, step, now: () => now };
+}
+
+test('one motion runs straight into the next, but what it holds is put away first', async () => {
+  const { layer, step, wrist, now } = await armRig();
+  const reach = normalizeMotion({ name: 'reach', duration: 3, keys: [{ hands: { right: { at: 'shoulder', direction: [0, 1, 0] } } }] });
   layer.play(normalizeMotion({ name: 'idle', duration: 3, keys: [{}] }), 0, 'activity');
-  layer.apply(.4, .4);
-  layer.play(reach, .4, 'request', 1);
-  assert.equal(layer.request, reach);
-  layer.apply(1, .6);
-  layer.apply(1.8, .8);
-  assert.equal(layer.name, 'reach');
+  step(20);
+  layer.play(reach, now(), 'request', 2);
+  assert.equal(layer.name, 'reach', 'no return to rest in between');
+  step(100);
   const tip = wrist.getWorldPosition(new THREE.Vector3());
-  close(tip.length(), .3 * Math.sin(Math.PI / 12), 1e-4);
-  assert.ok(new THREE.Vector3(-1, 0, 0).applyQuaternion(wrist.getWorldQuaternion(new THREE.Quaternion())).y > .99);
-  layer.apply(2.1, .3);
+  close(tip.length(), .3 * Math.sin(Math.PI / 12), 2e-3); // a bent elbow, however near the target
+  assert.ok([...wrist.quaternion].every(Number.isFinite));
+  step(60);
   assert.equal(layer.request, undefined);
-  layer.play(reach, 3, 'request', 10);
-  layer.apply(3.65, .65);
-  layer.apply(4.7, 1.05);
-  assert.equal(layer.request, undefined);
+  layer.play(normalizeMotion({ name: 'tea', duration: 3, keys: [{}], props: [{ kind: 'mug' }] }), now(), 'activity');
+  step(40);
+  layer.play(reach, now(), 'request', 1);
+  assert.equal(layer.name, null); assert.equal(layer.request, reach);
+  step(50);
+  assert.equal(layer.name, 'reach');
   layer.dispose();
 });
 
-test('a burst arrives early and overshoots, and a somersault does not take the short way round', () => {
-  for (const kind of ['snap', 'whip']) { close(ease(kind, 0), 0); close(ease(kind, 1), 1, 1e-3); }
-  const peak = Math.max(...Array.from({ length: 101 }, (_, i) => ease('snap', i / 100)));
-  assert.ok(ease('snap', .3) > .9 && peak > 1.03 && peak < 1.1, `${peak}`);
-  assert.ok(ease('whip', .25) < -.08, 'draws back first');
-  const flip = normalizeMotion({ name: 'over', duration: 1, keys: [{ t: 0, root: { pitch: 0 } }, { t: 1, ease: 'linear', root: { pitch: -360 } }] });
-  close(sampleMotionScript(flip, .5).root.pitch, -180);
-  assert.equal(airborne(flip), true);
-  assert.equal(airborne(normalizeMotion({ name: 'turn', duration: 1, keys: [{ t: 0, root: { y: .1, yaw: 20 } }] })), false);
+test('nothing starts or stops at once: speed peaks midway, limbs trail the body and settle', () => {
+  const move = hz => { const s = spring(), out = []; for (let i = 0; i < 180; i++) { follow(s, ease('settle', Math.min(1, i / 48)), hz, 1 / 60); out.push(s.x); } return out; };
+  const spine = move(followHz('spine', .8)), foot = move(followHz('leftFoot', .8));
+  const speed = spine.map((x, i) => x - (spine[i - 1] ?? 0)), quickest = speed.indexOf(Math.max(...speed));
+  assert.ok(speed[0] < .1 * Math.max(...speed), 'leaves softly');
+  assert.ok(quickest > 14 && quickest < 34, `quickest at frame ${quickest}, about the middle of the move`);
+  const half = line => line.findIndex(x => x > .5);
+  const lag = (half(foot) - half(spine)) / 60;
+  assert.ok(lag > .06 && lag < .3, `a foot follows ${lag.toFixed(2)} s behind the spine`);
+  const past = Math.max(...foot); assert.ok(past > 1.002 && past < 1.06, `swings just past: ${past}`);
+  close(foot.at(-1), 1, 1e-2);
+  assert.ok(followHz('rightHand', .12) > 5, 'quick hands keep up'); assert.ok(followHz('pitch', .12) <= 2.6, 'a body is never jerked');
+  // One long frame lands where many short ones do.
+  const a = spring(), b = spring(); follow(a, 1, 1.5, .5); for (let i = 0; i < 50; i++) follow(b, 1, 1.5, .01); close(a.x, b.x, 1e-9);
 });
 
-test('air moves hold still between bursts, end upright where they began, and mirror for the other way', () => {
-  for (const script of [...MOTION_LIBRARY.filter(m => airborne(normalizeMotion(m))), ...TRAVEL_LIBRARY.filter(m => m.name !== 'travel-dash')]) { // a dash ends hovering at the work
-    const motion = normalizeMotion(script), end = sampleMotionScript(motion, motion.duration).root;
-    for (const axis of ['x', 'y', 'z', 'yaw']) close(end[axis] ?? 0, 0);
-    for (const axis of ['pitch', 'roll']) close((end[axis] ?? 0) % 360, 0);
-    const near = Array.from({ length: 101 }, (_, i) => sampleMotionScript(motion, motion.duration * i / 100).root.z);
-    assert.ok(Math.max(...near) >= .4, `${script.name} comes towards the viewer`);
-    if (script.name === 'travel-hop') continue;
-    const still = near.filter((z, i) => i && Math.abs(z - near[i - 1]) < .012).length;
-    assert.ok(still >= 40, `${script.name} holds for ${still}% of its time`);
+test('a body in the air is never still, and its legs stream back from where it goes', () => {
+  const at = t => drifting(t, [0, 0, 0]).bones.leftLowerLeg[0];
+  assert.ok(Array.from({ length: 40 }, (_, i) => Math.abs(at(i / 4 + .25) - at(i / 4))).filter(d => d > .3).length > 30);
+  const still = drifting(1, [0, 0, 0]).bones, ahead = drifting(1, [0, 0, 1]).bones, aside = drifting(1, [1, 0, 0]).bones;
+  assert.ok(ahead.leftUpperLeg[0] > still.leftUpperLeg[0] + 15, 'behind it when it goes forward');
+  assert.ok(aside.leftUpperLeg[2] < still.leftUpperLeg[2] - 10, 'to its right when it goes left');
+  const most = drifting(1, [99, -99, 99]).bones; assert.ok(Math.abs(most.leftUpperLeg[0]) < 90);
+});
+
+test('she never turns over: moves in the air lean at most to lying down, end where they began, and mirror', () => {
+  const all = [...MOTION_LIBRARY, ...TRAVEL_LIBRARY, ...DRIVE_LIBRARY, CARRIED, FLOATING, SINKING].map(normalizeMotion);
+  for (const motion of all) for (const key of motion.keys) for (const axis of ['pitch', 'roll']) assert.ok(Math.abs(key.root?.[axis] ?? 0) <= 80, `${motion.name} ${axis}`);
+  assert.equal(normalizeMotion({ name: 'over', duration: 1, keys: [{ t: 0, root: { pitch: -360 } }] }).keys[0].root.pitch, -180);
+  for (const motion of all.filter(m => airborne(m) && !m.loop && !/^(drive|travel-dash)/.test(m.name))) {
+    const end = sampleMotionScript(motion, motion.duration).root;
+    for (const axis of Object.keys(end)) close(end[axis], 0);
+    // Whole-body moves take their time.
+    for (const axis of ['z', 'pitch', 'roll', 'yaw']) {
+      if (motion.name.startsWith('travel')) continue; // timed by native movement
+      const keys = motion.keys.filter(key => key.root?.[axis] !== undefined);
+      keys.slice(1).forEach((key, i) => { const change = Math.abs(key.root[axis] - keys[i].root[axis]), seconds = (key.t - keys[i].t) * motion.duration; assert.ok(change < (axis === 'z' ? .3 : 20) || seconds >= .55, `${motion.name} ${axis} in ${seconds.toFixed(2)} s`); });
+    }
   }
   const right = normalizeMotion(TRAVEL_LIBRARY[0]), left = mirrorMotion(right);
-  const a = sampleMotionScript(right, .3), b = sampleMotionScript(left, .3);
+  const a = sampleMotionScript(right, .4), b = sampleMotionScript(left, .4);
   close(b.root.roll, -a.root.roll); close(b.root.yaw, -a.root.yaw); close(b.root.z, a.root.z);
   assert.deepEqual(b.bones.leftLowerLeg.map(Math.abs), a.bones.rightLowerLeg.map(Math.abs));
   assert.deepEqual(mirrorMotion(left), right);
 });
 
-test('a finished somersault fades out upright, and offsets keep to screen axes while turned over', async () => {
-  const { createMotionLayer } = await loadLayer();
-  const pivot = new THREE.Group(), scene = new THREE.Scene(), body = new THREE.Group();
-  pivot.rotation.order = 'YXZ'; scene.add(pivot); pivot.add(body);
-  const vrm = { scene: body, meta: { metaVersion: '1' }, humanoid: { getNormalizedBoneNode: () => undefined } };
-  const layer = createMotionLayer({ vrm, pivot, scene, modelHeight: 1, floorLocal: 0, remember() {} });
-  const step = now => { pivot.rotation.set(0, 0, 0); body.position.set(0, 0, 0); const r = layer.apply(now, 1 / 60); pivot.updateMatrixWorld(true); return r; };
-  layer.play(normalizeMotion({ name: 'over', duration: 1, keys: [{ t: 0, root: { z: 0, roll: 0 } }, { t: .5, root: { z: .8, roll: 180 } }, { t: 1, root: { z: .8, roll: 360 } }] }), 0, 'request');
-  let turned = 0;
-  for (let f = 0; f <= 60; f++) step(f / 60), turned = Math.max(turned, Math.abs(pivot.rotation.z));
-  assert.ok(turned > Math.PI);
-  assert.ok(Math.abs(body.getWorldPosition(new THREE.Vector3()).z - .8) < .02);
-  for (let f = 61; f < 100; f++) { step(f / 60); assert.ok(Math.abs(Math.sin(pivot.rotation.z / 2)) < .05, `unwound to ${pivot.rotation.z}`); }
+test('offsets keep to screen axes while lying down, a scrubbed motion waits, and stopping lets go gently', async () => {
+  const { layer, body, pivot, step, now } = await armRig();
+  layer.play(normalizeMotion({ name: 'lie', duration: 4, keys: [{ t: 0, root: { z: 0, pitch: 0 } }, { t: .3, root: { z: .8, pitch: 75 } }, { t: 1, root: { z: .8, pitch: 75 } }] }), 0, 'request');
+  step(180);
+  assert.ok(Math.abs(body.getWorldPosition(new THREE.Vector3()).z - .8) < .04);
+  assert.equal(layer.airborne, true);
+  let last = pivot.rotation.x, jump = 0;
+  layer.stop();
+  for (let i = 0; i < 150; i++) { step(1); jump = Math.max(jump, Math.abs(pivot.rotation.x - last)); last = pivot.rotation.x; }
+  assert.ok(jump < .12, `eases upright: ${jump}`);
   assert.equal(layer.airborne, false);
-  const flight = normalizeMotion(TRAVEL_LIBRARY[1]);
-  layer.play(flight, 3, 'travel');
-  for (let f = 0; f < 60; f++) { layer.scrub(.5); step(3 + f / 60); }
-  const held = pivot.rotation.x; layer.scrub(.5); step(9);
-  close(pivot.rotation.x, held, 1e-3);
+  layer.play(normalizeMotion(TRAVEL_LIBRARY[1]), now(), 'travel');
+  step(120, () => layer.scrub(.5));
+  const held = pivot.rotation.x; step(60, () => layer.scrub(.5));
+  assert.ok(Math.abs(pivot.rotation.x - held) < .12 && Math.abs(held) > .4);
   layer.dispose();
 });
 

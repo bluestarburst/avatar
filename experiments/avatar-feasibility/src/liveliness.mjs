@@ -205,6 +205,8 @@ export function createPanelInertia(){
       vx=approach(vx,0,delta,6);vy=approach(vy,0,delta,6);
       return push;
     },
+    /** How fast it is being carried, in CSS pixels a second. */
+    velocity:()=>({x:vx,y:vy}),
     reset(){last=null;vx=vy=0;push={x:0,y:0};},
   };
 }

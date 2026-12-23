@@ -1,23 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
-import ts from 'typescript';
 import { Window } from 'happy-dom';
 import * as THREE from 'three';
+import { loadTs } from './load-ts.mjs';
 
-let tempId = 0;
-async function loadModule(rel) {
-  const file = new URL(`./.seq-${process.pid}-${++tempId}.mjs`, import.meta.url);
-  writeFileSync(file, ts.transpileModule(readFileSync(new URL(rel, import.meta.url), 'utf8'), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText);
-  try { return await import(file.href); } finally { unlinkSync(file); }
-}
-
-const { createActivityMemory, createSupportTracker, createBodyDirector, createBudget } = await loadModule('../src/embodiment.ts');
-const { createLife } = await loadModule('../src/life.ts');
-const { createPerformance, sampleReveal } = await loadModule('../src/performance.ts');
-const { createPointingRig } = await loadModule('../src/pointingPose.ts');
+const { createActivityMemory, createSupportTracker, createBodyDirector, createBudget } = await loadTs('embodiment');
+const { createLife } = await loadTs('life');
+const { createPerformance, sampleReveal } = await loadTs('performance');
+const { createPointingRig } = await loadTs('pointingPose');
 
 function makeRig() {
   const root = new THREE.Group(), nodes = new Map();

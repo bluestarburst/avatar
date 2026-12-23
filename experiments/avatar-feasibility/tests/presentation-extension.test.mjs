@@ -530,11 +530,7 @@ test('desktop takeover ignores late reads and Hand back survives guidance retire
 test('confirmed window pull requires observed two-hand contact on a current frame, fails closed on missing hand, unreachable pin, stale frame, Escape or timeout, and preserves quiet path',async()=>{
  const {NativeAvatarPresentation}=await import('../dist-extension/desktopExtension.js');
  const THREE=await import('three');
- const ts=await import('typescript');
- const fs=await import('node:fs');
- const pointingFile=new URL('./.pointing-ext-'+process.pid+'.mjs',import.meta.url);
- fs.writeFileSync(pointingFile,ts.transpileModule(fs.readFileSync(new URL('../src/pointingPose.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText);
- const {createPointingRig}=await import(pointingFile.href);fs.unlinkSync(pointingFile);
+ const {createPointingRig}=await (await import('./load-ts.mjs')).loadTs('pointingPose');
  function makeRig(missing=[]){
   const root=new THREE.Group(),nodes=new Map();
   const bone=(name,parent,pos)=>{if(missing.includes(name))return null;const b=new THREE.Bone();b.name=name;b.position.set(...pos);parent.add(b);nodes.set(name,b);return b;};

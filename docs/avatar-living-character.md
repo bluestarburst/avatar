@@ -74,7 +74,7 @@ The long-running plan (phases A1–A9) is Studio entry `ctx-a0c60c5f-8d7f-436e-8
 
 | ID | State | Where |
 | --- | --- | --- |
-| A1 · Ene-like body language | Built on Windows, local | `motionScript.mjs`, `motionLibrary.mjs`, `motionLayer.ts`, `placement/locomotion.rs` |
+| A1 · Ene-like body language | Built on Windows, local | `motionScript.mjs`, `motionLibrary.mjs`, `motionSprings.mjs`, `motionLayer.ts`, `armSpace.ts`, `placement/locomotion.rs` |
 | A2 · Acting out computer use | Built on Windows, local | `driveStage.ts`, `avatar_motion.rs`, `assistant-status` plugin in `hermes_companion.py` |
 | A3 · Activities of its own | Next | Studio item `avatar-own-activities` |
 | A7 · Conversation timing | Planned | `avatar-conversation-timing` |
@@ -83,7 +83,37 @@ The long-running plan (phases A1–A9) is Studio entry `ctx-a0c60c5f-8d7f-436e-8
 | A6 · Its own interface | Planned | `avatar-own-interface` |
 | A8 · macOS and several displays | Planned | `avatar-drive-macos` |
 
-Movement rule, measured from one reference clip of Takomoto Ene: pose changes take 0.3–0.5 s, holds last 0.5–1.6 s, and 40–68% of frames in a shot are identical. Draw back, burst, hold with one small part still moving, burst away. Use depth.
+### How it should move
+
+The owner's rules: soft and floating like Takomoto Ene, with Desktop Mate as a second reference. No flips and no walking or hopping. Nothing snappy. When it points, the arm bends round its own head and body, and the body turns if it has to.
+
+Measured by pose estimation (RTMW 2D and 3D) on 17 public shots of the two characters. The footage is private reference: no frame, track or animation file from either is in the repository, and every pose here is our own.
+
+| | Takomoto Ene | Desktop Mate |
+| --- | --- | --- |
+| Whole-pose changes measured | 32 | 19 |
+| Time a change takes, middle half and slowest tenth | 0.27–0.39 s, 0.50 s | 0.40–0.83 s, 1.23 s |
+| Quickest point of a change | halfway | halfway |
+| Limbs behind the torso | 0.13–0.25 s | not measured |
+| Slow sway while floating or carried | 3.5–5.5 s a cycle | 2.3–5.8 s a cycle |
+
+The old `snap` ease was quickest 10% of the way in and then froze, which is what read as robotic. Ene's quick changes are drawn; on a 3D body the slower Desktop Mate timing reads better, so built-in moves use 0.5–1.2 s.
+
+### Audit of the animation system
+
+All built-in motions, travel, computer-use acts and 16 pointing cases (eight directions, standing and seated) were played on the Teto model and measured frame by frame. Jerk is the sharpest change of speed of any joint in body heights per second squared.
+
+| Part | Found | Now |
+| --- | --- | --- |
+| Hands (IK) | Jumps up to 353 when a reach began, changed hands or passed the shoulder. The reach blended rotations, so a long reach could take the wrong way round. | At most about 95. Hands travel round the shoulder on springs and return to the clip only when nearly there. An arm eases into the last of its reach instead of locking straight, and trails a quick mouse. |
+| Pointing | The elbow had one fixed direction and nothing knew where the head and trunk were. Forearm up to 7% of body height inside the body. | Elbow goes round capsules for head and trunk, body turns up to 29° plus the whole-body yaw. Up or down it stays on its own side of the face. Brief touches up to 2.5% remain when changing hands. |
+| Anchors | `ledge`, `target` and the body anchors work. `hips`, `lap`, `ear` and `cursor` are used by no built-in motion. | Kept for written motions. A fingertip, not the wrist, now lands on `target`. A one-handed reach for `cursor` or `target` uses the hand on that side, whichever the script named, so the arm no longer crosses the face. |
+| Procedural layers | On the ground the body stood still while the hands gestured. Foot planting switched on and off in one frame. | The trunk joins in and keeps shifting its weight. Planting fades. |
+| Movement on the desktop | Walking, hopping and stop-and-go dashes. Lifted off a seat, she stayed sitting for up to 1.3 s. Put down in mid-air, she stood bolt upright on nothing. A motion asked for while she was coming down from the last one was cut short. | One soft arc. Walk and jump slots are gone. She lets go of the seat as soon as she is lifted. In mid-air she treads the air gently (`floating`). A second motion keeps her up until it ends. |
+| Director | Reactions were cut off after 1.9 s, before a wave or clap ended. Thanks always gave the same clap. A long answer kept one talking loop. Idle moves only avoided the last one. | A reaction plays to its end, thanks alternates, "no idea" shrugs, long speech switches to `story`, idle moves avoid the last three. |
+| Reached only by name | `present`, `carry`, `levitate` outside expressive moods. | Unchanged. A3 should give them occasions. |
+
+Still open: seated clips are stiff below the waist, a wrist can reach 77° in the bundled seated clips, clicks and drags are still quick (they follow the real action), and hand poses have no finger spread.
 
 ## Windows implementation and evidence
 

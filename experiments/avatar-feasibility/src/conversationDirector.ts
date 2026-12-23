@@ -1,6 +1,7 @@
-type Cue = { face: "delight" | "concern" | "curious" | "warm"; motion: string; air?: string };
+type Cue = { face: "delight" | "concern" | "curious" | "warm"; motion: string; also?: string; air?: string };
 type Message = { messageId: string; text: string; role: string };
 
+// `also` is for when it did `motion` the last time.
 // `air` is the same feeling off the ground, for when it is free and lively enough.
 export function reaction(text: string): Cue | undefined {
   const line = text.slice(0, 384).split("```")[0].trim();
@@ -13,11 +14,13 @@ export function reaction(text: string): Cue | undefined {
   if (/^(hi|hey|hello|good morning|good evening)\b|👋/iu.test(line))
     return { face: "warm", motion: "wave", air: "swoop" };
   if (/\b(it worked|we did it|congratulations|amazing|woo+|yay)\b|🎉/iu.test(line))
-    return { face: "delight", motion: "clap", air: "flip" };
+    return { face: "delight", motion: "clap", air: "cheer" };
   if (/\b(thanks|thank you|awesome|wonderful|great job)\b|❤️|😊/iu.test(line))
-    return { face: "delight", motion: "clap" };
+    return { face: "delight", motion: "clap", also: "nod" };
+  if (/\b(idk|no idea|no clue|(don't|do not) know|not sure|whatever)\b/iu.test(line))
+    return { face: "curious", motion: "shrug" };
   if (/\b(weird|strange|confusing|makes no sense|upside down|hmm+)\b/iu.test(line))
-    return { face: "curious", motion: "think", air: "upside-down" };
+    return { face: "curious", motion: "think", air: "peer" };
   if (/\?\s*$|^(how|why|what|could you|can you)\b/iu.test(line))
     return { face: "curious", motion: "think" };
 }

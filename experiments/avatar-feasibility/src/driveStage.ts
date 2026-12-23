@@ -73,7 +73,7 @@ const CSS=`
 .avatar-drive .tag.hit{border-color:${SUN}}.avatar-drive .tag.miss{border-color:${ROSE}}
 .avatar-drive .ring{width:0;height:0}.avatar-drive .ring u{position:absolute;border-radius:50%;border:4px solid ${SUN};box-shadow:0 0 0 1px ${INK}66;transform:translate(-50%,-50%)}
 @media print{.avatar-drive{display:none}}`;
-const burst=(t:number)=>1-Math.exp(-5.5*t)*Math.cos(6.3*t);
+const burst=(t:number)=>1-Math.exp(-5*t)*Math.cos(3.2*t);
 
 /** The markers she draws around what she is working on. Shows verbs, never content. */
 export function createDriveMarks(document:Document){

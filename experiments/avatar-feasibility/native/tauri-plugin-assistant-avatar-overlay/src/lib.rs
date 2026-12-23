@@ -504,7 +504,7 @@ async fn placement(window:WebviewWindow,state:tauri::State<'_,OverlayState>,geom
 }
 #[tauri::command]
 async fn read_selected_animation(window:WebviewWindow,state:tauri::State<'_,tray::TrayState>,kind:String)->Result<tauri::ipc::Response,String>{
-    caller(&window)?;if !matches!(kind.as_str(),"idle"|"idle-alt"|"thinking"|"sitting"|"wave"|"walk"|"jump"|"fall"|"celebrate"){return Err("Unknown animation slot.".into())}
+    caller(&window)?;if !matches!(kind.as_str(),"idle"|"idle-alt"|"thinking"|"sitting"|"wave"|"fall"|"celebrate"){return Err("Unknown animation slot.".into())}
     let path=state.animations.lock().map_err(|_|"Animation selection lock failed.")?.get(&kind).cloned().ok_or("Choose an FBX or VRMA animation from the tray.")?;
     let bytes=tauri::async_runtime::spawn_blocking(move || tray::read_animation(&path)).await.map_err(|e|e.to_string())??;
     Ok(tauri::ipc::Response::new(bytes))
