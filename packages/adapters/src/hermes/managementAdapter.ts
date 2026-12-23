@@ -295,13 +295,46 @@ export interface HermesStrataStatus {
   state: "ready" | "starting" | "not-installed";
   endpoint?: string;
   installUrl: string;
-  /** Strata's `--family` name of the served model, e.g. `inkling-2-mini`. */
+  /** Strata's `--family` name of the served model, e.g. `qwen4-35b-a3b`. */
   family?: string;
   model?: string;
   contextTokens?: number;
+  vision?: boolean;
+  engineVersion?: string;
+  parallel?: number;
+  /** True when this served family passed Avatar's multi-profile Hermes qualification. */
+  qualified?: boolean;
   /** Hermes has the server as its `strata` custom endpoint. */
   registered?: boolean;
   reason?: string;
+}
+export type HermesCustomLocalEngineKind =
+  | "ollama" | "strata" | "qwengine" | "lmstudio" | "vllm" | "sglang" | "llamacpp" | "mlx" | "custom";
+/** Live status of a user-registered plug-and-play local OpenAI-compatible engine. */
+export interface HermesCustomLocalEngineStatus {
+  id: string;
+  name: string;
+  kind: HermesCustomLocalEngineKind;
+  endpoint: string;
+  baseUrl: string;
+  state: "ready" | "starting" | "stopped";
+  models: string[];
+  hasApiKey: boolean;
+  contextTokens?: number;
+  supportsVision?: boolean;
+  engineVersion?: string;
+  meetsHermes64k?: boolean | null;
+}
+export interface HermesCustomLocalEngineProbe {
+  state: "ready" | "starting" | "stopped";
+  kind: HermesCustomLocalEngineKind;
+  endpoint: string;
+  baseUrl: string;
+  models: string[];
+  contextTokens?: number;
+  supportsVision?: boolean;
+  engineVersion?: string;
+  meetsHermes64k?: boolean | null;
 }
 export type HermesLocalRuntimeResult =
   | HermesLocalRuntimeStatusResult
@@ -354,7 +387,28 @@ export type HermesModelsCommand =
   | { operation: "goal_pause" | "goal_resume"; taskId: string }
   | { operation: "task_override"; taskId: string; model: HermesModelReference }
   /** Reads a running Strata server and registers it with Hermes as a custom endpoint. */
-  | { operation: "strata_status" }
+  | { operation: "strata_status"; endpoint?: string }
+  /** Lists user-registered plug-and-play local OpenAI-compatible engines with live reachability. */
+  | { operation: "local_engines_list" }
+  /** Read-only probe of a local OpenAI-compatible engine URL (/health, /v1/models, /props). */
+  | { operation: "local_engine_probe"; baseUrl: string; apiKey?: string; preset?: HermesCustomLocalEngineKind }
+  /** Registers or updates a user-brought local engine across all Hermes profiles. */
+  | {
+    operation: "local_engine_register";
+    id?: string;
+    name: string;
+    kind?: HermesCustomLocalEngineKind;
+    baseUrl: string;
+    apiKey?: string;
+    clearApiKey?: boolean;
+    contextTokens?: number;
+    supportsVision?: boolean;
+    defaultModel?: string;
+  }
+  /** Removes a user-brought local engine from Hermes when no profile still uses it. */
+  | { operation: "local_engine_remove"; engineId: string }
+  /** Runs Hermes' native streaming + tool-calling compatibility check against a local engine model. */
+  | { operation: "local_engine_test"; engineId: string; model: string }
   | HermesLocalRuntimeCommand;
 export interface HermesModelsResult extends Partial<HermesModelsStatus> {
   changed?: boolean;
@@ -386,6 +440,11 @@ export interface HermesModelsResult extends Partial<HermesModelsStatus> {
   jobs?: HermesLocalRuntimeJob[];
   host?: HermesLocalHostSummary;
   strata?: HermesStrataStatus;
+  engines?: HermesCustomLocalEngineStatus[];
+  engine?: HermesCustomLocalEngineStatus;
+  probe?: HermesCustomLocalEngineProbe;
+  engineId?: string;
+  model?: string;
   auto?: HermesLocalAutoSummary;
   jobId?: string | null;
   kind?: string;

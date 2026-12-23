@@ -8,13 +8,52 @@ Qwen backups Dynamic mode can fall back to when GPU memory is tight. The plan
 comes from `planQwenAutoSetup` in
 `packages/core/src/harness-fleet/localModelFamilies.ts` (for example Qwen4 on
 24 GB+ with Qwen3.8 and Qwen3.5 4B backups; Qwen3.8 on 16 GB GPUs; Qwen3.5 4B
-alone on smaller hosts). On this computer in the desktop app, every step uses
-**Avatar llama.cpp** (the default engine). Other computers keep Hermes built-in
-or Ollama. It also enables Dynamic floors on the Default model config. Non-Qwen
+alone on smaller hosts). On this computer in the desktop app, **Strata** serves
+the primary on a Windows or Linux PC with an NVIDIA GPU of 20 GB or more, and
+**Avatar llama.cpp** serves everything else, including the whole plan when
+Strata cannot start. Other computers keep Hermes built-in or Ollama. It also enables Dynamic floors on the Default model config. Non-Qwen
 families stay in the engine cards for manual download, or via Avatar chat
 self-modification when the owner asks for them.
 
-## Avatar llama.cpp (default on this computer)
+## Strata (default on NVIDIA PCs)
+
+Avatar downloads a pinned official [Strata](https://github.com/Niko1221/Strata)
+package into its own app data and runs it. A Strata you installed yourself is
+left alone and still found on `127.0.0.1:8080`. Each prepared model can be
+chosen in Model configs, and picking one loads it. Strata and Avatar llama.cpp
+take turns on the GPU. Qwen4 needs about 56–67 GB of disk, because Strata keeps
+a converted copy of the weights.
+
+Measured on an RTX 4090 (24 GB) with the same `Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS`
+weights at 256K, Strata v0.2.40 against Avatar llama.cpp b12969:
+
+| | Strata, 4 slots | Avatar llama.cpp, 2 slots |
+|---|---:|---:|
+| One reply | 245 tok/s | 70 tok/s |
+| Next turn of a 10K conversation, first token | 74–98 ms | 436–644 ms |
+| Four profiles at once, new (130K tokens in total) | 25.2 s | 74.5 s |
+| Four profiles at once, next turn | 4.7 s, 146 tok/s together | 11.6 s, 60 tok/s together |
+
+Avatar gives Strata 4 GB of RAM to keep each conversation ready, so several
+profiles can take turns without rereading their history. Strata may also use up
+to 32 GB of disk for this.
+
+Muse Glimmer 1.5 30B is fast for one conversation (262–358 tok/s) but keeps no
+cache between turns with more than one slot, and concurrent requests fail until
+a release has the fix in
+[Strata#10917](https://github.com/Niko1221/Strata/pull/10917). Auto set up does
+not pick it. Inkling 2 Mini works but slows to about 10 tok/s per profile with
+four at once.
+
+## Bring your own engine
+
+**Bring your own engine** under Local engines connects any OpenAI-compatible
+server on this computer or your network (Ollama, LM Studio, vLLM, SGLang,
+qwengine, your own llama.cpp). Detect reads its models, context window and
+vision support, Connect adds it to every Hermes profile, and Test runs a
+streamed reply and a tool call through Hermes. Hermes needs a 64K window.
+
+## Avatar llama.cpp (default without an NVIDIA GPU of 20 GB)
 
 Avatar owns a second llama.cpp engine (`avatar-llama`) shown first under Local
 engines with a **Default** badge. Launch settings (context window, KV cache,

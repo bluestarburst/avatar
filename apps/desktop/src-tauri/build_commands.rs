@@ -47,6 +47,7 @@ pub const COMMANDS: &[&str] = &[
     "assistant_desktop_ollama_residency",
     "assistant_desktop_vram_budget",
     "assistant_desktop_fast_llama",
+    "assistant_desktop_strata",
     "assistant_desktop_ollama_vram_capped_model",
     "assistant_desktop_ollama_install",
     "assistant_desktop_ollama_pull",

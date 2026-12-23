@@ -1,22 +1,31 @@
 import { Collapsible } from "@base-ui/react/collapsible";
 import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
-import { LlamacppEngineAdapter, type HermesLocalHostSummary, type HermesStrataStatus } from "@assistant/adapters/browser";
+import {
+  LlamacppEngineAdapter,
+  type HermesCustomLocalEngineKind,
+  type HermesCustomLocalEngineProbe,
+  type HermesCustomLocalEngineStatus,
+  type HermesLocalHostSummary,
+  type HermesStrataStatus,
+} from "@assistant/adapters/browser";
 import type { DeviceRuntimeDownloadProgress, DeviceRuntimeSnapshot } from "@assistant/core/browser";
 import {
-  CURATED_MODEL_FAMILIES, avatarLlamaEngineSnapshot, describeLocalModelDefault, describeQwenAutoSetup, loadOptionsFromRecommendation,
-  planQwenAutoSetup, recommendLocalModel, resolveLocalModelDefault, strataEngineSnapshot,
+  CURATED_MODEL_FAMILIES, LOCAL_ENGINE_PRESET_DEFAULTS, avatarLlamaEngineSnapshot, customLocalEngineSnapshot,
+  describeLocalModelDefault, describeQwenAutoSetup, loadOptionsFromRecommendation,
+  recommendLocalModel, resolveLocalModelDefault, strataBuild, strataEngineSnapshot,
   type EngineJob, type EngineSnapshot, type LocalHardware, type LocalModelDefault, type LocalModelDefaultOverride,
   type ModelFamily, type ModelVariant, type QwenAutoSetupPlan,
 } from "@assistant/core/harness-fleet";
 import {
   avatarLlamaStatus, canRunAvatarLlama, downloadAvatarLlama, loadAvatarLlama, removeAvatarLlama, setUpAvatarLlama,
 } from "./avatarLlamaSetup.js";
+import { loadStrata, managedStrataStatus, planLocalSetup, removeStrata, setUpStrata, startStrataPrimary } from "./strataSetup.js";
 import { readAvatarLlamaDefault, writeAvatarLlamaDefault } from "./avatarLlamaDefaults.js";
-import { Badge, Button, SelectControl, SettingsGroup, StatusText, ToggleField, cn } from "../design/index.js";
+import { Badge, Button, Input, SelectControl, SettingsGroup, StatusText, ToggleField, cn } from "../design/index.js";
 import { ollamaInventorySnapshot } from "../localModelCatalog.js";
 import { invoke } from "@tauri-apps/api/core";
-import { fastLlama, listOllamaModelDetails, type FastLlamaStatus, type NativeOllamaModelDetail } from "../tauriBridge.js";
+import { fastLlama, listOllamaModelDetails, type FastLlamaStatus, type ManagedStrataStatus, type NativeOllamaModelDetail } from "../tauriBridge.js";
 import type { DeviceRuntimeClient } from "./deviceRuntimeClient.js";
 import {
   contextRange, defaultVariant, familiesByProvider, formatSize, variantView, withSetupProgress, type VariantView,
@@ -65,6 +74,8 @@ interface EngineActions {
   resume?(jobId: string): Promise<void>;
   /** Activate an installed variant for profiles (llama.cpp). */
   load?(variantId: string): Promise<void>;
+  /** Whether the actions apply to a variant; every one when absent. */
+  manages?(variantId: string): boolean;
   /** Install or Update in the card header. */
   header?: { label: string; run(): Promise<void> };
 }
@@ -92,7 +103,10 @@ export function LocalEngineCards({ client, runtime, download, onSnapshot, onChan
     void defaultsRevision;
     return resolveLocalModelDefault(hardware, readAvatarLlamaDefault(stockRecommendation.tier));
   }, [hardware, stockRecommendation, defaultsRevision]);
-  const autoPlan = useMemo(() => hardware ? planQwenAutoSetup(hardware, { avatarLlama: canRunAvatarLlama(client) }) : undefined, [hardware, client]);
+  const [strata, setStrata] = useState<ManagedStrataStatus>();
+  const reloadStrata = useCallback(async () => { if (client.local) setStrata(await managedStrataStatus()); }, [client.local]);
+  useEffect(() => { void reloadStrata(); }, [reloadStrata]);
+  const autoPlan = useMemo(() => hardware ? planLocalSetup(hardware, client, strata) : undefined, [hardware, client, strata]);
   const llamacppRef = useRef<{
     download(variantId: string): Promise<void>;
     load(variantId: string): Promise<void>;
@@ -101,18 +115,20 @@ export function LocalEngineCards({ client, runtime, download, onSnapshot, onChan
   } | null>(null);
 
   async function runAutoSetup() {
-    if (!autoPlan || autoBusy || !client.online) return;
+    if (!autoPlan || !hardware || autoBusy || !client.online) return;
     setAutoBusy(true);
     setAutoError("");
     setAutoMessage(`Setting up ${describeQwenAutoSetup(autoPlan)}…`);
     try {
+      const { plan, strataError } = await startStrataPrimary({ plan: autoPlan, hardware, client, onProgress: setAutoMessage });
       const actions = llamacppRef.current;
-      const needsHermes = autoPlan.steps.some((step) => step.engine === "llamacpp");
+      const needsHermes = plan.steps.some((step) => step.engine === "llamacpp");
       if (needsHermes) {
         if (!actions) throw new Error("Hermes built-in status is still loading.");
         await actions.ensureEngine();
       }
-      for (const step of autoPlan.steps) {
+      for (const step of plan.steps) {
+        if (step.engine === "strata") continue;
         setAutoMessage(`Downloading ${step.label}…`);
         if (step.engine === "avatar-llama") {
           // Download only; the primary is served after the ladder finishes so backups do not replace it.
@@ -128,8 +144,8 @@ export function LocalEngineCards({ client, runtime, download, onSnapshot, onChan
           }
         }
       }
-      const primary = autoPlan.steps.find((step) => step.role === "primary") ?? autoPlan.steps[0]!;
-      const launch = recommendation ?? autoPlan.recommendation;
+      const primary = plan.steps.find((step) => step.role === "primary") ?? plan.steps[0]!;
+      const launch = recommendation ?? plan.recommendation;
       if (primary.engine === "avatar-llama") {
         setAutoMessage(`Loading ${primary.label}…`);
         await loadAvatarLlama(primary.model, launch);
@@ -137,14 +153,15 @@ export function LocalEngineCards({ client, runtime, download, onSnapshot, onChan
         setAutoMessage(`Loading ${primary.label}…`);
         await actions!.load(primary.model);
       }
-      await onAutoSetup?.(autoPlan);
+      await onAutoSetup?.(plan);
       onChanged?.();
-      setAutoMessage(`Auto set up ready: ${describeQwenAutoSetup(autoPlan)}. Dynamic mode will fall back to smaller Qwen backups when memory is tight.`);
+      setAutoMessage(`Auto set up ready: ${describeQwenAutoSetup(plan)}${strataError ? ` on Avatar llama.cpp, because Strata did not start (${strataError})` : ""}. Dynamic mode will fall back to smaller Qwen backups when memory is tight.`);
     } catch (failure) {
       setAutoError(failure instanceof Error ? failure.message : String(failure));
       setAutoMessage("");
     } finally {
       setAutoBusy(false);
+      void reloadStrata();
     }
   }
 
@@ -154,7 +171,7 @@ export function LocalEngineCards({ client, runtime, download, onSnapshot, onChan
         <div className="grid min-w-0 gap-0.5">
           <h2 className="text-base font-semibold leading-6 text-foreground">Local engines</h2>
           <p className="text-xs text-muted-foreground">
-            Auto set up picks the best Qwen models for this computer on Avatar llama.cpp when available (a powerful primary plus smaller backups). Hermes built-in remains for other computers and its Advanced path. Other families stay available for manual download or Avatar chat.
+            Auto set up picks the best Qwen models for this computer: a powerful primary on Strata where the graphics card supports it, and Avatar llama.cpp for smaller backups and other hardware. Hermes built-in remains for other computers and its Advanced path. Other families stay available for manual download or Avatar chat.
           </p>
         </div>
         {autoPlan ? <Button size="sm" disabled={!client.online || autoBusy}
@@ -172,13 +189,16 @@ export function LocalEngineCards({ client, runtime, download, onSnapshot, onChan
       {autoMessage ? <StatusText role="status">{autoMessage}</StatusText> : null}
       {autoError ? <StatusText role="alert" tone="error">{autoError}</StatusText> : null}
     </header>
+    <StrataCard client={client} hardware={hardware} managed={strata} onManagedChanged={reloadStrata} onChanged={onChanged}
+      recommendation={autoPlan?.steps[0]?.engine === "strata" ? autoPlan.recommendation : undefined} />
     <AvatarLlamaCard client={client} onChanged={onChanged} recommendation={recommendation}
+      defaultEngine={autoPlan?.steps[0]?.engine === "avatar-llama"}
       stockRecommendation={stockRecommendation} onDefaultsChanged={() => setDefaultsRevision((n) => n + 1)} />
     <OllamaCard client={client} runtime={runtime} download={download} onSnapshot={onSnapshot} onChanged={onChanged} recommendation={recommendation} />
     <LlamacppCard client={client} onChanged={onChanged} onHost={setHost} recommendation={recommendation}
       apiRef={llamacppRef}>{llamacppAdvanced}</LlamacppCard>
     <OpenCodeCard client={client} runtime={runtime} onSnapshot={onSnapshot} />
-    <StrataCard client={client} host={host} />
+    <CustomLocalEnginesSection client={client} onChanged={onChanged} />
   </section>;
 }
 
@@ -403,43 +423,335 @@ function LlamacppCard({ client, onChanged, onHost, recommendation, apiRef, child
 }
 
 /**
- * Strata is optional: the user installs and runs it, and Hermes reaches it as
- * its `strata` custom endpoint. It stays experimental until it passes the
- * prefix-reuse gate (docs/local-inference-alternatives), so the card lists
- * what it runs and never offers it as a default.
+ * Strata (github.com/Niko1221/Strata). On a supported PC Avatar installs it and
+ * runs the catalog's builds. Elsewhere, and for its other models, the user runs
+ * their own Strata: Avatar detects it and registers its served model, context
+ * window and vision support with Hermes across all profiles.
+ * Qwen4 35B-A3B on Strata v0.2.40+ is qualified for multi-profile concurrent
+ * serving (256K context, 4+ slots, conversation KV reuse); other Strata models
+ * remain experimental until individually qualified.
  */
-function StrataCard({ client, host }: { client: DeviceRuntimeClient; host?: HermesLocalHostSummary }) {
+function StrataCard({ client, hardware, managed, onManagedChanged, onChanged, recommendation }: {
+  client: DeviceRuntimeClient;
+  hardware?: LocalHardware;
+  /** Strata as Avatar runs it; only on this computer. */
+  managed?: ManagedStrataStatus;
+  onManagedChanged(): Promise<void>;
+  onChanged?(): void;
+  /** Set when Strata is this computer's default engine. */
+  recommendation?: LocalModelDefault;
+}) {
+  const [progress, setProgress] = useState("");
   const [status, setStatus] = useState<HermesStrataStatus>();
   const [error, setError] = useState("");
+  const [endpointInput, setEndpointInput] = useState("");
+  const [testNote, setTestNote] = useState("");
+  const [testing, setTesting] = useState(false);
+
+  const reload = useCallback(async (endpoint?: string) => {
+    try {
+      const result = await client.manageModels(endpoint
+        ? { operation: "strata_status", endpoint }
+        : { operation: "strata_status" });
+      if (result.strata) {
+        setStatus(result.strata);
+        setError("");
+        if (endpoint) onChanged?.();
+      } else {
+        setError(result.reason ?? "Strata could not be checked on this device.");
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    }
+  }, [client, onChanged]);
+
   useEffect(() => {
     if (!client.online) return;
-    let active = true;
-    void client.manageModels({ operation: "strata_status" }).then(result => {
-      if (!active) return;
-      if (result.strata) { setStatus(result.strata); setError(""); }
-      else setError(result.reason ?? "Strata could not be checked on this device.");
-    }).catch(failure => { if (active) setError(failure instanceof Error ? failure.message : String(failure)); });
-    return () => { active = false; };
-  }, [client]);
-  const snapshot = useMemo(() => status ? strataEngineSnapshot(status, host ? {
-    memoryKind: host.memoryKind === "dedicated" || host.memoryKind === "unified" ? host.memoryKind : "host",
-    gpuMemoryBytes: host.totalVramBytes,
-    totalMemoryBytes: host.totalRamBytes,
-  } : undefined) : undefined, [status, host]);
-  const note = error || (!status ? (client.online ? "Looking for Strata…" : undefined)
+    void reload();
+  }, [client.online, reload]);
+
+  const runs = managed?.supported ? managed : undefined;
+  const snapshot = useMemo(() => status || runs
+    ? strataEngineSnapshot(status ?? { state: "not-installed" }, hardware, runs) : undefined, [status, hardware, runs]);
+  async function after(operation: () => Promise<void>) {
+    try { await operation(); } finally { setProgress(""); await onManagedChanged(); await reload(); onChanged?.(); }
+  }
+  const actions: EngineActions = runs ? {
+    manages: variantId => strataBuild(variantId) !== undefined,
+    download: variantId => after(() => setUpStrata(variantId, setProgress)),
+    load: variantId => after(() => loadStrata(variantId)),
+    remove: variantId => after(() => removeStrata(variantId)),
+  } : {};
+
+  async function testStrata() {
+    if (!status?.model || testing) return;
+    setTesting(true);
+    setTestNote("");
+    try {
+      const res = await client.manageModels({ operation: "local_engine_test", engineId: "strata", model: status.model });
+      if (res.status === "ok") {
+        setTestNote(`Hermes check passed for ${status.model} (streaming + tool calling verified).`);
+      } else {
+        setTestNote(res.reason ?? "Hermes compatibility check failed.");
+      }
+    } catch (failure) {
+      setTestNote(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  const runtimeDetails = [
+    status?.contextTokens ? `${formatTokens(status.contextTokens)} context` : undefined,
+    status?.parallel ? `${status.parallel} concurrent slot${status.parallel === 1 ? "" : "s"}` : undefined,
+    status?.vision ? "vision" : undefined,
+  ].filter(Boolean).join(" · ");
+
+  const failure = error || (runs?.server.state !== "ready" ? runs?.error : undefined);
+  const note = progress || failure || (!status ? (client.online ? "Looking for Strata…" : undefined)
     : status.state === "not-installed"
-      ? "Strata is an optional engine you install and run yourself. Avatar finds it on this device once it is running."
-      : status.reason ?? "Experimental. Start a model in Strata and choose it under Strata in Profiles. Avatar does not pick Strata on its own because it did not reuse long prompts in testing.");
-  return <EngineCard title="Strata" snapshot={snapshot} endpoint={status?.endpoint} actions={{}} providerFallback="Strata"
-    availableLabel="Run in Strata" disabled={!client.online} note={note} noteTone={error ? "error" : undefined}
-    link={status?.state === "not-installed" ? { label: "Install Strata", href: status.installUrl } : undefined} />;
+      ? runs
+        ? "Avatar installs and runs Strata for you: download a model, or use Auto set up. It serves one model at a time, and Avatar llama.cpp stops while it runs."
+        : "Install and run Strata yourself on this device. Avatar detects it on 127.0.0.1:8080 (or a custom port below) and registers it across all Hermes profiles."
+      : status.reason ?? (status.qualified
+        ? `Qualified for concurrent multi-profile Hermes serving${runtimeDetails ? ` (${runtimeDetails})` : ""}. Select its model under Strata in Model configs or Profiles.`
+        : `Running${runtimeDetails ? ` (${runtimeDetails})` : ""}. Start Qwen4 35B-A3B in Strata for qualified multi-profile concurrency; other Strata models remain experimental.`));
+
+  return <EngineCard title="Strata" snapshot={snapshot} endpoint={status?.endpoint} actions={actions} providerFallback="Strata"
+    recommendation={recommendation} defaultEngine={recommendation !== undefined}
+    availableLabel="Run in Strata" disabled={!client.online} note={note} noteTone={!progress && failure ? "error" : undefined}
+    link={status?.state === "not-installed" && !runs ? { label: "Install Strata", href: status.installUrl } : undefined}>
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <Input className="w-60" placeholder="Custom Strata URL (e.g. http://127.0.0.1:8090)"
+        aria-label="Custom Strata endpoint URL" value={endpointInput}
+        onChange={event => setEndpointInput(event.target.value)} />
+      <Button size="sm" variant="outline" disabled={!client.online}
+        onClick={() => void reload(endpointInput.trim() || undefined)}>
+        {endpointInput.trim() ? "Connect URL" : "Refresh"}
+      </Button>
+      {status?.state === "ready" && status.registered && status.model ? <Button size="sm" variant="outline"
+        disabled={!client.online || testing} onClick={() => void testStrata()}>
+        {testing ? "Testing…" : "Test with Hermes"}
+      </Button> : null}
+    </div>
+    {testNote ? <StatusText role="status">{testNote}</StatusText> : null}
+  </EngineCard>;
 }
 
-/** Avatar's own llama.cpp on this computer: the default engine, with launch settings per hardware tier. */
-function AvatarLlamaCard({ client, onChanged, recommendation, stockRecommendation, onDefaultsChanged }: {
+const PRESET_OPTIONS = LOCAL_ENGINE_PRESET_DEFAULTS.map(preset => ({
+  id: preset.kind,
+  label: preset.name,
+  description: preset.description,
+}));
+
+/**
+ * Plug-and-play BYOE (Bring Your Own Engine) section: lets users connect any
+ * local or LAN OpenAI-compatible engine (qwengine, LM Studio, vLLM, SGLang,
+ * external Ollama, custom llama.cpp, MLX-LM, custom Strata port, etc.) so
+ * Hermes discovers its models, context window, and vision support cleanly.
+ */
+function CustomLocalEnginesSection({ client, onChanged }: {
+  client: DeviceRuntimeClient;
+  onChanged?(): void;
+}) {
+  const [engines, setEngines] = useState<HermesCustomLocalEngineStatus[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [preset, setPreset] = useState<HermesCustomLocalEngineKind>("qwengine");
+  const [name, setName] = useState("qwengine");
+  const [baseUrl, setBaseUrl] = useState("http://127.0.0.1:8000/v1");
+  const [apiKey, setApiKey] = useState("");
+  const [defaultModel, setDefaultModel] = useState("");
+  const [probe, setProbe] = useState<HermesCustomLocalEngineProbe>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [statusMessage, setStatusMessage] = useState("");
+
+  const reload = useCallback(async () => {
+    if (!client.online) return;
+    try {
+      const result = await client.manageModels({ operation: "local_engines_list" });
+      if (result.status === "ok" && Array.isArray(result.engines)) {
+        setEngines(result.engines);
+      }
+    } catch {
+      // Older remote hosts may not support local_engines_list yet.
+    }
+  }, [client]);
+
+  useEffect(() => { void reload(); }, [reload]);
+
+  function selectPreset(nextKind: string) {
+    const chosen = LOCAL_ENGINE_PRESET_DEFAULTS.find(item => item.kind === nextKind) ?? LOCAL_ENGINE_PRESET_DEFAULTS[0];
+    setPreset(chosen.kind as HermesCustomLocalEngineKind);
+    setName(chosen.name);
+    setBaseUrl(chosen.defaultUrl);
+    setProbe(undefined);
+    setError("");
+  }
+
+  async function detect() {
+    setBusy(true);
+    setError("");
+    setStatusMessage("");
+    try {
+      const result = await client.manageModels({
+        operation: "local_engine_probe",
+        baseUrl: baseUrl.trim(),
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+        preset,
+      });
+      if (result.status !== "ok" || !result.probe) {
+        throw new Error(result.reason ?? "Could not reach that local engine.");
+      }
+      setProbe(result.probe);
+      if (result.probe.models.length && !defaultModel) setDefaultModel(result.probe.models[0]!);
+      setStatusMessage(result.probe.state === "ready"
+        ? `Detected ${result.probe.models.length} model${result.probe.models.length === 1 ? "" : "s"}${result.probe.contextTokens ? ` · ${formatTokens(result.probe.contextTokens)} context` : ""}${result.probe.supportsVision ? " · vision" : ""}.`
+        : "Endpoint did not answer yet. You can still save it and start the server later.");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveEngine() {
+    setBusy(true);
+    setError("");
+    setStatusMessage("");
+    try {
+      const result = await client.manageModels({
+        operation: "local_engine_register",
+        name: name.trim(),
+        kind: preset,
+        baseUrl: baseUrl.trim(),
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+        ...(defaultModel.trim() ? { defaultModel: defaultModel.trim() } : {}),
+      });
+      if (result.status !== "ok") {
+        throw new Error(result.reason ?? "Hermes could not register this local engine.");
+      }
+      if (Array.isArray(result.engines)) setEngines(result.engines);
+      else await reload();
+      setAdding(false);
+      setApiKey("");
+      setDefaultModel("");
+      setProbe(undefined);
+      setStatusMessage(`Connected ${name.trim()} to Hermes. Its models are now selectable in Model configs and Profiles.`);
+      onChanged?.();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeEngine(engineId: string) {
+    setError("");
+    setStatusMessage("");
+    const result = await client.manageModels({ operation: "local_engine_remove", engineId });
+    if (result.status !== "ok") {
+      throw new Error(result.reason ?? "Could not remove this local engine.");
+    }
+    if (Array.isArray(result.engines)) setEngines(result.engines);
+    else await reload();
+    onChanged?.();
+  }
+
+  async function testEngine(engineId: string, model: string) {
+    setStatusMessage("");
+    setError("");
+    const result = await client.manageModels({ operation: "local_engine_test", engineId, model });
+    if (result.status !== "ok") {
+      throw new Error(result.reason ?? "Hermes compatibility check failed.");
+    }
+    setStatusMessage(`Hermes check passed for ${engineId} · ${model} (streaming + tool calling verified).`);
+  }
+
+  return <div className="grid min-w-0 gap-2.5" aria-label="Custom local engines">
+    {engines.map(engine => {
+      const snapshot = customLocalEngineSnapshot(engine);
+      const firstModel = engine.models[0];
+      const note = [
+        `${engine.kind.toUpperCase()} · ${engine.baseUrl}`,
+        engine.contextTokens ? `${formatTokens(engine.contextTokens)} context` : undefined,
+        engine.supportsVision ? "vision" : undefined,
+        engine.meetsHermes64k === false ? "Warning: context is below Hermes' 64K minimum" : undefined,
+      ].filter(Boolean).join(" · ");
+      return <EngineCard key={engine.id} title={engine.name} snapshot={snapshot} endpoint={engine.endpoint}
+        providerFallback={engine.name} disabled={!client.online} note={note}
+        actions={{
+          header: { label: "Remove", run: () => removeEngine(engine.id) },
+          ...(firstModel ? { load: (modelId) => testEngine(engine.id, modelId) } : {}),
+        }}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" disabled={!client.online} onClick={() => void reload()}>
+            Refresh models
+          </Button>
+          {firstModel ? <Button size="sm" variant="outline" disabled={!client.online}
+            onClick={() => void testEngine(engine.id, firstModel).catch(failure => setError(failure instanceof Error ? failure.message : String(failure)))}>
+            Test with Hermes
+          </Button> : null}
+        </div>
+      </EngineCard>;
+    })}
+    <SettingsGroup role="group" aria-label="Bring your own local engine">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="grid min-w-0 gap-0.5">
+          <span className="text-sm font-medium text-foreground">Bring your own engine</span>
+          <span className="text-xs text-muted-foreground">
+            Connect any OpenAI-compatible local server (qwengine, LM Studio, vLLM, SGLang, external Ollama, custom llama.cpp, MLX-LM) directly to Hermes.
+          </span>
+        </div>
+        <Button size="sm" variant="outline" disabled={!client.online} onClick={() => { setAdding(v => !v); setError(""); }}>
+          {adding ? "Cancel" : "Add local engine"}
+        </Button>
+      </div>
+      {adding ? <div className="mt-3 grid gap-2.5 rounded-md border border-border bg-muted/30 p-3">
+        <div className="flex flex-wrap items-end gap-2">
+          <SelectControl size="sm" className="w-52" label="Engine preset" value={preset} onChange={selectPreset} options={PRESET_OPTIONS} />
+          <label className="grid gap-1 text-xs text-muted-foreground">
+            Display name
+            <Input className="w-44" aria-label="Local engine name" value={name} onChange={e => setName(e.target.value)} />
+          </label>
+          <label className="grid min-w-[16rem] flex-1 gap-1 text-xs text-muted-foreground">
+            Endpoint URL
+            <Input aria-label="Local engine URL" value={baseUrl} onChange={e => setBaseUrl(e.target.value)} placeholder="http://127.0.0.1:8000/v1" />
+          </label>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="grid w-56 gap-1 text-xs text-muted-foreground">
+            API key (optional, stored only in Hermes .env)
+            <Input type="password" aria-label="Local engine API key" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder="Leave blank if none" />
+          </label>
+          <label className="grid w-56 gap-1 text-xs text-muted-foreground">
+            Model ID (optional if auto-discovered)
+            <Input aria-label="Local engine model ID" value={defaultModel} onChange={e => setDefaultModel(e.target.value)} placeholder="Auto-detected from /v1/models" />
+          </label>
+          <Button size="sm" variant="outline" disabled={!client.online || busy || !baseUrl.trim()} onClick={() => void detect()}>
+            {busy ? "Checking…" : "Detect"}
+          </Button>
+          <Button size="sm" disabled={!client.online || busy || !name.trim() || !baseUrl.trim()} onClick={() => void saveEngine()}>
+            Connect to Hermes
+          </Button>
+        </div>
+        {probe?.meetsHermes64k === false ? <StatusText role="alert" tone="error">
+          This server reported {formatTokens(probe.contextTokens ?? 0)} context, below Hermes’ 64K minimum. Increase its context window for reliable agent work.
+        </StatusText> : null}
+      </div> : null}
+      {statusMessage ? <StatusText role="status">{statusMessage}</StatusText> : null}
+      {error ? <StatusText role="alert" tone="error">{error}</StatusText> : null}
+    </SettingsGroup>
+  </div>;
+}
+
+/** Avatar's own llama.cpp on this computer, with launch settings per hardware tier. */
+function AvatarLlamaCard({ client, onChanged, recommendation, defaultEngine, stockRecommendation, onDefaultsChanged }: {
   client: DeviceRuntimeClient;
   onChanged?(): void;
   recommendation?: LocalModelDefault;
+  /** This computer's primary model runs here rather than on Strata. */
+  defaultEngine?: boolean;
   stockRecommendation?: LocalModelDefault;
   onDefaultsChanged?(): void;
 }) {
@@ -465,9 +777,9 @@ function AvatarLlamaCard({ client, onChanged, recommendation, stockRecommendatio
   };
   const note = progress || status?.error
     || (!status ? "Reading Avatar llama.cpp…"
-      : "Default local engine on this computer. It serves one model at a time; loading another replaces it, and profiles on Avatar llama.cpp use the loaded one.");
+      : `${defaultEngine ? "Default local engine on this computer" : "Runs the smaller backups and models you tune yourself; Strata stops while it runs"}. It serves one model at a time; loading another replaces it, and profiles on Avatar llama.cpp use the loaded one.`);
   return <EngineCard title="Avatar llama.cpp" snapshot={snapshot} endpoint={status?.server.endpoint} actions={actions}
-    providerFallback="Avatar" recommendation={recommendation} recommendSettings defaultEngine
+    providerFallback="Avatar" recommendation={recommendation} recommendSettings defaultEngine={defaultEngine}
     disabled={!client.online} note={note} noteTone={!progress && status?.error ? "error" : undefined}>
     {recommendation && stockRecommendation ? <AvatarLlamaSettings
       recommendation={recommendation} stock={stockRecommendation} onChanged={onDefaultsChanged} /> : null}
@@ -673,7 +985,8 @@ function FamilyRow({ family, jobs, recommended, availableLabel, actions, disable
     aria-label={`${label} ${name}`} disabled={disabled} onClick={() => void run(key(verb), operation)}>
     {busy === key(verb) ? `${label}…` : label}
   </Button>;
-  const { download, remove, load } = actions;
+  const managed = actions.manages?.(variant.variantId) ?? true;
+  const { download, remove, load } = managed ? actions : {} as EngineActions;
   const action = view.kind === "available" && download ? button("download", "Download", () => download(variant.variantId))
     : view.kind === "failed" && download ? button("download", "Retry", () => download(variant.variantId))
       : view.kind === "installed" && (load || remove) ? <>
@@ -700,7 +1013,7 @@ function FamilyRow({ family, jobs, recommended, availableLabel, actions, disable
           ? <SelectControl size="sm" className="w-44" label={`${name} variant`} value={variant.variantId} onChange={setChosen}
             options={family.variants.map(item => ({ id: item.variantId, label: variantName(item), description: variantFacts(item) || undefined }))} />
           : <span className="text-xs text-muted-foreground">{variantName(variant)}</span>}
-        <Badge variant={PILLS[view.kind]}>{pillText(view, availableLabel)}</Badge>
+        <Badge variant={PILLS[view.kind]}>{pillText(view, actions.manages && managed ? undefined : availableLabel)}</Badge>
         {action}
       </div>
     </div>

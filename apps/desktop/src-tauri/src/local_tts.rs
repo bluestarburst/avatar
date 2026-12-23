@@ -335,7 +335,8 @@ pub fn prepare(app: &AppHandle, model: VoiceModel) -> Result<(), String> {
         .arg("prepare");
     checked(command)
 }
-fn cancel_child(child: &mut Child) {
+/// Ends a child started in its own process group, and everything it started.
+pub(crate) fn cancel_child(child: &mut Child) {
     #[cfg(unix)]
     {
         let _ = crate::hidden_process::command("/bin/kill")

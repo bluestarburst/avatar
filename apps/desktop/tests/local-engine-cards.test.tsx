@@ -213,6 +213,54 @@ it("shows Strata as not installed with a link to its own install, and lists what
   expect(within(strata).queryByRole("button", { name: /^(Download|Remove) / })).toBeNull();
 });
 
+it("lets users bring their own local OpenAI-compatible engine, detect it, connect to Hermes and remove it", async () => {
+  let engines: Array<Record<string, unknown>> = [];
+  const manage = vi.fn(async (command: HermesModelsCommand): Promise<HermesModelsResult> => {
+    if (command.operation === "local_engines_list") return { status: "ok", engines: engines as never };
+    if (command.operation === "local_engine_probe") {
+      return {
+        status: "ok",
+        probe: {
+          state: "ready", kind: "qwengine", endpoint: "http://127.0.0.1:8000", baseUrl: "http://127.0.0.1:8000/v1",
+          models: ["Qwen4-35B-A3B-NVFP4"], contextTokens: 262144, supportsVision: true, meetsHermes64k: true,
+        },
+      };
+    }
+    if (command.operation === "local_engine_register") {
+      engines = [{
+        id: "qwengine", name: command.name, kind: "qwengine", endpoint: "http://127.0.0.1:8000",
+        baseUrl: "http://127.0.0.1:8000/v1", state: "ready", models: ["Qwen4-35B-A3B-NVFP4"],
+        hasApiKey: false, contextTokens: 262144, supportsVision: true, meetsHermes64k: true,
+      }];
+      return { status: "ok", engine: engines[0] as never, engines: engines as never };
+    }
+    if (command.operation === "local_engine_test") {
+      return { status: "ok", engineId: command.engineId, model: command.model, toolCalling: true, streaming: true };
+    }
+    if (command.operation === "local_engine_remove") {
+      engines = [];
+      return { status: "ok", engines: [] };
+    }
+    if (command.operation === "strata_status") {
+      return { status: "ok", strata: { state: "not-installed", installUrl: "https://github.com/Niko1221/Strata#install" } };
+    }
+    return hermesStatus({});
+  });
+  const onChanged = vi.fn();
+  const user = userEvent.setup();
+  render(<LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} onChanged={onChanged} />);
+  await user.click(await screen.findByRole("button", { name: "Add local engine" }));
+  await user.click(screen.getByRole("button", { name: "Detect" }));
+  expect(await screen.findByText(/Detected 1 model · 256K context · vision/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Connect to Hermes" }));
+  expect(await screen.findByText(/Connected qwengine to Hermes/)).toBeTruthy();
+  expect(onChanged).toHaveBeenCalled();
+  const card = await screen.findByRole("group", { name: "qwengine engine" });
+  expect(within(card).getByText("Running")).toBeTruthy();
+  await user.click(within(card).getByRole("button", { name: "Remove" }));
+  expect(manage).toHaveBeenCalledWith({ operation: "local_engine_remove", engineId: "qwengine" });
+});
+
 it("shows the window Hermes granted a loaded model and whether weights spilled to system RAM", async () => {
   const manage = vi.fn(async (command: HermesModelsCommand): Promise<HermesModelsResult> => command.operation === "local_runtime_status"
     ? { ...hermesStatus({ downloadedModelId: modelId }),
@@ -263,6 +311,64 @@ it("lists Avatar llama.cpp's tuned builds on this computer and loads or removes 
     await user.click(within(gemma).getByRole("button", { name: "Remove Gemma 4 12B" }));
     expect(calls).toContainEqual({ operation: "remove", model: other });
     expect(within(within(card).getByRole("listitem", { name: "Qwen3.6 35B-A3B" })).getByText("Available")).toBeTruthy();
+  } finally {
+    delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    vi.mocked(invoke).mockImplementation(async () => null);
+  }
+});
+
+it("makes Strata the default on a supported PC, prepares and serves its build, and falls back when it cannot load", async () => {
+  const model = "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS";
+  const calls: Array<[string, Record<string, unknown>]> = [];
+  let serveError: string | undefined;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const call = args as Record<string, unknown>;
+    if (command === "assistant_desktop_strata") {
+      calls.push(["strata", call]);
+      if (call.operation === "serve" && serveError) throw serveError;
+      return { status: "ok", engineId: "strata", version: "0.2.40", supported: true, installed: false, server: { state: "not-installed" }, models: [] };
+    }
+    if (command === "assistant_desktop_fast_llama") {
+      calls.push(["llama", call]);
+      return { status: "ok", engineId: "avatar-llama", build: "b12969", installed: true, server: { state: "stopped" }, models: [] };
+    }
+    return null;
+  });
+  (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+  try {
+    const user = userEvent.setup();
+    const manageModels = async (command: HermesModelsCommand) => command.operation === "strata_status"
+      ? { status: "ok", strata: { state: "not-installed", installUrl: "https://github.com/Niko1221/Strata#install" } } : { status: "ok" };
+    const local = { deviceId: "pc", local: true, online: true, manageModels } as unknown as DeviceRuntimeClient;
+    const runtime = {
+      version: 1, deviceId: "pc", updatedAt: new Date().toISOString(), installations: [], engines: [],
+      hardware: { ramBytes: 64 * 1024 ** 3, vramBytes: 24 * 1024 ** 3, gpu: "RTX 4090", memoryKind: "dedicated" },
+    } as never;
+    const plans: string[] = [];
+    render(<LocalEngineCards client={local} runtime={runtime} onSnapshot={() => undefined}
+      onAutoSetup={plan => { plans.push(plan.steps[0]!.engine); }} />);
+    const card = await screen.findByRole("group", { name: "Strata engine" });
+    await within(card).findByText("Default");
+    expect(within(screen.getByRole("group", { name: "Avatar llama.cpp engine" })).queryByText("Default")).toBeNull();
+    await user.click(within(card).getByRole("button", { name: /^Strata/ }));
+    expect(within(within(card).getByRole("listitem", { name: "Qwen4 35B-A3B" })).getByRole("button", { name: "Download Qwen4 35B-A3B" })).toBeTruthy();
+    // Avatar cannot fetch Strata's other models.
+    expect(within(within(card).getByRole("listitem", { name: "Ling-3.2-Air" })).queryByRole("button", { name: /Download/ })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /^Auto set up/ }));
+    await screen.findByText(/Auto set up ready/);
+    expect(plans).toEqual(["strata"]);
+    const prepared = calls.filter(([engine, call]) => engine === "strata" && call.operation !== "status").map(([, call]) => call);
+    expect(prepared.map(call => call.operation)).toEqual(["prepare", "serve"]);
+    expect(prepared[1]!.request).toMatchObject({ model, family: "qwen4-35b-a3b", build: "GSQ-RCO-IQ3_XXS", window: 262144, parallel: 4 });
+    // The backups download without loading, so they do not take the GPU from Strata.
+    expect(calls.some(([engine, call]) => engine === "llama" && call.operation === "serve")).toBe(false);
+
+    serveError = "Strata could not load the model.";
+    await user.click(screen.getByRole("button", { name: /^Auto set up/ }));
+    await screen.findByText(/because Strata did not start \(Strata could not load the model\.\)/);
+    expect(plans).toEqual(["strata", "avatar-llama"]);
+    expect(calls.some(([engine, call]) => engine === "llama" && call.operation === "serve")).toBe(true);
   } finally {
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     vi.mocked(invoke).mockImplementation(async () => null);

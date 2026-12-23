@@ -69,7 +69,9 @@ describe("desktop app shell", () => {
     expect(capability).toContain("openrtc-tauri-plugin:default");
     // The engine cards and Auto set up drive Avatar llama.cpp from the main window.
     expect(buildCommands).toContain("\"assistant_desktop_fast_llama\"");
+    expect(buildCommands).toContain("\"assistant_desktop_strata\"");
     expect(capability).toContain("\"allow-assistant-desktop-fast-llama\"");
+    expect(capability).toContain("\"allow-assistant-desktop-strata\"");
     expect(buildCommands).toContain("assistant_desktop_dispatch_trace");
     expect(capability).toContain("allow-assistant-desktop-dispatch-trace");
     expect(rust).toContain("assistant_desktop_dispatch_trace,");

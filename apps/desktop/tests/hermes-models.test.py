@@ -621,6 +621,100 @@ class ModelContracts(unittest.TestCase):
         with patch.object(self.models, '_strata_health', lambda base: {**health, 'api_key': True}):
             self.assertFalse(self.models.strata_status()['strata']['registered'])
 
+    def test_strata_v0240_registers_context_vision_and_qualified_qwen4_across_profiles(self):
+        from hermes_cli.config import load_config
+        from hermes_cli.web_routers.config_env import list_custom_endpoints
+        from hermes_cli.web_server_profiles import _config_profile_scope
+        health = {'service': 'strata', 'model': 'qwen4-35b-a3b-gsq-rco-iq3_xxs', 'family': 'qwen4',
+                  'max_context': 262144, 'images': True, 'loaded': True, 'api_key': False}
+        meta = {'service': 'strata', 'engine': '0.1.89', 'concurrency': {'serving': 4, 'requested': 4}}
+        with patch.object(self.models, '_strata_health', lambda base: health if base == 'http://127.0.0.1:8080' else None), \
+             patch.object(self.models, '_strata_status_meta', lambda base: meta if base == 'http://127.0.0.1:8080' else None):
+            status = self.models.strata_status()['strata']
+        self.assertEqual(status['family'], 'qwen4-35b-a3b')
+        self.assertEqual(status['contextTokens'], 262144)
+        self.assertIs(status['vision'], True)
+        self.assertEqual(status['engineVersion'], '0.1.89')
+        self.assertEqual(status['parallel'], 4)
+        self.assertIs(status['qualified'], True)
+        row = next(r for r in list_custom_endpoints('default')['endpoints'] if r['id'] == 'strata')
+        self.assertEqual((row['base_url'], row['context_length']), ('http://127.0.0.1:8080/v1', 262144))
+        conn = next(c for c in self.models.connection_status() if c['id'] == 'strata')
+        self.assertEqual(conn['authentication'], 'local')
+        self.assertIn('qwen4-35b-a3b-gsq-rco-iq3_xxs', conn['models'])
+
+    def test_plug_and_play_custom_local_engine_lifecycle_with_hermes(self):
+        from hermes_cli.config import load_config, read_user_config_raw
+        from hermes_cli.web_routers.config_env import list_custom_endpoints
+        from hermes_cli.web_server_profiles import _config_profile_scope
+
+        # Blocks cloud metadata SSRF and reserved built-in IDs.
+        with self.assertRaises(self.models.AdapterValidationError):
+            self.models.local_engine_probe({'baseUrl': 'http://169.254.169.254/v1'})
+        with self.assertRaises(self.models.AdapterValidationError):
+            self.models.local_engine_register({'id': 'openai', 'name': 'Fake', 'baseUrl': 'http://127.0.0.1:8000'})
+
+        fake_probe = {
+            'state': 'ready',
+            'kind': 'qwengine',
+            'endpoint': 'http://127.0.0.1:8000',
+            'baseUrl': 'http://127.0.0.1:8000/v1',
+            'models': ['Qwen4-35B-A3B-NVFP4'],
+            'modelsMeta': {'Qwen4-35B-A3B-NVFP4': {'supports_vision': True}},
+            'contextTokens': 262144,
+            'supportsVision': True,
+            'meetsHermes64k': True,
+        }
+        with patch.object(self.models, '_probe_local_engine', return_value=fake_probe):
+            probed = self.models.local_engine_probe({'baseUrl': 'http://127.0.0.1:8000/v1', 'preset': 'qwengine'})
+            self.assertEqual(probed['probe']['models'], ['Qwen4-35B-A3B-NVFP4'])
+            self.assertTrue(probed['probe']['meetsHermes64k'])
+
+            registered = self.models.local_engine_register({
+                'name': 'qwengine',
+                'kind': 'qwengine',
+                'baseUrl': 'http://127.0.0.1:8000/v1',
+                'apiKey': 'local-secret-token',
+            })
+        self.assertEqual(registered['status'], 'ok')
+        self.assertEqual(registered['engine']['id'], 'qwengine')
+        self.assertTrue(registered['engine']['hasApiKey'])
+        # Secret must NEVER appear in the nonsecret registry file.
+        registry_text = self.models.local_engines_path().read_text(encoding='utf-8')
+        self.assertNotIn('local-secret-token', registry_text)
+        self.assertTrue(self.models.managed_custom_endpoint('qwengine'))
+        self.assertTrue(self.models.is_local_provider('qwengine'))
+
+        # Registered across Hermes profiles with context length and vision, and listed as local connection.
+        row = next(r for r in list_custom_endpoints('default')['endpoints'] if r['id'] == 'qwengine')
+        self.assertEqual((row['base_url'], row['context_length']), ('http://127.0.0.1:8000/v1', 262144))
+        conn = next(c for c in self.models.connection_status() if c['id'] == 'qwengine')
+        self.assertEqual((conn['authentication'], conn['configured']), ('local', True))
+        self.assertIn('Qwen4-35B-A3B-NVFP4', conn['models'])
+
+        # Binding to the custom local engine disables compaction reasoning and clears stale ollama_num_ctx.
+        self.models.ensure_local_connection()
+        asyncio.run(self.models.apply_profile_models(
+            'assistant-companion', {'model': self.models.model_ref('ollama', 'qwen3.5:4b', 'ollama')}))
+        asyncio.run(self.models.apply_profile_models(
+            'assistant-companion', {'model': self.models.model_ref('qwengine', 'Qwen4-35B-A3B-NVFP4', 'qwengine')}))
+        with _config_profile_scope('assistant-companion'):
+            bound = read_user_config_raw()['model']
+            self.assertEqual(bound['provider'], 'qwengine')
+            self.assertNotIn('ollama_num_ctx', bound)
+            self.assertNotIn('context_length', bound)
+            self.assertEqual(read_user_config_raw()['auxiliary']['compression']['reasoning_effort'], 'none')
+
+        # Removal is blocked while a profile uses it, then succeeds once switched away.
+        with self.assertRaises(self.models.AdapterValidationError):
+            self.models.local_engine_remove('qwengine')
+        asyncio.run(self.models.apply_profile_models(
+            'assistant-companion', {'model': self.models.model_ref('ollama', 'qwen3.5:4b', 'ollama')}))
+        with patch.object(self.models, '_probe_local_engine', return_value=fake_probe):
+            removed = self.models.local_engine_remove('qwengine')
+        self.assertEqual(removed['engines'], [])
+        self.assertFalse(self.models.managed_custom_endpoint('qwengine'))
+
     def test_llamacpp_status_does_not_wait_for_a_runtime_with_nothing_to_serve(self):
         import hermes_local_runtime
         # Hermes never boots an empty runtime; resolving its endpoint would wait 8 s for that boot.

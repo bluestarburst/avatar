@@ -1,5 +1,5 @@
 import { HermesProfileRevisionConflictError } from "@assistant/adapters/browser";
-import { harnessEditableProfileSchema } from "@assistant/core/harness-fleet";
+import { harnessEditableProfileSchema, type StrataBuild } from "@assistant/core/harness-fleet";
 import { hostMaintenanceResultSchema, type HostMaintenanceRequest, type HostMaintenanceResult, type PairedDeviceRecord as MaintenanceDevice } from "@assistant/core/conversation";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -771,6 +771,30 @@ export async function fastLlama(command: FastLlamaCommand): Promise<unknown> {
   return result ? await result : null;
 }
 
+/** Strata as Avatar runs it, as `assistant_desktop_strata` reports it. */
+export interface ManagedStrataStatus {
+  status: "ok";
+  engineId: "strata";
+  version: string;
+  /** 64-bit Windows or Linux with an NVIDIA GPU. */
+  supported: boolean;
+  installed: boolean;
+  server: { state: "not-installed" | "stopped" | "starting" | "ready"; endpoint?: string; model?: string; contextTokens?: number; parallel?: number };
+  models: Array<{ model: string; bytes: number }>;
+  error?: string | null;
+}
+
+export type StrataCommand =
+  | { operation: "status" | "install" | "stop" }
+  | { operation: "prepare" | "serve"; request: StrataBuild & { model: string } }
+  | { operation: "remove"; model: string };
+
+/** Installs Strata, or prepares, serves, stops or removes one of its models; null outside the desktop app. */
+export async function strataEngine(command: StrataCommand): Promise<ManagedStrataStatus | null> {
+  const result = invoke<ManagedStrataStatus>("assistant_desktop_strata", { ...command });
+  return result ? await result : null;
+}
+
 /** Installs the engine and the variant's files, then serves it; Hermes gets the endpoint when it is ready. */
 export async function serveFastLlamaVariant(serve: FastLlamaServeRequest & {
   files: ReadonlyArray<{ repo: string; path: string; saveAs: string; sha256?: string }>;
@@ -1180,7 +1204,8 @@ export class TauriHermesHarnessAdapter implements HarnessAdapter {
       const reason = tauriErrorMessage(error, "Hermes harness could not start.");
       const readOnly = ["status", "refresh", "profiles_list", "profile_read", "profile_model_status", "approvals_read",
         "oauth_start", "oauth_poll", "oauth_cancel", "connect", "disconnect",
-        "local_runtime_status", "local_runtime_auto_plan", "role_routing_status", "bot_chat_history_read", "strata_status"].includes(command.operation);
+        "local_runtime_status", "local_runtime_auto_plan", "role_routing_status", "bot_chat_history_read", "strata_status",
+        "local_engines_list", "local_engine_probe"].includes(command.operation);
       if (!readOnly) {
         return { status: "unavailable", reason, nextAction: "Sign in again" };
       }

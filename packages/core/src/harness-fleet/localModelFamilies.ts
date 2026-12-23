@@ -4,8 +4,9 @@ import type { EngineSnapshot, LoadOptions, ModelFamily, ModelVariant } from "./l
  * Assistant's curated local model families and the default it recommends for
  * a device's memory tier. Each family maps to the exact build every engine
  * serves: an Ollama tag, a row in Hermes' llama.cpp catalog, Hugging Face
- * GGUF files Hermes downloads through its browsed-download route, or a Strata
- * family the user runs in Strata (an optional external engine). Engines
+ * GGUF files Hermes downloads through its browsed-download route, a build
+ * Avatar prepares and serves with Strata, or a Strata family the user runs in
+ * their own Strata. Engines
  * still own fit math and the context ladder; this map only decides what is
  * offered and what is marked as the default.
  */
@@ -42,13 +43,29 @@ export interface AvatarLlamaServe {
   sampling?: { temperature: number; topP: number; topK: number; minP: number };
 }
 
+/** How Avatar prepares and serves a build with Strata, as the `assistant_desktop_strata` command takes it. */
+export interface StrataBuild {
+  /** Strata's `--family` and `--model`. */
+  family: string;
+  build: string;
+  window: number;
+  /** Conversations served at once. */
+  parallel: number;
+  /** Disk space the download and Strata's prepared copy take together. */
+  diskBytes: number;
+  sampling?: AvatarLlamaServe["sampling"];
+  /** Files Avatar llama.cpp may already have, and Strata's names for them; Strata checks their hashes. */
+  reuse?: readonly { file: string; saveAs: string }[];
+}
+
 export interface CuratedVariant {
   engine: CuratedEngineId;
   /** Quantization or tag shown in the variant selector, e.g. `UD-IQ4_XS`. */
   quantization: string;
   /**
    * The engine's model id: the Ollama tag, the Hermes model id (the GGUF file
-   * stem without a split suffix) for llama.cpp, or Strata's `--family` name.
+   * stem without a split suffix) for llama.cpp and Avatar's Strata builds, or
+   * Strata's `--family` name for a model only the user's own Strata serves.
    */
   model: string;
   /** Hermes' llama.cpp catalog row that serves this variant. */
@@ -64,6 +81,9 @@ export interface CuratedVariant {
   verifyOnSetup?: boolean;
   /** Strata: the smallest system memory plus graphics memory, in GB, it runs in. */
   minimumMemoryGb?: number;
+  /** Strata: the build Avatar runs, and the smallest graphics card it is offered for, in GB. */
+  strata?: StrataBuild;
+  minimumGpuGb?: number;
   /** Avatar llama.cpp: files and launch request. */
   serve?: AvatarLlamaServe;
 }
@@ -103,6 +123,29 @@ const file = (repo: string, path: string, sha256: string, saveAs = path.split("/
 const projector = (repo: string, path: string, sha256: string, model: string): AvatarLlamaFile =>
   file(repo, path, sha256, `mmproj-${model}.gguf`);
 
+/** Files every GSQ-RCO build of Qwen4 shares: the n-gram table and the vision projector. */
+const QWEN4_SHARED_BYTES = 21_760_487_616 + 902_822_048;
+/**
+ * A GSQ-RCO build of Qwen4 on Strata. Its id is the one Avatar llama.cpp gives the same files, so a
+ * saved or enrolled selection keeps working whichever engine serves it. Strata keeps a converted copy
+ * of the weights beside the download, about 2.5 GB more than the weights with its pack and draft layer.
+ */
+function strataQwen4(build: string, weightsBytes: number, minimumGpuGb: number, window: number, parallel: number): CuratedVariant {
+  const model = `Qwen4-35B-A3B-${build}`;
+  return {
+    engine: "strata", quantization: build.replace("RCO-", "RCO "), model, minimumGpuGb, minimumMemoryGb: minimumGpuGb + 32,
+    downloadBytes: weightsBytes + QWEN4_SHARED_BYTES,
+    strata: {
+      family: "qwen4-35b-a3b", build, window, parallel, diskBytes: 2 * weightsBytes + QWEN4_SHARED_BYTES + 2_500_000_000,
+      sampling: QWEN4_SAMPLING,
+      reuse: [
+        { file: `${model}-00001-of-00002.gguf`, saveAs: `${model}-00001-of-00002.gguf` },
+        { file: "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf", saveAs: "Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf" },
+      ],
+    },
+  };
+}
+
 export const CURATED_MODEL_FAMILIES: readonly CuratedFamily[] = [
   {
     familyId: "qwen4-35b-a3b",
@@ -113,6 +156,9 @@ export const CURATED_MODEL_FAMILIES: readonly CuratedFamily[] = [
     minimumMemoryGb: 32,
     capabilities: ["tools", "vision"],
     variants: [
+      // Best first: Auto set up takes the first one the graphics card holds.
+      strataQwen4("GSQ-RCO-Q4_K_S", 20_924_383_520, 30, 256 * K, 4),
+      strataQwen4("GSQ-RCO-IQ3_XXS", 15_537_914_144, 20, 256 * K, 4),
       // GSQ-RCO IQ3_XXS: 14 GB on the GPU at 100.2% of the base model's task average.
       // Its second file is the shared n-gram table, read from disk; it costs neither VRAM nor speed.
       // On a 24 GB card it serves 256K with MTP 2 and vision: 132 tok/s, 60 at 212K in context, 84 on a cached turn.
@@ -141,8 +187,37 @@ export const CURATED_MODEL_FAMILIES: readonly CuratedFamily[] = [
         files: hf("unsloth/Qwen4-35B-A3B-GGUF", "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf", "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"),
         downloadBytes: 36_239_364_384 },
       { engine: "ollama", quantization: "35b-a3b", model: "qwen4:35b-a3b", minEngine: "0.40.21", downloadBytes: 37_000_000_000 },
-      { engine: "strata", quantization: "Strata pack", model: "qwen4-35b-a3b" },
     ],
+  },
+  {
+    familyId: "muse-glimmer-1.5-30b",
+    label: "Meta Muse-Glimmer 1.5 30B",
+    description: "Dense multimodal reasoning model with DFlash-2 on Strata (fast at --parallel 1; multi-slot KV cache experimental)",
+    nativeContextTokens: 1024 * K,
+    cheapKv: true,
+    minimumMemoryGb: 24,
+    capabilities: ["tools", "vision"],
+    variants: [{ engine: "strata", quantization: "GSQ-RCO IQ3_XXS", model: "muse-glimmer-1.5-30b", minimumMemoryGb: 24 }],
+  },
+  {
+    familyId: "deepseek-v4.1-flash",
+    label: "DeepSeek-V4.1-Flash",
+    description: "Large MoE with Engram table and DSpark-3 drafting streamed from VRAM and RAM on Strata",
+    nativeContextTokens: 256 * K,
+    cheapKv: true,
+    minimumMemoryGb: 48,
+    capabilities: ["tools", "vision"],
+    variants: [{ engine: "strata", quantization: "GSQ-RCO IQ1_S", model: "deepseek-v4.1-flash", minimumMemoryGb: 48 }],
+  },
+  {
+    familyId: "nemochonk-nano-95b",
+    label: "Mistral 5 NemoChonk Nano",
+    description: "95B-A7B MoE with DMTP-5 drafting streamed across GPU, RAM and SSD on Strata",
+    nativeContextTokens: 1024 * K,
+    cheapKv: true,
+    minimumMemoryGb: 40,
+    capabilities: ["tools", "vision"],
+    variants: [{ engine: "strata", quantization: "Strata pack", model: "nemochonk-nano-95b", minimumMemoryGb: 40 }],
   },
   {
     familyId: "qwen3.8-flash-next",
@@ -563,7 +638,67 @@ export interface StrataServer {
   /** The model id Strata serves, which a Hermes reference names. */
   model?: string;
   contextTokens?: number;
+  vision?: boolean;
+  engineVersion?: string;
+  parallel?: number;
+  qualified?: boolean;
   reason?: string;
+}
+
+/** A user-brought plug-and-play local OpenAI-compatible engine registered with Hermes. */
+export interface CustomLocalEngineServer {
+  id: string;
+  name: string;
+  kind: string;
+  endpoint: string;
+  state: "ready" | "starting" | "stopped";
+  models: readonly string[];
+  contextTokens?: number;
+  supportsVision?: boolean;
+  engineVersion?: string;
+  meetsHermes64k?: boolean | null;
+}
+
+/** Built-in quick presets for adding a local OpenAI-compatible engine (BYOE). */
+export const LOCAL_ENGINE_PRESET_DEFAULTS = [
+  { kind: "qwengine", name: "qwengine", defaultUrl: "http://127.0.0.1:8000/v1", description: "Blackwell / Linux high-speed engine" },
+  { kind: "lmstudio", name: "LM Studio", defaultUrl: "http://127.0.0.1:1234/v1", description: "LM Studio local server" },
+  { kind: "vllm", name: "vLLM", defaultUrl: "http://127.0.0.1:8000/v1", description: "vLLM OpenAI-compatible server" },
+  { kind: "sglang", name: "SGLang", defaultUrl: "http://127.0.0.1:30000/v1", description: "SGLang OpenAI-compatible server" },
+  { kind: "llamacpp", name: "Custom llama.cpp", defaultUrl: "http://127.0.0.1:8080/v1", description: "Self-hosted llama-server / ik_llama.cpp" },
+  { kind: "ollama", name: "External Ollama", defaultUrl: "http://127.0.0.1:11434/v1", description: "Ollama on a custom port or LAN host" },
+  { kind: "strata", name: "Strata (custom port)", defaultUrl: "http://127.0.0.1:8080/v1", description: "Strata running on a custom port or with an API key" },
+  { kind: "mlx", name: "MLX-LM", defaultUrl: "http://127.0.0.1:8080/v1", description: "Apple Silicon mlx_lm.server" },
+  { kind: "custom", name: "Custom OpenAI-compatible", defaultUrl: "http://127.0.0.1:8080/v1", description: "Any local OpenAI-compatible /v1 server" },
+] as const;
+
+/** Projects a user-registered plug-and-play local engine into an EngineSnapshot card. */
+export function customLocalEngineSnapshot(engine: CustomLocalEngineServer): EngineSnapshot {
+  const capabilities = ["tools", ...(engine.supportsVision ? ["vision"] : [])];
+  const families: ModelFamily[] = engine.models.slice(0, 128).map((model) => ({
+    familyId: `${engine.id}-${model}`.slice(0, 160),
+    label: model,
+    curated: false,
+    capabilities,
+    variants: [{
+      variantId: model,
+      model,
+      status: "installed",
+      ...(engine.contextTokens ? { contextTokens: engine.contextTokens, placement: { grantedContextTokens: engine.contextTokens } } : {}),
+      ...(engine.meetsHermes64k === false
+        ? { reason: `Served context (${Math.round((engine.contextTokens ?? 0) / 1024)}K) is below Hermes' 64K minimum.` }
+        : {}),
+    }],
+  }));
+  return {
+    version: 1,
+    engineId: engine.id.slice(0, 40),
+    connectionId: engine.id.slice(0, 80),
+    label: engine.name.slice(0, 160),
+    state: engine.state,
+    ...(engine.engineVersion ? { engineVersion: engine.engineVersion.slice(0, 64) } : {}),
+    families,
+  };
 }
 
 /** Why Strata cannot run a family on this hardware, or undefined. */
@@ -571,44 +706,79 @@ function strataGate(variant: CuratedVariant, hardware: LocalHardware | undefined
   if (!hardware) return undefined;
   if (hardware.memoryKind === "host") return "Strata needs a supported graphics card or Apple silicon.";
   const gpu = hardware.memoryKind === "dedicated" ? hardware.gpuMemoryBytes ?? 0 : 0;
+  if (variant.minimumGpuGb && gib(gpu) < variant.minimumGpuGb) return `Needs a graphics card with at least ${variant.minimumGpuGb} GB.`;
   const total = gib(hardware.totalMemoryBytes + gpu);
   return variant.minimumMemoryGb && total < variant.minimumMemoryGb
     ? `Needs about ${variant.minimumMemoryGb} GB of memory and graphics memory together; this device has ${total} GB.` : undefined;
 }
 
+/** Strata as Avatar runs it on this computer. */
+export interface ManagedStrataState {
+  /** This computer can run the package Avatar installs: 64-bit Windows or Linux with an NVIDIA GPU. */
+  supported: boolean;
+  installed: boolean;
+  version?: string;
+  server: { state: "not-installed" | "stopped" | "starting" | "ready"; model?: string; contextTokens?: number };
+  models: ReadonlyArray<{ model: string; bytes: number }>;
+}
+
+/** The build Avatar runs with Strata for `model`, or undefined. */
+export function strataBuild(model: string): StrataBuild | undefined {
+  return CURATED_MODEL_FAMILIES.flatMap((family) => family.variants)
+    .find((item) => item.engine === "strata" && item.model === model)?.strata;
+}
+
 /**
- * The Strata card's snapshot: every curated family Strata runs, the served
- * one installed and the rest listed. Strata has no public download API, so a
- * family it does not serve stays `available` for the user to start in Strata,
- * or `unsupported` when this device cannot run it.
+ * The Strata card's snapshot. `server` is the server Hermes reached: the one
+ * Avatar runs or the user's own. `managed` adds what Avatar has prepared. A
+ * family only the user's own Strata can fetch stays `available`, and one this
+ * device cannot run is `unsupported`.
  */
-export function strataEngineSnapshot(server: StrataServer, hardware?: LocalHardware): EngineSnapshot {
+export function strataEngineSnapshot(server: StrataServer, hardware?: LocalHardware, managed?: ManagedStrataState): EngineSnapshot {
   const served = server.state === "not-installed" ? undefined : server.family;
+  const bytes = new Map(managed?.models.map((item) => [item.model, item.bytes]));
+  const window = server.contextTokens ? { contextTokens: server.contextTokens, placement: { grantedContextTokens: server.contextTokens } } : {};
   const families: ModelFamily[] = [];
+  let listed = false;
   for (const family of CURATED_MODEL_FAMILIES) {
-    const variants = family.variants.filter((item) => item.engine === "strata").map((item): ModelVariant => {
-      const offered = offeredContextTokens(family);
-      if (item.model === served && server.model) {
-        return { variantId: item.model, model: server.model, quantization: item.quantization, status: "installed",
-          ...(server.contextTokens ? { contextTokens: server.contextTokens } : {}), maxContextTokens: offered };
+    const offered = offeredContextTokens(family);
+    const items = family.variants.filter((item) => item.engine === "strata");
+    const variants = items.map((item): ModelVariant => {
+      const base = { variantId: item.model, model: item.model, quantization: item.quantization,
+        maxContextTokens: item.strata?.window ?? offered, ...(item.downloadBytes ? { downloadBytes: item.downloadBytes } : {}) };
+      const installedBytes = bytes.get(item.model);
+      const size = installedBytes === undefined ? {} : { installedBytes };
+      if (server.model && served && (item.strata ? server.model === item.model : item.model === served)) {
+        listed = true;
+        return { ...base, model: server.model, status: "installed", ...size, ...window,
+          maxContextTokens: Math.max(base.maxContextTokens, server.contextTokens ?? 0) };
       }
-      const reason = strataGate(item, hardware);
-      return { variantId: item.model, model: item.model, quantization: item.quantization, maxContextTokens: offered,
-        ...(reason ? { status: "unsupported", reason } : { status: "available" }) };
+      if (installedBytes !== undefined) return { ...base, status: "installed", ...size };
+      // A build's limits are for the server Avatar runs; the user's own Strata has smaller builds of the family.
+      const reason = strataGate(item.strata && !managed ? { ...item, minimumGpuGb: undefined, minimumMemoryGb: undefined } : item, hardware);
+      return { ...base, ...(reason ? { status: "unsupported", reason } : { status: "available" }) };
     });
+    // The user's own Strata serves another build of a family Avatar also runs.
+    if (server.model && served && !listed && items.some((item) => item.strata?.family === served)) {
+      listed = true;
+      variants.unshift({ variantId: served, model: server.model, status: "installed", ...window,
+        maxContextTokens: Math.max(offered, server.contextTokens ?? 0) });
+    }
     if (variants.length) {
       families.push({ familyId: family.familyId, label: family.label, description: family.description,
         ...(family.capabilities ? { capabilities: [...family.capabilities] } : {}), curated: true, variants });
     }
   }
-  if (served && server.model && !families.some((family) => family.variants.some((variant) => variant.status === "installed"))) {
-    families.push({ familyId: `strata-${served}`, label: server.model, curated: false, variants: [{
-      variantId: served, model: server.model, status: "installed",
-      ...(server.contextTokens ? { contextTokens: server.contextTokens } : {}),
-    }] });
+  if (served && server.model && !listed) {
+    families.push({ familyId: `strata-${served}`, label: server.model, curated: false,
+      variants: [{ variantId: served, model: server.model, status: "installed", ...window }] });
   }
+  const version = server.engineVersion ?? (managed?.installed ? managed.version : undefined);
   return {
-    version: 1, engineId: "strata", connectionId: "strata", label: "Strata", state: server.state, families,
+    version: 1, engineId: "strata", connectionId: "strata", label: "Strata",
+    state: server.state === "not-installed" && managed ? managed.server.state : server.state,
+    ...(version ? { engineVersion: version } : {}),
+    families,
     ...(server.reason ? { reason: server.reason } : {}),
   };
 }
@@ -703,7 +873,7 @@ export interface AutoSetupStep {
   role: "primary" | "backup";
   familyId: string;
   label: string;
-  engine: "avatar-llama" | "llamacpp" | "ollama";
+  engine: "strata" | "avatar-llama" | "llamacpp" | "ollama";
   model: string;
   quantization: string;
   contextTokens: number;
@@ -742,17 +912,34 @@ function autoSetupStep(
   };
 }
 
+/** The best build Avatar's Strata runs on this hardware, as a primary step, or undefined. */
+function strataSetupStep(hardware: LocalHardware): AutoSetupStep | undefined {
+  if (hardware.memoryKind !== "dedicated") return undefined;
+  for (const family of CURATED_MODEL_FAMILIES) {
+    const variant = family.variants.find((item) => item.engine === "strata" && item.strata && !strataGate(item, hardware));
+    if (variant) {
+      return { role: "primary", familyId: family.familyId, label: family.label, engine: "strata", model: variant.model,
+        quantization: variant.quantization, contextTokens: variant.strata!.window, needBytes: AUTO_SETUP_NEED_BYTES[family.familyId] ?? 4 * GIB };
+    }
+  }
+  return undefined;
+}
+
 /**
  * Best available Qwen primary plus smaller Qwen backups for tight GPU memory.
  * Non-Qwen families are never included; install those via chat self-modification.
- * On this computer in the desktop app, Avatar llama.cpp is the default engine for
- * every step; other computers keep Hermes built-in / Ollama.
+ * On this computer in the desktop app, Strata serves the primary where it runs
+ * (`strata`), and Avatar llama.cpp serves the backups and every step elsewhere.
+ * Other computers keep Hermes built-in / Ollama.
  */
-export function planQwenAutoSetup(hardware: LocalHardware, options: { avatarLlama?: boolean } = {}): QwenAutoSetupPlan | undefined {
-  const recommendation = recommendLocalModel(hardware);
-  if (!recommendation) return undefined;
+export function planQwenAutoSetup(hardware: LocalHardware, options: { avatarLlama?: boolean; strata?: boolean } = {}): QwenAutoSetupPlan | undefined {
+  const tier = recommendLocalModel(hardware);
+  if (!tier) return undefined;
   const preferAvatar = options.avatarLlama === true;
-  const primary = autoSetupStep("primary", recommendation.familyId, recommendation.quantization, recommendation.contextTokens, preferAvatar);
+  const strata = options.strata ? strataSetupStep(hardware) : undefined;
+  const recommendation = strata
+    ? { ...tier, familyId: strata.familyId, quantization: strata.quantization, contextTokens: strata.contextTokens } : tier;
+  const primary = strata ?? autoSetupStep("primary", recommendation.familyId, recommendation.quantization, recommendation.contextTokens, preferAvatar);
   if (!primary) return undefined;
   const backupFamilies: Array<{ familyId: string; quantization: string; contextTokens: number }> = [];
   if (recommendation.familyId === "qwen4-35b-a3b") {

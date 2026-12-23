@@ -2,10 +2,9 @@ import { motion, useReducedMotion } from "framer-motion";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   describeQwenAutoSetup,
-  planQwenAutoSetup,
   DEFAULT_MAX_VRAM_PERCENT,
 } from "@assistant/core/harness-fleet";
-import { canRunAvatarLlama } from "../settings/avatarLlamaSetup.js";
+import { managedStrataStatus, planLocalSetup } from "../settings/strataSetup.js";
 import type { DeviceRuntimeSnapshot } from "@assistant/core/browser";
 import type { NativeReplicationStore } from "@assistant/core/conversation";
 import { Button, SettingsRow, StatusText, ToggleField } from "../design/index.js";
@@ -88,15 +87,22 @@ export function OnboardingWalkthrough({
   const [cloudOpen, setCloudOpen] = useState(false);
   const [developerEnabled, setDeveloperEnabled] = useState(false);
 
+  const [strata, setStrata] = useState<{ supported: boolean }>();
+  useEffect(() => {
+    if (!client.local) return;
+    let active = true;
+    void managedStrataStatus().then(status => { if (active) setStrata(status); });
+    return () => { active = false; };
+  }, [client]);
   const plan = useMemo(() => {
     const hardware = runtime?.hardware;
     if (!hardware) return undefined;
-    return planQwenAutoSetup({
+    return planLocalSetup({
       memoryKind: hardware.memoryKind === "dedicated" || hardware.memoryKind === "unified" ? hardware.memoryKind : "host",
       gpuMemoryBytes: hardware.vramBytes ?? 0,
       totalMemoryBytes: hardware.ramBytes ?? 0,
-    }, { avatarLlama: canRunAvatarLlama(client) });
-  }, [runtime?.hardware, client]);
+    }, client, strata);
+  }, [runtime?.hardware, client, strata]);
 
   useEffect(() => {
     setBusy(false);

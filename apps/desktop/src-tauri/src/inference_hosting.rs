@@ -101,7 +101,7 @@ pub async fn proxy(
         return Err("Inference hosting is disabled on this computer.".into());
     }
     gateway
-        .proxy_enrolled_inference(request.method, request.path, request.body, crate::fast_llama::inference_target().await)
+        .proxy_enrolled_inference(request.method, request.path, request.body, crate::strata_engine::managed_inference_target().await)
         .await
 }
 

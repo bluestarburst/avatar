@@ -209,6 +209,30 @@ fn approval_view(request: &ControlRequest) -> Option<ApprovalView> {
             format!("avatar llama remove {model}"),
             vec![row("Model", model.clone())],
         ),
+        ControlRequest::StrataPrepare { request } => (
+            "Download a model to Strata?".to_string(),
+            format!("Installs Strata {} from its official release when needed, then downloads and prepares this model.", crate::strata_engine::CONTROL),
+            "avatar strata prepare".to_string(),
+            vec![row("Model", request["model"].as_str().unwrap_or("?"))],
+        ),
+        ControlRequest::StrataServe { request } => (
+            "Start a model on Strata?".to_string(),
+            "Loads the model on this computer and points Hermes' strata provider at it. Avatar llama.cpp stops first.".to_string(),
+            "avatar strata serve".to_string(),
+            vec![row("Model", request["model"].as_str().unwrap_or("?")), row("Window", request["window"].to_string())],
+        ),
+        ControlRequest::StrataStop => (
+            "Stop Strata?".to_string(),
+            "Unloads its model. Replies that use it fail until it starts again.".to_string(),
+            "avatar strata stop".to_string(),
+            Vec::new(),
+        ),
+        ControlRequest::StrataRemove { model } => (
+            format!("Remove {model} from Strata?"),
+            "Deletes its files from this computer. Strata stops first if it serves this model.".to_string(),
+            format!("avatar strata remove {model}"),
+            vec![row("Model", model.clone())],
+        ),
         ControlRequest::EnginesUpdate { engine, version } => {
             let target = version.clone().unwrap_or_else(|| "the qualified build or newer".into());
             (
@@ -438,6 +462,17 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
         }
         ControlRequest::LlamaStop => Ok(crate::fast_llama::stop(&app).await),
         ControlRequest::LlamaRemove { model } => crate::fast_llama::remove(&app, &model).await,
+        ControlRequest::StrataStatus => crate::strata_engine::status(&app).await,
+        ControlRequest::StrataPrepare { request } => {
+            let request = serde_json::from_value(request).map_err(|e| format!("Invalid Strata request: {e}"))?;
+            crate::strata_engine::prepare(&app, request).await
+        }
+        ControlRequest::StrataServe { request } => {
+            let request = serde_json::from_value(request).map_err(|e| format!("Invalid Strata request: {e}"))?;
+            crate::strata_engine::serve(&app, request).await
+        }
+        ControlRequest::StrataStop => Ok(crate::strata_engine::stop(&app).await),
+        ControlRequest::StrataRemove { model } => crate::strata_engine::remove(&app, &model).await,
         ControlRequest::EnginesUpdate { version, .. } => {
             let mut command = json!({"operation": "local_runtime_update_engine"});
             if let Some(version) = version { command["version"] = json!(version); }
@@ -793,6 +828,10 @@ mod tests {
         r#"{"command":"llama_download","files":[]}"#,
         r#"{"command":"llama_serve","request":{"file":"m.gguf","window":65536}}"#,
         r#"{"command":"llama_stop"}"#,
+        r#"{"command":"strata_prepare","request":{"model":"m"}}"#,
+        r#"{"command":"strata_serve","request":{"model":"m","window":65536}}"#,
+        r#"{"command":"strata_stop"}"#,
+        r#"{"command":"strata_remove","model":"m"}"#,
         r#"{"command":"ui_call","action":"replica.modelConfigs","args":[]}"#,
         r#"{"command":"history_remove","conversation_id":"assistant-companion","message_ids":["m1"]}"#,
     ];
@@ -810,6 +849,7 @@ mod tests {
         r#"{"command":"devices_list"}"#,
         r#"{"command":"engines_status"}"#,
         r#"{"command":"llama_status"}"#,
+        r#"{"command":"strata_status"}"#,
         r#"{"command":"ui_state"}"#,
         r#"{"command":"skills_status"}"#,
         r#"{"command":"ui_actions"}"#,

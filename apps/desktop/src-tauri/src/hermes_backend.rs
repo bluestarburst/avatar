@@ -3533,7 +3533,8 @@ fn management_waits_for_setup(method: &str, path: &str, body: Option<&Value>) ->
                     | "profile_model_status" | "profile_model_configure" | "profile_preferences"
                     | "profile_create" | "profile_save" | "profile_delete"
                     | "bot_chat_history_read" | "local_runtime_status" | "local_runtime_engine_status" | "local_runtime_job" | "local_runtime_auto_plan"
-                    | "strata_status" | "avatar_llama_register")))
+                    | "strata_status" | "avatar_llama_register"
+                    | "local_engines_list" | "local_engine_probe" | "local_engine_register" | "local_engine_remove" | "local_engine_test")))
 }
 
 pub async fn management_request(
@@ -7867,6 +7868,7 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
         name: "assistant-self-config",
         source: ASSISTANT_SELF_CONFIG_SKILL,
         releases: &[
+            ("0.8.0", "b93270626ee0277c096ef8d7afbfd0642e1e7a7eec4b06c4d75af9fb6fd3491d"),
             ("0.7.1", "7ee92d2b8bb26282f7126f612a974a5e96f74f5b9606e2006d92c2d2c5c3c396"),
             ("0.7.0", "aa534303b401a9b79daeb96dc9eb47a177bb9220de83e7ff1f77c841a232425e"),
             ("0.6.0", "a0707b94b4949cc31e3e1f7c237db022a0070e965af8d0f3acb8ae3522329f76"),

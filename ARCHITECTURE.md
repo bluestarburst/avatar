@@ -72,7 +72,9 @@ and updater registration. Official release builds require the production identit
   API-key connections that are not in the desired set are disconnected, and
   unmanaged custom endpoints (agent-written peer tunnels such as Edge0) are
   deleted. Local engines Avatar registers (`ollama`, `strata`, `llamacpp`,
-  paired loopbacks) and OAuth stay out of that prune.
+  `avatar-llama`, paired loopbacks, and user-registered plug-and-play local
+  engines in `runtime/assistant-local-engines.json`) and OAuth stay out of that
+  prune.
   Every `thread:<id>` is a stream.
 - **Device id and writer id.** A device has one permanent id: its OpenRTC
   installation id (`devices.localId()`). Its signing key, pairings, host epoch
@@ -181,7 +183,11 @@ and updater registration. Official release builds require the production identit
   keep their host. `modelConfigId` names a shared model config. The built-in
   configs are `default` ("Default") and `performance` ("Performance").
   Avatar uses Default. Other built-ins and new profiles start on Performance.
-  Desktop startup seeds both configs. Auto setup adds the installed Qwen4
+  The newest write wins on every device, so nothing writes an empty built-in
+  config: a computer that has not synced yet would erase the account's own.
+  Desktop startup starts Performance from the Qwen4 models in Default, and gives
+  a Default saved without entries this computer's best installed model unless
+  this computer uses another one's models (`refillEmptyDefault`). Auto setup adds the installed Qwen4
   35B-A3B artifact to Performance without importing Default's cloud providers.
   Missing specialist configs fail at execution instead of borrowing Default. A
   specialist with no usable config shows a "No model is available" notice with a
@@ -385,10 +391,11 @@ To retire or rename a profile:
   bindings never carry Ollama keys (`hermes_models.py`). Avatar-prefixed model
   tags are hidden from pickers unless a profile still uses one.
 - **Compaction.** When a profile is bound to a model this computer runs (Ollama,
-  llama.cpp or Strata), Avatar sets Hermes'
-  `auxiliary.compression.reasoning_effort` to `none` unless the profile already
-  sets it (`bind_model_settings` in `hermes_models.py`), so a thinking model
-  does not spend minutes on each context compaction.
+  llama.cpp, Avatar llama.cpp, Strata, or any user-registered plug-and-play
+  local engine), Avatar sets Hermes' `auxiliary.compression.reasoning_effort` to
+  `none` unless the profile already sets it (`bind_model_settings` in
+  `hermes_models.py`), so a thinking model does not spend minutes on each
+  context compaction.
 - **Compaction and memory markers.** The bundled conversation plugin registers
   Hermes' `post_compaction` hook and forwards its counts with
   `ctx.emit_to_session` as `plugin.assistant-native-conversation.compaction`.
@@ -491,31 +498,69 @@ To retire or rename a profile:
   GPU → Qwen3.5 4B Q4_K_M; 16 GB GPU → Qwen3.8 27B UD-Q4_K_M with a 4B
   backup; 24 GB GPU or 32–36 GB unified → Qwen4 UD-IQ4_XS with Qwen3.8 and
   4B backups; 48 GB and up → Qwen4 UD-Q4_K_XL at 256K with the same backups.
-  Auto set up on this computer in the desktop app uses Avatar llama.cpp as the
-  default engine for every Qwen step (primary and backups); other computers keep
-  Hermes built-in / Ollama. The Avatar card shows a **Default** badge and
-  editable launch settings per hardware tier (context, KV, draft), persisted
+  Auto set up on this computer in the desktop app serves the primary with
+  **Strata** on a Windows or Linux PC with an NVIDIA GPU: Qwen4 GSQ-RCO
+  IQ3_XXS from 20 GB, Q4_K_S from 30 GB, both at 256K with four slots. Avatar
+  llama.cpp serves the backups, every step on other hardware, and the whole
+  plan when Strata cannot start (`startStrataPrimary`). Other computers keep
+  Hermes built-in / Ollama. The card of the engine that runs the primary shows
+  a **Default** badge. The Avatar llama.cpp card has editable launch settings per hardware tier (context, KV, draft), persisted
   until the person resets them; Load and Auto set up apply
   `avatarServeFromDefault` over the curated serve request.
   Every default uses q8_0 KV and flash attention at 128K unless noted, and
   Qwen4 keeps its engram on the CPU with a two-token MTP draft (Auto). Local
   engines expose **Auto set up** to download that ladder and enable Dynamic
   routing; non-Qwen families stay manual or via Avatar chat self-modification.
-- **Strata.** Strata is an optional external engine: Avatar never installs,
-  bundles or starts it. The `strata_status` models operation
-  (`hermes_models.py`) reads `GET /health` on `127.0.0.1:8080` (or the
-  loopback address Hermes already has for it); a reply with
-  `service: "strata"` and no API key is registered as Hermes' `strata`
-  custom endpoint for each scoped profile through Hermes'
-  `POST /api/providers/custom-endpoints`, never as a default model. A stopped
-  server keeps its entry. The Strata card lists Qwen4 35B-A3B,
-  Qwen3.8-Flash-Next, Ling-3.2-Air and Inkling 2 Mini
-  (`strataEngineSnapshot`): the served family is installed, the rest are run
-  from Strata (it has no public download API), and families the device
-  cannot run are unsupported. When Strata is absent the card reads Not
-  installed and links to Strata's own install. Strata stays experimental and
-  is never picked for chat until it passes the prefix-reuse gate
-  (`docs/local-inference-alternatives/`).
+- **Strata, run by Avatar** (`strata_engine.rs`). Avatar downloads a pinned
+  official Strata Control package, runs Strata's own installer for a catalog
+  build and serves it with Strata's public CLI as an owned child. Everything
+  stays under `<app data>/strata`, apart from any Strata the user has. The
+  installer sizes its defaults by the GPU memory free when it runs, so Avatar
+  passes the window, slots and MTP draft, and sets the memory reserve, served
+  name and sampling in the run config at launch. It also asks for Strata's
+  conversation cache (4 GB of RAM), which Strata otherwise turns off when RAM is
+  short at start, making several clients reread their history. Model files Avatar llama.cpp
+  already has are hard-linked and Strata checks their hashes. Strata also keeps
+  a converted copy of the weights, so Qwen4 takes about 56–67 GB of disk. A build
+  serves under the id Avatar llama.cpp gives the same files, so profiles and
+  enrolled computers keep their selection. Strata and Avatar llama.cpp never
+  hold the GPU together: serving on one stops the other, a model that cannot
+  load in Strata gives the GPU back, and only the last one served resumes at
+  launch. Prepared builds are in the device view, so Model configs can select
+  them, and a route to one loads it (`prepareLocalRoute`).
+- **Strata, run by the user.** Avatar never changes it. The `strata_status` models operation
+  (`hermes_models.py`) reads `GET /health` (and `/status` for engine version and
+  concurrency slots) on `127.0.0.1:8080`, a saved address, or an explicit URL.
+  A reply with `service: "strata"` and no API key is registered as Hermes'
+  `strata` custom endpoint across **all existing profiles** through Hermes'
+  `POST /api/providers/custom-endpoints` with its served `context_length` and
+  `supports_vision`, never as a default model. A stopped server keeps its entry.
+  The Strata card lists Qwen4 35B-A3B, Meta Muse-Glimmer 1.5 30B,
+  DeepSeek-V4.1-Flash, Mistral 5 NemoChonk Nano, Qwen3.8-Flash-Next,
+  Ling-3.2-Air and Inkling 2 Mini (`strataEngineSnapshot`). On Strata v0.2.40+,
+  **Qwen4 35B-A3B** is qualified for multi-profile concurrent Hermes serving
+  (256K context, 4+ slots, ~245 tok/s single / ~146 tok/s 4-profile concurrent
+  on RTX 4090); **Meta Muse-Glimmer 1.5 30B** passes Hermes 1.0.0 and hits
+  99.9% multi-turn KV reuse (262–358 tok/s) at `--parallel 1` (multi-slot
+  `--parallel > 1` lacks persistent per-slot KV caching in `strata-glimmer`
+  0.1.91, and concurrent requests fail until a release has the `BYIELD` fix in
+  Niko1221/Strata#10917, so Auto set up does not pick it); other Strata
+  models remain experimental (`docs/local-models.md`).
+- **Plug-and-play local engines (BYOE).** Users can connect any local or LAN
+  OpenAI-compatible engine (`qwengine`, LM Studio, vLLM, SGLang, external
+  Ollama, custom `llama.cpp`/`ik_llama.cpp`, MLX-LM, API-key-protected Strata,
+  or any custom `/v1` server) from Settings → Computer & runtimes → **Bring your
+  own engine** (`CustomLocalEnginesSection` in `LocalEngineCards.tsx`).
+  `local_engine_probe` inspects `/health`, `/v1/models`, `/props`, and
+  `/api/tags` to discover models, context length, and vision support.
+  `local_engine_register` persists nonsecret metadata in
+  `runtime/assistant-local-engines.json` (mode 0600), stores any optional API
+  key exclusively in Hermes `.env`, and upserts the custom endpoint across all
+  Hermes profiles with `context_length` and `supports_vision` so it appears as
+  a first-class local connection in Model configs and Profiles and is never
+  pruned by `useSharedCloudProviders`. `local_engine_test` runs Hermes' native
+  streaming + tool-calling probe (`probe_model_inference`) against any model on
+  the engine, and `local_engine_remove` removes unused engines cleanly.
 - **Hermes built-in.** Hermes owns its llama.cpp runtime (card title **Hermes
   built-in**, connection name the same): engine install, the catalog and its
   fit math (recommended quant, start window, native context), downloads, and

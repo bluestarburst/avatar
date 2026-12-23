@@ -33,7 +33,7 @@ const GIB: u64 = 1 << 30;
 /// shared memory, where generation slows several times over.
 const MIN_MARGIN_MIB: u64 = 1536;
 /// Hermes' smallest working window.
-const MIN_WINDOW: u32 = 65_536;
+pub(crate) const MIN_WINDOW: u32 = 65_536;
 /// The smallest window fit may choose for a dense model before it moves layers to the CPU.
 const FIT_MIN_WINDOW: u32 = MIN_WINDOW;
 const DEFAULT_PORT: u16 = 18_480;
@@ -174,7 +174,7 @@ pub(crate) async fn install(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     server_binary(&root).ok_or_else(|| "Avatar llama.cpp did not install. Retry setup.".into())
 }
 
-fn unpack(archive: &Path, stage: &Path) -> Result<(), String> {
+pub(crate) fn unpack(archive: &Path, stage: &Path) -> Result<(), String> {
     // Windows ships bsdtar, which reads both the zip and the tar.gz releases.
     let tar = if cfg!(windows) {
         PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32").join("tar.exe")
@@ -183,8 +183,8 @@ fn unpack(archive: &Path, stage: &Path) -> Result<(), String> {
     };
     let status = crate::hidden_process::command(tar).arg("-xf").arg(archive).arg("-C").arg(stage)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()
-        .map_err(|_| "The llama.cpp archive could not be unpacked.")?;
-    if status.success() { Ok(()) } else { Err("The llama.cpp archive could not be unpacked. Retry setup.".into()) }
+        .map_err(|_| "The engine archive could not be unpacked.")?;
+    if status.success() { Ok(()) } else { Err("The engine archive could not be unpacked. Retry setup.".into()) }
 }
 
 /// One model file to fetch from Hugging Face into the engine's model folder.
@@ -347,7 +347,7 @@ pub(crate) struct Sampling {
 impl Eq for Sampling {}
 
 impl Sampling {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         (0.0..=2.0).contains(&self.temperature) && (0.0..=1.0).contains(&self.top_p)
             && self.top_k <= 1000 && (0.0..=1.0).contains(&self.min_p)
     }
@@ -403,13 +403,13 @@ pub(crate) fn launch_args(request: &ServeRequest, models: &Path, window: Option<
 }
 
 /// Free GPU memory to keep: the computer's GPU cap, never under the desktop minimum.
-fn margin_mib(total_bytes: Option<u64>, cap_percent: u8) -> u64 {
+pub(crate) fn margin_mib(total_bytes: Option<u64>, cap_percent: u8) -> u64 {
     let reserved = total_bytes.map(|total| crate::vram_budget::fit_target_mib(crate::vram_budget::reserved_bytes(total, cap_percent))).unwrap_or(0);
     reserved.max(MIN_MARGIN_MIB)
 }
 
 /// The windows to try, largest first, halving down to Hermes' minimum.
-fn window_ladder(target: u32) -> Vec<u32> {
+pub(crate) fn window_ladder(target: u32) -> Vec<u32> {
     let mut ladder = vec![target.max(MIN_WINDOW)];
     while *ladder.last().unwrap() / 2 >= MIN_WINDOW {
         ladder.push(ladder.last().unwrap() / 2);
@@ -418,13 +418,13 @@ fn window_ladder(target: u32) -> Vec<u32> {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-struct Gpu {
-    total_mib: u64,
+pub(crate) struct Gpu {
+    pub(crate) total_mib: u64,
     used_mib: u64,
 }
 
 /// The first NVIDIA GPU's memory, as the driver reports it.
-fn nvidia_memory() -> Option<Gpu> {
+pub(crate) fn nvidia_memory() -> Option<Gpu> {
     let output = crate::hidden_process::command("nvidia-smi").args(["--query-gpu=memory.total,memory.used", "--format=csv,noheader,nounits"])
         .stdin(Stdio::null()).stderr(Stdio::null()).output().ok().filter(|o| o.status.success())?;
     let text = String::from_utf8_lossy(&output.stdout);
@@ -489,24 +489,27 @@ fn remember(app: &tauri::AppHandle, request: Option<&ServeRequest>) {
     }
 }
 
+/// The request this engine serves, or would serve again at launch.
+pub(crate) fn wanted(app: &tauri::AppHandle) -> Option<ServeRequest> {
+    serde_json::from_slice(&fs::read(wanted_path(&root(app).ok()?)).ok()?).ok()
+}
+
 /// Serves the last requested model again after the app starts.
 pub(crate) async fn resume(app: &tauri::AppHandle) {
-    let Ok(root) = root(app) else { return };
-    let Ok(bytes) = fs::read(wanted_path(&root)) else { return };
-    let Ok(request) = serde_json::from_slice::<ServeRequest>(&bytes) else { return };
+    let Some(request) = wanted(app) else { return };
     if let Err(error) = serve(app, request).await {
         eprintln!("[avatar-llama] resume failed: {error}");
     }
 }
 
-fn free_port() -> u16 {
-    if std::net::TcpListener::bind(("127.0.0.1", DEFAULT_PORT)).is_ok() {
-        return DEFAULT_PORT;
+pub(crate) fn free_port(preferred: u16) -> u16 {
+    if std::net::TcpListener::bind(("127.0.0.1", preferred)).is_ok() {
+        return preferred;
     }
-    std::net::TcpListener::bind(("127.0.0.1", 0)).ok().and_then(|l| l.local_addr().ok()).map(|a| a.port()).unwrap_or(DEFAULT_PORT)
+    std::net::TcpListener::bind(("127.0.0.1", 0)).ok().and_then(|l| l.local_addr().ok()).map(|a| a.port()).unwrap_or(preferred)
 }
 
-fn client() -> reqwest::Client {
+pub(crate) fn client() -> reqwest::Client {
     reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(5)).build().expect("http client")
 }
 
@@ -533,7 +536,7 @@ fn tail(path: &Path) -> String {
     lines.into_iter().rev().collect::<Vec<_>>().join("\n")
 }
 
-fn out_of_memory(log: &str) -> bool {
+pub(crate) fn out_of_memory(log: &str) -> bool {
     let log = log.to_ascii_lowercase();
     ["out of memory", "failed to allocate", "unable to allocate", "failed to fit", "cudamalloc failed", "insufficient memory"]
         .iter().any(|needle| log.contains(needle))
@@ -580,7 +583,7 @@ async fn launch(app: &tauri::AppHandle, request: &ServeRequest) -> Result<Runnin
     };
     let last = attempts.len() - 1;
     for (index, (window, kv)) in attempts.into_iter().enumerate() {
-        let port = free_port();
+        let port = free_port(DEFAULT_PORT);
         let free_at_launch_mib = tauri::async_runtime::spawn_blocking(nvidia_memory).await.ok().flatten()
             .map(|g| g.total_mib.saturating_sub(g.used_mib));
         let output = fs::File::create(&log).map_err(|e| e.to_string())?;
@@ -638,7 +641,13 @@ fn stop_child(running: &mut Running) {
 }
 
 /// Serves `request`, reusing the running server when it already serves it.
+/// Strata stops first: one engine holds the GPU at a time.
 pub(crate) async fn serve(app: &tauri::AppHandle, request: ServeRequest) -> Result<Value, String> {
+    let _switch = crate::strata_engine::SWITCH.lock().await;
+    if !valid_name(&request.file) || !models_dir(&root(app)?).join(&request.file).is_file() {
+        return Err("This model is not downloaded to Avatar llama.cpp yet.".into());
+    }
+    crate::strata_engine::stop(app).await;
     let mut slot = RUNNING.lock().await;
     if let Some(running) = slot.as_mut() {
         let alive = running.child.try_wait().ok().flatten().is_none();

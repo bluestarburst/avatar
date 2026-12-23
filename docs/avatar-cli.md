@@ -64,6 +64,12 @@ Build with `cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --bin 
     it pins the qualified build unless Hermes already pins a newer one;
     versions older than b12969 are refused. Follow the returned `jobId` with
     `engines status`. Refused while Hermes is working.
+  - `strata status`: Avatar's own Strata, its prepared models and its server.
+  - `strata prepare <json|->`, `strata serve <json|->`, `strata stop`,
+    `strata remove <model>` (agents: need approval): install and prepare a
+    build, load it, unload it, or delete it. The request is `{model, family,
+    build, window, parallel, diskBytes}` from the shared model catalog. Serving
+    here stops Avatar llama.cpp, and `llama serve` stops Strata.
 - **Trusted model pull & isolated smoke test**:
   - `models pull <ref>` (agents: needs approval): accepts only Ollama library
     references (`[namespace/]name[:tag]`) or Hugging Face GGUF references
@@ -178,6 +184,7 @@ profiles it touches.
 - Needs approval: `models pull`, `config apply`, `config snapshot restore`,
   `model-configs put|remove`, `profiles put|remove`, `ollama residency set`,
   `devices revoke|restore`, `engines update`, `skills reset`, `ui call`,
+  `strata prepare|serve|stop|remove`,
   `launch-at-login on|off`.
 - Free: every command that only reads (including `skills status`,
   `ui state` and `ui actions`), plus `models test`,

@@ -95,6 +95,21 @@ pub enum ControlRequest {
     LlamaRemove {
         model: String,
     },
+    /// Strata as Avatar runs it: its version, models and server.
+    StrataStatus,
+    /// Installs Strata when needed and prepares a catalog build, as `{model, family, build, window, parallel, diskBytes, sampling?, reuse?}`.
+    StrataPrepare {
+        request: Value,
+    },
+    /// Serves a prepared build; takes the same request.
+    StrataServe {
+        request: Value,
+    },
+    StrataStop,
+    /// Deletes a prepared model.
+    StrataRemove {
+        model: String,
+    },
     /// Re-pins and installs a local engine build through Hermes. Only `llamacpp` today.
     EnginesUpdate {
         engine: String,
