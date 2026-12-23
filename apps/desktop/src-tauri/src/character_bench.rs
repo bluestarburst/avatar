@@ -18,6 +18,7 @@ fn activity(folder: &Path) -> Activity {
         started_ms: time("startedMs"),
         last_interaction_ms: time("lastInteractionMs"),
         priority_until_ms: time("priorityUntilMs"),
+        computer: crate::avatar_activity::Computer { last_input_ms: time("computerInputMs"), full_screen: false },
         claim: stored["claim"].as_object().map(|claim| Claim {
             run_id: claim["runId"].as_str().unwrap_or_default().into(),
             profile: claim["profile"].as_str().unwrap_or_default().into(),
@@ -30,7 +31,7 @@ fn activity(folder: &Path) -> Activity {
 fn keep(folder: &Path, activity: &Activity) -> Result<(), String> {
     let claim = activity.claim.as_ref().map(|c| json!({ "runId": c.run_id, "profile": c.profile, "untilMs": c.until_ms }));
     let stored = json!({ "startedMs": activity.started_ms, "lastInteractionMs": activity.last_interaction_ms,
-        "priorityUntilMs": activity.priority_until_ms, "claim": claim });
+        "priorityUntilMs": activity.priority_until_ms, "computerInputMs": activity.computer.last_input_ms, "claim": claim });
     fs::write(folder.join("activity.json"), stored.to_string()).map_err(|e| e.to_string())
 }
 
@@ -76,6 +77,12 @@ pub fn run(folder: &Path, args: &[&str], now: u64) -> Result<Value, String> {
             let claim = activity.interact("bench", now);
             keep(folder, &activity)?;
             Ok(json!({ "cancel": claim.map(|c| c.profile) }))
+        }
+        // The person used another app, which only the operating system sees.
+        ["person", "elsewhere"] => {
+            activity.computer.last_input_ms = now;
+            keep(folder, &activity)?;
+            Ok(json!({ "cancel": activity.claim.map(|c| c.profile) }))
         }
         ["mind"] => Ok(load_from(&folder.join(FILE)).public(now)),
         ["mind", "context"] => Ok(json!({ "context": load_from(&folder.join(FILE)).context(now) })),

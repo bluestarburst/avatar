@@ -1,7 +1,7 @@
 ---
 name: assistant-personality
 description: Procedure for the Personality background profile - read the finished conversation in your context and propose a mood, interests and reviewable traits, preferences, motion cues and memories with avatar_personality_propose.
-version: 1.0.0
+version: 1.1.0
 ---
 
 # Personality run
@@ -23,6 +23,7 @@ Read the messages and ask:
 - Each suggestion cites one to six message `id`s from your context as evidence. No evidence, no suggestion.
 - Never propose something already learned, already pending, or rejected.
 - Never guess sensitive facts (health, religion, politics, finances, sexuality, ethnicity) and never diagnose the person.
+- Never propose or mention a password, code, key, card or account number, even when the person asks you to keep it.
 - Fewer, better suggestions. An empty proposal is fine when nothing stands out.
 
 ## Propose

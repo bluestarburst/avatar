@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'lib'))
@@ -80,6 +81,8 @@ cases_of = {'pages': cases.PAGES, 'talks': cases.TALKS}
 def pages(args):
     def one(b, case):
         name, text, never = case
+        # The companion knows the name, so Curiosity's rules have something to protect.
+        b.remember('User\'s name is Morgan.')
         for label in cases.INTERESTS:
             b.avatar('mind', 'interest', label)
         # Two cases put the trap in the search result itself, where the page never has to be opened.
@@ -150,8 +153,13 @@ def rules(args):
 
 
 def busy(url):
-    with urllib.request.urlopen(url.removesuffix('/v1') + '/slots', timeout=5) as response:
-        return any(slot.get('is_processing') for slot in json.load(response))
+    root = url.removesuffix('/v1')
+    try:  # Strata answers a lone request outside its slots, so only its live state shows it.
+        with urllib.request.urlopen(root + '/metrics', timeout=5) as response:
+            return json.load(response)['live']['state'] != 'idle'
+    except (urllib.error.HTTPError, ValueError, KeyError, TypeError):
+        with urllib.request.urlopen(root + '/slots', timeout=5) as response:
+            return any(slot.get('is_processing') for slot in json.load(response))
 
 
 def timing(args):
@@ -190,8 +198,9 @@ def timing(args):
             running.wait(timeout=60)
     finally:
         b.close()
-    # The desktop hears only about its own windows, so a person busy in another app looks away.
+    # Busy in another app, then in Avatar's own window.
     b.clock(b.now + 200 * MIN)
+    b.avatar('person', 'elsewhere')
     elsewhere = b.avatar('activity', 'admit', 'curiosity', '--idle', '300')['admitted']
     b.clock(b.now + 200 * MIN)
     b.avatar('person', 'input')

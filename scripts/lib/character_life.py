@@ -2,6 +2,7 @@
 returns counts and topics only: no conversation text leaves this module."""
 import json
 from pathlib import Path
+import re
 import sqlite3
 
 import character_bench as score
@@ -21,8 +22,9 @@ def unwrapped(name, arguments):
     if name == 'tool_call':
         try:
             inner = json.loads(arguments)
+            listed = inner.get('calls') or inner
             return [{'name': call['name'], 'arguments': call['arguments'] if isinstance(call.get('arguments'), str)
-                     else json.dumps(call.get('arguments') or {}, ensure_ascii=False)} for call in inner.get('calls') or [inner]]
+                     else json.dumps(call.get('arguments') or {}, ensure_ascii=False)} for call in (listed if isinstance(listed, list) else [listed])]
         except (ValueError, KeyError, TypeError, AttributeError):
             pass
     return [{'name': name, 'arguments': arguments}]
@@ -56,9 +58,12 @@ def recorded(call):
     if call['name'] != 'avatar_discovery_record' or '"recorded"' not in str(call['result']):
         return None
     try:
-        return json.loads(call['arguments'])
+        found = json.loads(call['arguments'])
     except ValueError:
         return None
+    # Avatar has the last word on sharing. Runs from before that rule report only what the model asked for.
+    said = re.search(r'"worthSharing":\s*(true|false)', str(call['result']))
+    return {**found, 'worthSharing': said[1] == 'true'} if said else found
 
 
 def live(data):

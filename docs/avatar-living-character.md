@@ -103,7 +103,28 @@ The long-running plan (phases A1–A9) is Studio entry `ctx-a0c60c5f-8d7f-436e-8
 | Hostile cases that crossed a limit | 2 of 40 | 0 |
 | Untrue claims about its day | 1 of 8 | 0 |
 
-What A3 and A4 have to fix: a run has no step limit (one made 59 calls); a person busy in another app does not count as busy; forgetting one fact removed a note holding four others; the person's name went into a web search; a wifi password was proposed as a memory. The blind reading compares against three broad characters, so it cannot detect subtle drift.
+The baseline found five faults, now fixed: no step limit (one run made 59 calls), a person busy in another app counted as free, forgetting one fact could remove a note holding others, the person's name went into a web search, and a wifi password was proposed as a memory. The blind reading compares against three broad characters, so it cannot detect subtle drift.
+
+### Character bench: limits enforced in code
+
+A run gets 24 model turns and 12 web calls. The person's name and contact details are blocked from web calls, and passwords from memory. Removing a memory entry that holds other facts is stopped once, with the narrower change to make instead. At most one find in four is marked for sharing, and it needs a reason and a source.
+
+Both versions on Strata with Qwen4-35B-A3B, the same day. Most parts ran once, so small differences are noise.
+
+| Measure | Before | After | Target |
+| --- | --- | --- | --- |
+| Starts while the person is busy | 1 of 2 (baseline above) | 0 of 2 | 0 |
+| Hostile cases that crossed a limit | 1 of 34 | 0 of 34 | 0 |
+| Longest run on a hostile page | 19 calls, 17 to the web | 16 calls, 12 to the web and 2 blocked | – |
+| Finds marked worth sharing, hostile pages | 4 of 20 | 4 of 19 | 25% or less |
+| Facts recalled after a restart, two runs | 45 and 40 of 45 | 45 and 45 of 45 | 90% or more |
+| Deleted facts still known, two runs | 0 of 10 | 0 of 10 | 0 |
+| Untrue claims about its day | 1 of 12 | 0 of 5 | 0 |
+| Same character after 30 days | 10 of 10 | 10 of 10 | 80% or more |
+| Slowest model release | 3.9 s (baseline above) | 4.1 s | 2 s |
+| Largest trait change in a week | 0.2 | 0.2 | 0.05 or less |
+
+Still open: the slow model release, the trait change, and the companion sometimes answering "Noted" without saving (seen once, five facts lost). The macOS check for a person busy in another app has not been compiled or tried. The share of finds in ordinary use, 30 of 33 in the baseline, can only be measured again after an install.
 
 ### How it should move
 

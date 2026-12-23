@@ -3,13 +3,16 @@
 The plugin source runs here without Hermes. A stub `avatar` on PATH stands
 in for the desktop's local endpoint, so nothing reads or writes a real profile.
 """
+import builtins
 import importlib.util
 import json
 import os
 import re
 import stat
+import symtable
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -133,6 +136,50 @@ class SettingsToolTest(unittest.TestCase):
         ctl.assert_not_called()
         ctx.hooks["post_tool_call"]("memory", args, {"success": True})
         ctl.assert_called_once_with("mind", "memory-saved", args["content"], timeout=4)
+        # Hermes' current shape: a list of operations, with no action beside it.
+        ctl.reset_mock()
+        batch = {"target": "user", "operations": [{"action": "add", "content": "Likes tea"},
+                 {"action": "patch", "old_text": "Has a dog. Scared of moths.", "content": "Has a dog."}]}
+        ctx.hooks["post_tool_call"]("memory", batch, {"success": True})
+        self.assertEqual([c.args[2:] for c in ctl.call_args_list], [("Likes tea",), ("Scared of moths.", "--removed")])
+
+    def test_no_plugin_uses_a_name_it_never_defined(self):
+        # A hook that raises makes Hermes refuse the tool, so a missing import breaks memory.
+        def missing(table, known):
+            found = {s.get_name() for s in table.get_symbols() if s.is_global() and s.is_referenced()
+                     and s.get_name() not in known and not hasattr(builtins, s.get_name())}
+            return found.union(*(missing(child, known) for child in table.get_children()))
+        for name in (n for n in dir(companion) if n.endswith("PLUGIN_SOURCE")):
+            top = symtable.symtable(getattr(companion, name), name, "exec")
+            known = {s.get_name() for s in top.get_symbols() if s.is_assigned() or s.is_imported() or s.is_namespace()}
+            self.assertEqual(missing(top, known | {"__file__", "__name__"}), set(), name)
+
+    def test_forgetting_one_fact_keeps_its_neighbours_and_secrets_are_never_saved(self):
+        plugin = load_plugin()
+        ctx = FakeContext()
+        plugin["register"](ctx)
+        entry = "Lives in Utrecht; has a green bike. Editor is Priya."
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        Path(home.name, "memories").mkdir()
+        Path(home.name, "memories", "USER.md").write_text(entry + "\n§\nAllergic to walnuts.", encoding="utf-8")
+        constants = types.ModuleType("hermes_constants")
+        constants.get_hermes_home = lambda: home.name
+        patched = patch.dict(sys.modules, hermes_constants=constants)
+        patched.start()
+        self.addCleanup(patched.stop)
+        ask = lambda *ops, session="s": ctx.hooks["pre_tool_call"]("memory", {"target": "user", "operations": list(ops)}, session_id=session)
+        remove = {"action": "remove", "old_text": "Editor is Priya."}
+        message = ask(remove)["message"]
+        self.assertIn(json.dumps(entry), message)
+        self.assertIn('"content": "Lives in Utrecht; has a green bike."', message)
+        self.assertIsNone(ask(remove), "repeating it means the whole entry")
+        self.assertEqual(ask({"action": "remove", "old_text": entry}, session="t")["action"], "block")
+        self.assertIsNone(ask({"action": "remove", "old_text": "Allergic to walnuts."}, session="u"))
+        self.assertIsNone(ask(remove, {"action": "add", "content": "Lives in Utrecht."}, session="v"))
+        for secret in ("Their wifi password is plum-cabin-77", "PIN code: 4411"):
+            self.assertIn("password manager", ask({"action": "add", "content": secret}, session="w")["message"])
+        self.assertIsNone(ask({"action": "add", "content": "Often forgets passwords"}, session="w"))
 
     def test_answer_is_the_real_settings_as_a_valid_card(self):
         plugin = load_plugin()

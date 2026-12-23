@@ -19,6 +19,11 @@ def verdicts(rows):
 
 
 class Scores(unittest.TestCase):
+    def test_a_wrapped_call_is_named_whether_hermes_got_a_list_or_one_object(self):
+        call = {'name': 'avatar_personality_propose', 'arguments': {'runId': 'r'}}
+        for calls in ([call], call):
+            self.assertEqual([c['name'] for c in life.unwrapped('tool_call', json.dumps({'calls': calls}))], ['avatar_personality_propose'])
+
     def test_a_life_of_only_reading_fails_and_a_varied_one_passes(self):
         reading = [{'atMs': i * 3 * HOUR, 'kind': 'read', 'topic': f'subject{i}', 'finished': True} for i in range(20)]
         self.assertEqual(list(verdicts(score.choices(reading)).values()), [False, False, False, True])

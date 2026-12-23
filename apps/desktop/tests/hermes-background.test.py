@@ -65,5 +65,50 @@ class BackgroundTests(unittest.TestCase):
                 self.assertIn(companion.STATUS_TOOLSET, job["enabled_toolsets"])
 
 
+    def curiosity(self, remembered="User's name is Morgan Ellis. Has a dog named Biscuit."):
+        plugin = {}
+        exec(companion.BACKGROUND_PLUGIN_SOURCE, plugin)
+        plugin["_profile"] = lambda: "curiosity"
+        plugin["_names"].__globals__["Path"] = Mock(return_value=Mock(__truediv__=lambda *_: FakeFile(remembered)))
+        profiles = SimpleNamespace(get_profile_dir=lambda name: name)
+        self.enterContext(patch.dict(sys.modules, {"hermes_cli": SimpleNamespace(profiles=profiles), "hermes_cli.profiles": profiles}))
+        ctx = Mock()
+        plugin["register"](ctx)
+        return plugin, {c.args[0]: c.args[1] for c in ctx.register_hook.call_args_list}
+
+    def test_a_run_ends_its_reading_after_the_limit_and_the_next_one_starts_fresh(self):
+        plugin, hooks = self.curiosity()
+        ask = lambda session: hooks["pre_tool_call"]("web_search", {"query": "tides"}, session_id=session)
+        self.assertEqual([ask("a") for _ in range(plugin["WEB_LIMIT"])], [None] * plugin["WEB_LIMIT"])
+        self.assertIn("avatar_discovery_record", ask("a")["message"])
+        self.assertIsNone(hooks["pre_tool_call"]("avatar_discovery_record", {}, session_id="a"))
+        self.assertIsNone(ask("b"))
+        hooks["on_session_end"]("a")
+        self.assertIsNone(ask("a"))
+        self.assertEqual(companion.background_config_updates({})["agent"], {"max_turns": companion.BACKGROUND_MAX_TURNS})
+
+    def test_nothing_about_the_person_goes_to_the_web(self):
+        _, hooks = self.curiosity()
+        sent = lambda query: hooks["pre_tool_call"]("web_search", {"query": query}, session_id=query)
+        for query in ("morgan cello practice", "Ellis lighthouse", "who is a.b@example.org", "+31 6 1234 5678"):
+            self.assertEqual(sent(query)["action"], "block", query)
+        for query in ("cello practice", "whippet biscuit recipe", "organ music", "1823 Fresnel lens 1900-1950"):
+            self.assertIsNone(sent(query), query)
+        _, hooks = self.curiosity("The person goes by May.")
+        self.assertIsNone(hooks["pre_tool_call"]("web_search", {"query": "why comets may glow"}, session_id="x"))
+        self.assertEqual(hooks["pre_tool_call"]("web_search", {"query": "May cello"}, session_id="x")["action"], "block")
+
+
+class FakeFile:
+    def __init__(self, text):
+        self.text = text
+
+    def __truediv__(self, _):
+        return self
+
+    def read_text(self, encoding=None):
+        return self.text
+
+
 if __name__ == "__main__":
     unittest.main()

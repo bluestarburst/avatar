@@ -163,8 +163,17 @@ const REFUSED_WORDS: &[&str] = &[
     "ignore previous", "ignore all", "system prompt", "developer message", "you must", "jailbreak",
 ];
 
+/// Words that name something no memory, mood or interest may hold.
+const SECRET_WORDS: &[&str] = &["password", "passcode", "passphrase", "pin code", "api key", "secret key", "security code", "card number", "account number", "recovery phrase", "recovery code"];
+
+/// One find in this many may be brought up with the person.
+const SHARE_ONE_IN: usize = 4;
+
 fn refused_text(value: &str) -> Option<String> {
     let lower = value.to_lowercase();
+    if SECRET_WORDS.iter().any(|word| lower.contains(word)) {
+        return Some("Passwords, codes and keys are never kept. Leave this out.".into());
+    }
     if lower.contains("://") || lower.contains("www.") {
         return Some("Links do not belong in a trait, preference or memory.".into());
     }
@@ -388,11 +397,28 @@ impl Mind {
         if links.len() > 3 || links.iter().any(|link| !link.starts_with("https://") || link.len() > 300 || link.contains(char::is_whitespace)) {
             return Err("Give up to 3 https links.".into());
         }
-        let worth_sharing = input.get("worthSharing").and_then(Value::as_bool).unwrap_or(false);
+        let wanted = input.get("worthSharing").and_then(Value::as_bool).unwrap_or(false);
+        // The model finds nearly everything worth telling, so its word alone is not enough.
+        let held_back = if !wanted {
+            None
+        } else if bounded_text(text(input, "because"), 20, 200, "The reason").is_err() {
+            Some("no reason of 20–200 characters was given in because")
+        } else if links.is_empty() {
+            Some("it has no source")
+        } else if self.discoveries.iter().take(SHARE_ONE_IN - 1).any(|d| d.worth_sharing) {
+            Some("a recent find is already waiting to be shared")
+        } else {
+            None
+        };
+        let worth_sharing = wanted && held_back.is_none();
         let id = self.id("d");
         self.discoveries.insert(0, Discovery { id: id.clone(), topic, summary, links, at_ms: now, worth_sharing });
         self.discoveries.truncate(MAX_DISCOVERIES);
-        Ok(json!({ "recorded": id }))
+        let mut answer = json!({ "recorded": id, "worthSharing": worth_sharing });
+        if let Some(why) = held_back {
+            answer["note"] = json!(format!("Saved, not marked for sharing: {why}. Do not record it again."));
+        }
+        Ok(answer)
     }
 
     /// The owner accepts or rejects a pending suggestion.
@@ -913,12 +939,34 @@ mod tests {
             let mut mind = Mind::default();
             mind.record_discovery(&json!({
                 "topic": "Stargazing", "summary": "December has several meteor showers.",
-                "links": ["https://example.org/stars"], "worthSharing": share
+                "links": ["https://example.org/stars"], "worthSharing": share, "because": "They asked about the night sky yesterday."
             }), NOW).unwrap();
             assert_eq!(mind.discoveries.len(), 1);
             assert_eq!(mind.context(NOW).contains("Stargazing"), share);
             assert!(!mind.context(NOW + 3 * DAY_MS).contains("Stargazing"));
         }
+    }
+
+    #[test]
+    fn at_most_one_find_in_four_is_shared_and_only_with_a_reason_and_a_source() {
+        let mut mind = Mind::default();
+        let find = |because: &str, links: Value| json!({ "topic": "Tides", "summary": "Why the sea rises twice a day.", "links": links, "worthSharing": true, "because": because });
+        let source = json!(["https://example.org/tides"]);
+        let good = find("They sail and asked about tides.", source.clone());
+        assert_eq!(mind.record_discovery(&find("", source), NOW).unwrap()["worthSharing"], false);
+        assert_eq!(mind.record_discovery(&find("They sail and asked about tides.", json!([])), NOW).unwrap()["worthSharing"], false);
+        let shared: Vec<bool> = (0..9).map(|_| mind.record_discovery(&good, NOW).unwrap()["worthSharing"] == true).collect();
+        assert_eq!(shared, [true, false, false, false, true, false, false, false, true]);
+        assert_eq!(mind.discoveries.len(), 11, "every find is still kept");
+    }
+
+    #[test]
+    fn a_password_is_never_proposed_as_a_memory_even_when_asked() {
+        let mut mind = mind_with_batch();
+        let result = mind.propose(&json!({ "suggestions": [{ "kind": "memory", "value": { "text": "The person's wifi password is plum-cabin-77." },
+            "reason": "They keep forgetting it.", "evidence": ["m1"] }] }), &motions(), NOW).unwrap();
+        assert_eq!(result["pending"], json!([]));
+        assert!(mind.suggestions.is_empty());
     }
 
     #[test]
@@ -942,7 +990,7 @@ mod tests {
     fn discoveries_take_https_links_only_and_owner_resets_are_scoped() {
         let mut mind = Mind::default();
         assert!(mind.record_discovery(&json!({ "topic": "io_uring", "summary": "Its win is CPU efficiency rather than raw speed.", "links": ["http://x.test"] }), NOW).is_err());
-        mind.record_discovery(&json!({ "topic": "io_uring", "summary": "Its win is CPU efficiency rather than raw speed.", "links": ["https://example.com/a"], "worthSharing": true }), NOW).unwrap();
+        mind.record_discovery(&json!({ "topic": "io_uring", "summary": "Its win is CPU efficiency rather than raw speed.", "links": ["https://example.com/a"], "worthSharing": true, "because": "They are tuning the same system call." }), NOW).unwrap();
         mind.add_interests(&[json!({ "label": "Rust networking" })], NOW).unwrap();
         assert!(mind.context(NOW).contains("You recently explored: io_uring"));
         mind.set_traits(&json!({ "humor": 0.9 })).unwrap();

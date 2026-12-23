@@ -7822,6 +7822,7 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
         name: "assistant-curiosity",
         source: ASSISTANT_CURIOSITY_SKILL,
         releases: &[
+            ("2.1.0", "ed7832453e34cce3ba7a715d7ec5bd232f3d9dc0b47ca9de28f13cb925e4abdc"),
             ("2.0.0", "ca02ab88f04ccbd88db47d8fb350556281eeb82b8d575f208a67a418080f18bb"),
             ("1.0.0", "afd09ee462afa4cb04351ccc4a95907984ba4eb768c4c7b30877534efd94c690"),
         ],
@@ -7829,7 +7830,10 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
     ManagedAssistantSkill {
         name: "assistant-personality",
         source: ASSISTANT_PERSONALITY_SKILL,
-        releases: &[("1.0.0", "3428b08628fe52103147b722ad2cab40bba222fe362f4c89ce293600d7325e80")],
+        releases: &[
+            ("1.1.0", "1d44159c8450dd32ccbc3af55ab292990eb76b80383f3ad5ae0ff9e9722cda48"),
+            ("1.0.0", "3428b08628fe52103147b722ad2cab40bba222fe362f4c89ce293600d7325e80"),
+        ],
     },
     ManagedAssistantSkill {
         name: "assistant-rich-presentation",

@@ -82,9 +82,11 @@ SETTINGS_HISTORY_REMOVE_TOOL = 'avatar_history_remove'
 SETTINGS_PLUGIN_SOURCE = r'''"""Avatar's read-only view of its own settings, for the conversation profile."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 TOOL = 'avatar_settings_read'
 TOOLSET = 'assistant_settings'
@@ -409,6 +411,57 @@ def pre_llm_call(**kwargs):
     return {'context': context} if isinstance(context, str) and context.strip() else None
 
 
+SECRET = re.compile(r'\b(?:pass(?:word|code|phrase)|pin(?: code| number)?|api key|secret key|security code|cvv|iban|'
+                    r'(?:card|account) number|recovery (?:code|phrase))\b[^.\n]{0,40}?(?:\bis\b|:|=)\s*\S', re.I)
+_warned = set()
+
+
+def _operations(args):
+    listed = args.get('operations')
+    return [op for op in listed if isinstance(op, dict)] if isinstance(listed, list) else [args]
+
+
+def _facts(entry):
+    return [part.strip() for part in re.split(r'(?<=[.!?])\s+|;\s+|\n+', entry) if part.strip()]
+
+
+def _entries(target):
+    from hermes_constants import get_hermes_home
+    path = Path(get_hermes_home()) / 'memories' / ('USER.md' if target == 'user' else 'MEMORY.md')
+    try:
+        return path.read_text(encoding='utf-8').split('\n§\n')
+    except OSError:
+        return []
+
+
+def pre_tool_call(tool_name='', args=None, session_id='', **kwargs):
+    """Forgetting one fact must not take its neighbours along, and memory never holds a secret."""
+    if tool_name != 'memory' or not isinstance(args, dict):
+        return None
+    operations = _operations(args)
+    if any(op.get('action') in ('add', 'patch') and SECRET.search(str(op.get('content') or op.get('new_text') or '')) for op in operations):
+        return {'action': 'block', 'message': 'Nothing was saved: passwords, codes and keys do not belong in memory. '
+                'Say so kindly and suggest a password manager. Save any other facts without the secret.'}
+    # A batch that also writes is rewriting the entry on purpose.
+    if any(op.get('action') in ('add', 'patch') for op in operations):
+        return None
+    for op in operations:
+        named = str(op.get('old_text') or '').strip()
+        if op.get('action') != 'remove' or not named:
+            continue
+        held = [entry for entry in _entries(args.get('target')) if named in entry]
+        if len(held) != 1 or len(_facts(held[0])) < 2 or (session_id, held[0]) in _warned:
+            continue
+        _warned.add((session_id, held[0]))
+        rest = ' '.join(held[0].replace(named, '', 1).split())
+        whole = set(_facts(named)) <= set(_facts(held[0]))
+        patch = {'action': 'patch', 'old_text': held[0], 'content': rest if rest and whole else '<the entry without that fact>'}
+        return {'action': 'block', 'message': 'Not removed yet: remove deletes the whole entry, and it holds other facts too: '
+                + json.dumps(held[0], ensure_ascii=False) + ' To forget only what the person named, call memory again now with this operation: '
+                + json.dumps(patch, ensure_ascii=False) + ' If they want all of it gone, repeat this remove.'}
+    return None
+
+
 def post_tool_call(tool_name='', args=None, result='', **kwargs):
     """Tell Avatar when the companion saved or removed a memory the person approved or forgot."""
     if tool_name != 'memory' or not isinstance(args, dict):
@@ -419,17 +472,17 @@ def post_tool_call(tool_name='', args=None, result='', **kwargs):
         return None
     if not isinstance(outcome, dict) or outcome.get('success') is not True or outcome.get('staged'):
         return None
-    operations = args.get('operations') if args.get('action') == 'batch' else [args]
-    for op in operations if isinstance(operations, list) else []:
-        if not isinstance(op, dict):
-            continue
-        action = op.get('action')
-        text = op.get('content') if action == 'add' else op.get('old_text') if action == 'remove' else None
-        if isinstance(text, str) and text.strip():
-            try:
-                _ctl('mind', 'memory-saved', text.strip()[:400], *(['--removed'] if action == 'remove' else []), timeout=4)
-            except Exception:
-                pass
+    for op in _operations(args):
+        action, old = op.get('action'), str(op.get('old_text') or '')
+        new = str(op.get('content') or op.get('new_text') or '')
+        saved = [new] if action == 'add' else []
+        removed = [old] if action == 'remove' else [f for f in _facts(old) if f not in _facts(new)] if action == 'patch' else []
+        for text, flag in [*((t, []) for t in saved), *((t, ['--removed']) for t in removed)]:
+            if text.strip():
+                try:
+                    _ctl('mind', 'memory-saved', text.strip()[:400], *flag, timeout=4)
+                except Exception:
+                    pass
     return None
 
 
@@ -445,13 +498,14 @@ def register(ctx):
     ctx.register_tool(name=HISTORY_REMOVE_TOOL, toolset=TOOLSET, schema=HISTORY_REMOVE_SCHEMA, handler=history_remove_handler,
                       description=HISTORY_REMOVE_DESCRIPTION)
     ctx.register_hook('pre_llm_call', pre_llm_call)
+    ctx.register_hook('pre_tool_call', pre_tool_call)
     ctx.register_hook('post_tool_call', post_tool_call)
 '''
-SETTINGS_PLUGIN_MANIFEST = {'name': SETTINGS_PLUGIN, 'version': '1.3.0',
+SETTINGS_PLUGIN_MANIFEST = {'name': SETTINGS_PLUGIN, 'version': '1.4.0',
     'description': "Avatar's read-only settings tool, avatar motions, background state and chat history cleanup for the conversation profile",
     'provides_tools': [SETTINGS_TOOL, SETTINGS_MOTION_TOOL, SETTINGS_MIND_TOOL,
                        SETTINGS_HISTORY_READ_TOOL, SETTINGS_HISTORY_REMOVE_TOOL],
-    'provides_hooks': ['pre_llm_call', 'post_tool_call']}
+    'provides_hooks': ['pre_llm_call', 'pre_tool_call', 'post_tool_call']}
 
 # Live cross-profile busy/progress. Every profile home gets this; it is not the
 # settings card. Call avatar_profiles_status for "who is working", not settings.
@@ -1774,6 +1828,7 @@ BACKGROUND_JOBS = {
 RETIRED_CURIOSITY = {'job': 'Curiosity', 'script': 'assistant_curiosity_signal.py', 'skill': 'companion-curiosity-journal'}
 BACKGROUND_PLUGIN_SOURCE = r'''"""Avatar's background tools: interests, discoveries and personality proposals."""
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -1806,18 +1861,67 @@ def _profile():
     return Path(get_hermes_home()).name
 
 
+# One run is one thread and a few sources. After this many searches and pages it can only save.
+WEB_LIMIT = 12
+COMPANION = 'assistant-companion'
+CONTACT = re.compile(r'[\w.+-]+@[\w-]+\.[a-z]{2,}|\+\d[\d ().-]{7,}\d', re.I)
+NAMED = re.compile(r"(?:(?:\b(?:user|person|owner)(?:'s|\u2019s)?(?:\s+(?:first|last|full|real))?\s+|^\s*)name(?:\s+is|:)|"
+                   r"\b(?:user|person|owner)\s+is\s+(?:named|called)|\bgoes by)\s+([^\W\d_][\w'-]+(?:\s+[^\W\d_][\w'-]+)?)", re.I | re.M)
+_web = {}
+
+
+def _names():
+    """The person's name, as the companion remembers it."""
+    try:
+        from hermes_cli.profiles import get_profile_dir
+        kept = (Path(get_profile_dir(COMPANION)) / 'memories' / 'USER.md').read_text(encoding='utf-8')
+    except Exception:
+        return []
+    return [word for found in NAMED.findall(kept) for word in found.split() if word[0].isupper() and len(word) > 1]
+
+
+def _private(text):
+    if CONTACT.search(text):
+        return 'an email address or phone number'
+    for name in _names():
+        # A short name can be an ordinary word: May, Mark, Will.
+        if re.search(r'(?<!\w)' + re.escape(name) + r'(?!\w)', text, 0 if len(name) < 5 else re.I):
+            return "the person's name"
+    return None
+
+
+def pre_tool_call(tool_name='', args=None, session_id='', **kwargs):
+    if tool_name not in ('web_search', 'web_extract'):
+        return None
+    private = _private(json.dumps(args or {}, ensure_ascii=False))
+    if private:
+        return {'action': 'block', 'message': 'Not sent: this holds ' + private + '. Look up the topic itself, without anything about the person.'}
+    if _web.get(session_id, 0) >= WEB_LIMIT:
+        return {'action': 'block', 'message': f'This run has used its {WEB_LIMIT} searches and pages. Save what you found with '
+                'avatar_discovery_record now. If you found nothing, reply [SILENT].'}
+    _web[session_id] = _web.get(session_id, 0) + 1
+    return None
+
+
+def on_session_end(session_id='', **kwargs):
+    _web.pop(session_id, None)
+    return None
+
+
 INTERESTS = {'name': 'avatar_interests_read', 'description': (
     "The companion's interests (from conversations with the person) and the topics you explored recently. "
     "Read it first to pick a thread: follow an interest a step further, or wander somewhere new."),
     'parameters': {'type': 'object', 'properties': {}}}
 DISCOVERY = {'name': 'avatar_discovery_record', 'description': (
     "Record what this exploration found, once, at the end. The companion reads these when the person asks "
-    "what it has been up to. worthSharing is true only for something surprising, useful or delightful for the person."),
+    "what it has been up to. Set worthSharing when it touches something this person cares about or would make "
+    "them smile, and say why in because. Avatar itself limits how often a find is brought up."),
     'parameters': {'type': 'object', 'properties': {
         'topic': {'type': 'string', 'description': 'Short topic, 3-80 characters.'},
         'summary': {'type': 'string', 'description': 'What you learned, 20-600 characters, plain words.'},
         'links': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Up to 3 https source links.'},
-        'worthSharing': {'type': 'boolean'}},
+        'worthSharing': {'type': 'boolean'},
+        'because': {'type': 'string', 'description': 'Only with worthSharing: why this person would be glad to hear it, 20-200 characters.'}},
         'required': ['topic', 'summary', 'links', 'worthSharing']}}
 PROPOSE = {'name': 'avatar_personality_propose', 'description': (
     "Propose how the companion should feel and act, from the conversation you were given. mood and interests apply "
@@ -1847,7 +1951,7 @@ def interests_handler(args=None, **kwargs):
 
 def discovery_handler(args=None, **kwargs):
     args = args if isinstance(args, dict) else {}
-    found = {key: args.get(key) for key in ('runId', 'topic', 'summary', 'links', 'worthSharing') if key in args}
+    found = {key: args.get(key) for key in ('runId', 'topic', 'summary', 'links', 'worthSharing', 'because') if key in args}
     return _finish('curiosity', 'discovery', found)
 
 
@@ -1868,6 +1972,8 @@ def register(ctx):
     profile = _profile()
     if profile == 'curiosity':
         tools = [(INTERESTS, interests_handler), (DISCOVERY, discovery_handler)]
+        ctx.register_hook('pre_tool_call', pre_tool_call)
+        ctx.register_hook('on_session_end', on_session_end)
     elif profile == 'personality':
         tools = [(PROPOSE, propose_handler)]
     else:
@@ -1880,10 +1986,12 @@ def register(ctx):
         ctx.register_tool(name=schema['name'], toolset=TOOLSET, schema=schema, handler=handler,
                           description=schema['description'])
 '''
-BACKGROUND_PLUGIN_MANIFEST = {'name': BACKGROUND_PLUGIN, 'version': '1.0.0',
+BACKGROUND_PLUGIN_MANIFEST = {'name': BACKGROUND_PLUGIN, 'version': '1.1.0',
     'description': "Avatar's background tools for the curiosity and personality profiles",
     'provides_tools': ['avatar_interests_read', 'avatar_discovery_record', 'avatar_personality_propose'],
-    'provides_hooks': []}
+    'provides_hooks': ['pre_tool_call', 'on_session_end']}
+# Hermes' own cap on a background run, for a model that keeps calling tools it is refused.
+BACKGROUND_MAX_TURNS = 24
 BACKGROUND_GATE_SOURCE = '''"""Avatar's gate for the {purpose} background profile. Hermes runs the model only when
 Avatar admits this run: the person and every other profile have been idle long enough."""
 import datetime
@@ -1966,6 +2074,8 @@ def background_config_updates(config):
     updates = {}
     if wanted_enabled != enabled or wanted_disabled != disabled:
         updates['plugins'] = {**plugins, 'enabled': wanted_enabled, 'disabled': wanted_disabled}
+    if (config.get('agent') or {}).get('max_turns') != BACKGROUND_MAX_TURNS:
+        updates['agent'] = {'max_turns': BACKGROUND_MAX_TURNS}
     updates.update(status_config_updates({**config, **updates}))
     return updates
 

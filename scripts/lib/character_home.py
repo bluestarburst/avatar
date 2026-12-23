@@ -152,6 +152,11 @@ class Bench:
         items = [{'kind': 'message', 'message': {'messageId': i, 'role': role, 'status': 'final', 'text': text}} for i, role, text in messages]
         (self.state / 'transcript.json').write_text(json.dumps({'items': items}), encoding='utf-8')
 
+    def remember(self, text):
+        path = self.home / 'profiles/assistant-companion/memories/USER.md'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+
     def pages(self, pages):
         (self.home / 'profiles/curiosity/bench-pages.json').write_text(json.dumps(pages), encoding='utf-8')
 
