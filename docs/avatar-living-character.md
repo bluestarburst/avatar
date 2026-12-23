@@ -76,11 +76,11 @@ The long-running plan (phases A1–A9) is Studio entry `ctx-a0c60c5f-8d7f-436e-8
 | --- | --- | --- |
 | A1 · Ene-like body language | Built on Windows, local | `motionScript.mjs`, `motionLibrary.mjs`, `motionSprings.mjs`, `motionLayer.ts`, `armSpace.ts`, `placement/locomotion.rs` |
 | A2 · Acting out computer use | Built on Windows, local | `driveStage.ts`, `avatar_motion.rs`, `assistant-status` plugin in `hermes_companion.py` |
-| A3 · Activities of its own | Next | Studio item `avatar-own-activities` |
-| A7 · Conversation timing | Planned | `avatar-conversation-timing` |
-| A4 · Memory of places | Planned | `avatar-place-memory` |
+| A3 · Free time, and being seen at it | Next | Studio items `avatar-autonomy-qualification` (measures, first) and `avatar-own-activities` |
+| A4 · A lasting self, places and shared moments | Planned | `avatar-lasting-self`, `avatar-place-memory` |
 | A5 · Initiative | Planned | `avatar-initiative` |
 | A6 · Its own interface | Planned | `avatar-own-interface` |
+| A7 · Conversation timing | Planned | `avatar-conversation-timing` |
 | A8 · macOS and several displays | Planned | `avatar-drive-macos` |
 
 ### How it should move
