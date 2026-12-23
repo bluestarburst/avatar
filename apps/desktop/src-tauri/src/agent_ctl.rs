@@ -244,7 +244,7 @@ fn approval_view(request: &ControlRequest) -> Option<ApprovalView> {
         }
         ControlRequest::DevicesRestore { device_id, expected_revoked_at } => (
             "Restore a paired device?".to_string(),
-            "Lets this device rejoin the conversation.".to_string(),
+            "Lets this device use your computers and shared chats again.".to_string(),
             format!("avatar devices restore {device_id} {expected_revoked_at}"),
             vec![row("Device", device_id.clone())],
         ),
@@ -530,6 +530,15 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
             let _ = app.emit("assistant://replica-changed", ());
             Ok(result)
         }
+        ControlRequest::DevicesRestore { device_id, expected_revoked_at } => {
+            let result = crate::assistant_desktop_history_replica(
+                app.clone(),
+                ReplicaRequest::RestoreDevice { device_id, expected_revoked_at },
+            )
+            .await?;
+            let _ = app.emit("assistant://replica-changed", ());
+            Ok(result)
+        }
         ControlRequest::ProfilesPut { template } => {
             let result = crate::assistant_desktop_history_replica(
                 app.clone(),
@@ -560,13 +569,6 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
         request => {
             let pairing = match request {
                 ControlRequest::DevicesList => Pairing::ListPairedDevices {},
-                ControlRequest::DevicesRestore {
-                    device_id,
-                    expected_revoked_at,
-                } => Pairing::RestoreDevice {
-                    device_id,
-                    expected_revoked_at,
-                },
                 _ => unreachable!(),
             };
             value(

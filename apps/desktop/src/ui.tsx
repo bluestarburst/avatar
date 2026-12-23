@@ -240,7 +240,7 @@ import { SELF_CONFIG_APPROVAL_PREFIX, selfConfigApproval } from "./selfConfigApp
 import {
   canonicalJwk,
   desktopsToEnroll,
-  enrollUserScopedDevice,
+  admitUserScopedDevice,
   loadOrCreateHostDeviceIdentity,
   refreshPairingEpochs,
   rejectUserScopedDeviceEnrollment,
@@ -1844,6 +1844,18 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
     return () => { active = false; unsubscribe(); };
   }, [historyReplication]);
 
+  // The user may revoke a device or allow it again on another computer, or with `avatar devices`.
+  useEffect(() => {
+    if (!historyReplication) return;
+    let active = true;
+    const unsubscribe = historyReplication.subscribe(() => {
+      void listNativePairedConversationDevices().then(rows => {
+        if (active && rows) setPairedDevices(current => JSON.stringify(current) === JSON.stringify(rows) ? current : rows);
+      }, () => undefined);
+    });
+    return () => { active = false; unsubscribe(); };
+  }, [historyReplication]);
+
   // Enrollment and revocation change the replicated roster.
   useEffect(() => {
     if (!historyReplication || !isTauriEnvironment()) return;
@@ -2702,20 +2714,14 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
       let response;
       try {
         if (!hostEpoch) throw new Error("Conversation storage is still starting.");
-        const current = await getNativePairedConversationDevice(
-          message.payload.senderDeviceId,
-        );
-        const enrolled = await enrollUserScopedDevice({
+        const enrolled = await admitUserScopedDevice({
           request: message.payload,
           identity,
           hostEpoch,
           harnessAuthorityEpoch: harnessAuthorityEpochRef.current,
-          current,
-        });
-        if (!await pairNativeConversationDevice(enrolled.record)) {
-          throw new Error("The durable device authorization repository is unavailable.");
-        }
-        setPairedDevices(await listNativePairedConversationDevices() ?? [enrolled.record]);
+        }, { get: getNativePairedConversationDevice, store: pairNativeConversationDevice })
+          // A refused device is listed too, so the user can allow it again.
+          .finally(async () => setPairedDevices(await listNativePairedConversationDevices() ?? []));
         response = enrolled.response;
         emitE2eEvent("device-enrollment-accepted", {
           app: "desktop",

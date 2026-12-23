@@ -52,8 +52,9 @@
   pointer-events: auto;
 }
 
+/* Say so when a message cannot reach the computer; stay quiet otherwise. */
 .mobile-beautiful-header .conversation-header-title,
-.mobile-beautiful-header .conversation-header-sync {
+.mobile-beautiful-header .conversation-header-sync:not([data-sync-state="offline"], [data-sync-state="error"]) {
   position: absolute;
   width: 1px;
   height: 1px;

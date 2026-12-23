@@ -473,7 +473,6 @@ type NativePairingRequest =
   | { type: "pair_device"; record: PairedDeviceRecord }
   | { type: "list_paired_devices" }
   | { type: "revoke_device"; device_id: string; revoked_at: string }
-  | { type: "restore_device"; device_id: string; expected_revoked_at: string }
   | { type: "remove_device"; device_id: string }
   | { type: "get_paired_device"; device_id: string };
 
@@ -481,7 +480,6 @@ interface NativePairingResponseMap {
   pair_device: { stored: boolean };
   list_paired_devices: PairedDeviceRecord[];
   revoke_device: { revoked: boolean };
-  restore_device: { restored: boolean };
   remove_device: { removed: boolean };
   get_paired_device: PairedDeviceRecord | null;
 }
@@ -613,16 +611,13 @@ export async function revokeNativeConversationDevice(
   return result?.revoked ?? false;
 }
 
+/** Allow a revoked device again, here and for the whole account. */
 export async function restoreNativeConversationDevice(
   deviceId: string,
   expectedRevokedAt: string,
 ): Promise<boolean> {
-  const result = await pairingRepositoryRequest({
-    type: "restore_device",
-    device_id: deviceId,
-    expected_revoked_at: expectedRevokedAt,
-  });
-  return result?.restored ?? false;
+  const result = await invokeNativeHistoryReplica({ type: "restore_device", deviceId, expectedRevokedAt });
+  return (result as { restored?: boolean } | null)?.restored ?? false;
 }
 
 export async function removeNativeConversationDevice(

@@ -123,7 +123,7 @@ export function DeviceAccessPanel({
           {action}
           {access && onRevoke && onRestore ? <Button
             aria-label={access.revokedAt ? `Allow access again for ${name}` : `Revoke ${name}`}
-            title={access.revokedAt ? "Allow access again on this computer" : "Revoke access on this computer"}
+            title={access.revokedAt ? "Allow access again" : "Revoke access"}
             size={access.revokedAt && !compact ? "sm" : "icon-sm"}
             variant={access.revokedAt ? "outline" : "ghost-muted"}
             disabled={busy}
@@ -153,7 +153,7 @@ export function DeviceAccessPanel({
           <DialogHeader className="pe-6">
             <DialogTitle>{restoring ? "Allow device access again?" : "Revoke device access?"}</DialogTitle>
             <DialogDescription>
-              {restoring ? "This device will be able to access shared chats and send requests to this host again." : "This device will lose access to shared chats and requests on this host. You can allow access again from Devices."}
+              {restoring ? "This device will be able to open shared chats and send requests to all your computers again." : "This device will lose access to shared chats and requests on all your computers. You can allow access again from Devices."}
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="gap-2">

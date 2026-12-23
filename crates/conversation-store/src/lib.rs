@@ -92,10 +92,6 @@ enum RepositoryRequest {
         device_id: String,
         revoked_at: String,
     },
-    RestoreDevice {
-        device_id: String,
-        expected_revoked_at: String,
-    },
     RemoveDevice {
         device_id: String,
     },
@@ -120,7 +116,6 @@ impl RepositoryRequest {
                 | Self::SaveClientWorkspaceIntent { .. }
                 | Self::PairDevice { .. }
                 | Self::RevokeDevice { .. }
-                | Self::RestoreDevice { .. }
                 | Self::RemoveDevice { .. }
         )
     }
@@ -174,10 +169,6 @@ pub enum PairingRepositoryRequest {
     RevokeDevice {
         device_id: String,
         revoked_at: String,
-    },
-    RestoreDevice {
-        device_id: String,
-        expected_revoked_at: String,
     },
     RemoveDevice {
         device_id: String,
@@ -280,7 +271,6 @@ enum PairingResponseKind {
     Stored,
     Devices,
     Revoked,
-    Restored,
     Removed,
     OptionalDevice,
 }
@@ -291,7 +281,6 @@ impl PairingRepositoryRequest {
             Self::PairDevice { .. } => PairingResponseKind::Stored,
             Self::ListPairedDevices {} => PairingResponseKind::Devices,
             Self::RevokeDevice { .. } => PairingResponseKind::Revoked,
-            Self::RestoreDevice { .. } => PairingResponseKind::Restored,
             Self::RemoveDevice { .. } => PairingResponseKind::Removed,
             Self::GetPairedDevice { .. } => PairingResponseKind::OptionalDevice,
         }
@@ -361,12 +350,6 @@ struct PairingStoredDto {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PairingRevokedDto {
     revoked: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct PairingRestoredDto {
-    restored: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -464,9 +447,6 @@ fn validate_pairing_response(kind: PairingResponseKind, payload: Value) -> Resul
         PairingResponseKind::Revoked => {
             typed_workspace_payload::<PairingRevokedDto>(payload, "pairing revocation")
         }
-        PairingResponseKind::Restored => {
-            typed_workspace_payload::<PairingRestoredDto>(payload, "pairing restoration")
-        }
         PairingResponseKind::Removed => {
             typed_workspace_payload::<PairingRemovedDto>(payload, "pairing removal")
         }
@@ -524,9 +504,6 @@ impl From<PairingRepositoryRequest> for RepositoryRequest {
                 device_id,
                 revoked_at,
             },
-            PairingRepositoryRequest::RestoreDevice { device_id, expected_revoked_at } => {
-                Self::RestoreDevice { device_id, expected_revoked_at }
-            }
             PairingRepositoryRequest::RemoveDevice { device_id } => {
                 Self::RemoveDevice { device_id }
             }
@@ -1193,77 +1170,6 @@ impl Repository {
         }
     }
 
-    fn pair_device(&mut self, record: &Value) -> rusqlite::Result<Value> {
-        let device_id = required_string(record, "deviceId")?;
-        let host_device_id = required_string(record, "hostDeviceId")?;
-        let signing_public_key = required_string(record, "signingPublicKey")?;
-        let pairing_epoch = optional_string(record, "pairingEpoch");
-        let paired_at = required_string(record, "pairedAt")?;
-        parse_timestamp_ms(paired_at).ok_or_else(|| invalid("device enrollment timestamp is invalid"))?;
-        let revoked_at = optional_string(record, "revokedAt");
-        let transaction = self
-            .connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let existing = transaction
-            .query_row(
-                "SELECT host_device_id, revoked_at FROM paired_devices WHERE device_id = ?1",
-                params![device_id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
-            )
-            .optional()?;
-        if existing.is_some_and(|(host, revoked)| host != host_device_id && revoked.is_none()) {
-            return Err(invalid(
-                "current pairing must be revoked before host migration",
-            ));
-        }
-        let encoded = encode_record(record)?;
-        transaction.execute(
-            "INSERT INTO paired_devices(
-               device_id, host_device_id, signing_public_key, paired_at,
-               revoked_at, pairing_epoch, record_json
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT(device_id) DO UPDATE SET
-               host_device_id = excluded.host_device_id,
-               signing_public_key = excluded.signing_public_key,
-               paired_at = excluded.paired_at,
-               revoked_at = excluded.revoked_at,
-               pairing_epoch = excluded.pairing_epoch,
-               record_json = excluded.record_json",
-            params![
-                device_id,
-                host_device_id,
-                signing_public_key,
-                paired_at,
-                revoked_at,
-                pairing_epoch,
-                encoded
-            ],
-        )?;
-        transaction.commit()?;
-        Ok(json!({ "stored": true }))
-    }
-
-    fn list_paired_devices(&self) -> rusqlite::Result<Value> {
-        let mut statement = self.connection.prepare(
-            "SELECT record_json, revoked_at FROM paired_devices ORDER BY paired_at DESC",
-        )?;
-        let records = statement
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-            .into_iter()
-            .map(|(raw, revoked_at)| {
-                let mut value = parse_stored_json_result(&raw)?;
-                if let (Some(object), Some(revoked_at)) = (value.as_object_mut(), revoked_at) {
-                    object.insert("revokedAt".into(), Value::String(revoked_at));
-                }
-                Ok(value)
-            })
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(Value::Array(records))
-    }
-
     fn execute_inner(&mut self, request: RepositoryRequest) -> rusqlite::Result<Value> {
         match request {
             RepositoryRequest::Initialize => Ok(json!({ "ready": true })),
@@ -1309,8 +1215,8 @@ impl Repository {
             RepositoryRequest::SaveClientWorkspaceIntent { host_device_id, host_epoch, intent } => {
                 self.save_client_workspace_intent(&host_device_id, &host_epoch, &intent)
             }
-            RepositoryRequest::PairDevice { record } => self.pair_device(&record),
-            RepositoryRequest::ListPairedDevices => self.list_paired_devices(),
+            RepositoryRequest::PairDevice { record } => pair_device(&mut self.connection, &record),
+            RepositoryRequest::ListPairedDevices => list_paired_devices(&self.connection),
             RepositoryRequest::RevokeDevice {
                 device_id,
                 revoked_at,
@@ -1342,24 +1248,6 @@ impl Repository {
                         Ok(value)
                     }
                 }
-            }
-            RepositoryRequest::RestoreDevice { device_id, expected_revoked_at } => {
-                // Restore only the exact revocation the user confirmed. A later
-                // revocation must not be undone by a stale dialog or IPC retry.
-                let changed = self.connection.execute(
-                    "UPDATE paired_devices
-                     SET revoked_at = NULL,
-                         record_json = json_set(record_json, '$.revokedAt', NULL)
-                     WHERE device_id = ?1 AND revoked_at = ?2",
-                    params![device_id, expected_revoked_at],
-                )?;
-                let already_active = self.connection.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM paired_devices
-                     WHERE device_id = ?1 AND revoked_at IS NULL)",
-                    params![device_id],
-                    |row| row.get::<_, bool>(0),
-                )?;
-                Ok(json!({ "restored": changed > 0 || already_active }))
             }
             RepositoryRequest::RemoveDevice { device_id } => {
                 require_non_empty(&device_id, "device id")?;
@@ -1829,6 +1717,85 @@ fn format_timestamp_ms(timestamp_ms: i64) -> rusqlite::Result<String> {
         .ok_or_else(|| invalid("conversation timestamp is out of range"))
 }
 
+/// Store a device this computer enrolled.
+fn pair_device(connection: &mut Connection, record: &Value) -> rusqlite::Result<Value> {
+    let device_id = required_string(record, "deviceId")?;
+    let host_device_id = required_string(record, "hostDeviceId")?;
+    let signing_public_key = required_string(record, "signingPublicKey")?;
+    let pairing_epoch = optional_string(record, "pairingEpoch");
+    let paired_at = required_string(record, "pairedAt")?;
+    parse_timestamp_ms(paired_at).ok_or_else(|| invalid("device enrollment timestamp is invalid"))?;
+    let revoked_at = optional_string(record, "revokedAt");
+    let transaction = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let existing = transaction
+        .query_row(
+            "SELECT host_device_id, revoked_at FROM paired_devices WHERE device_id = ?1",
+            params![device_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )
+        .optional()?;
+    if existing.is_some_and(|(host, revoked)| host != host_device_id && revoked.is_none()) {
+        return Err(invalid(
+            "current pairing must be revoked before host migration",
+        ));
+    }
+    let encoded = encode_record(record)?;
+    transaction.execute(
+        "INSERT INTO paired_devices(
+           device_id, host_device_id, signing_public_key, paired_at,
+           revoked_at, pairing_epoch, record_json
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(device_id) DO UPDATE SET
+           host_device_id = excluded.host_device_id,
+           signing_public_key = excluded.signing_public_key,
+           paired_at = excluded.paired_at,
+           revoked_at = excluded.revoked_at,
+           pairing_epoch = excluded.pairing_epoch,
+           record_json = excluded.record_json",
+        params![
+            device_id,
+            host_device_id,
+            signing_public_key,
+            paired_at,
+            revoked_at,
+            pairing_epoch,
+            encoded
+        ],
+    )?;
+    // A device the account revoked cannot pair itself back in. It is kept as
+    // a revoked device, so Devices offers to allow it again.
+    transaction.execute(
+        "UPDATE paired_devices SET revoked_at = ?2 WHERE device_id = ?1 AND revoked_at IS NULL
+           AND EXISTS(SELECT 1 FROM replica_roster JOIN replica_workspace USING(workspace_id)
+                      WHERE replica_roster.device_id = ?1 AND revoked = 1)",
+        params![device_id, chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)],
+    )?;
+    transaction.commit()?;
+    Ok(json!({ "stored": true }))
+}
+
+fn list_paired_devices(connection: &Connection) -> rusqlite::Result<Value> {
+    let mut statement = connection.prepare(
+        "SELECT record_json, revoked_at FROM paired_devices ORDER BY paired_at DESC",
+    )?;
+    let records = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .map(|(raw, revoked_at)| {
+            let mut value = parse_stored_json_result(&raw)?;
+            if let (Some(object), Some(revoked_at)) = (value.as_object_mut(), revoked_at) {
+                object.insert("revokedAt".into(), Value::String(revoked_at));
+            }
+            Ok(value)
+        })
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(Value::Array(records))
+}
+
 fn parse_timestamp_ms(timestamp: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(timestamp)
         .ok()
@@ -2178,51 +2145,6 @@ mod tests {
     }
 
     #[test]
-    fn restores_only_confirmed_revocation_and_preserves_device_identity() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut repository = Repository::open(&directory.path().join("restore-access.sqlite3")).unwrap();
-        let revoked_at = "2026-09-24T03:02:09.832Z";
-        let record = json!({
-            "deviceId": "mobile-1", "hostDeviceId": "desktop-1",
-            "signingPublicKey": "original-signing-key", "pairingEpoch": "original-epoch",
-            "pairedAt": "2026-07-26T12:00:00.000Z", "revokedAt": revoked_at
-        });
-        repository.pair_device(&record).unwrap();
-        let mut other = record.clone();
-        other["deviceId"] = json!("mobile-2");
-        repository.pair_device(&other).unwrap();
-        let mut current = record.clone();
-        current["deviceId"] = json!("mobile-3");
-        current.as_object_mut().unwrap().remove("revokedAt");
-        repository.pair_device(&current).unwrap();
-        let restore = |expected: &str| RepositoryRequest::RestoreDevice {
-            device_id: "mobile-1".into(), expected_revoked_at: expected.into(),
-        };
-        assert_eq!(repository.execute(restore("older-revocation")).unwrap(), json!({"restored": false}));
-        assert_eq!(repository.execute(restore(revoked_at)).unwrap(), json!({"restored": true}));
-        assert_eq!(repository.execute(restore(revoked_at)).unwrap(), json!({"restored": true}));
-        let devices = repository.list_paired_devices().unwrap();
-        let restored = devices.as_array().unwrap().iter().find(|r| r["deviceId"] == "mobile-1").unwrap();
-        assert!(restored["revokedAt"].is_null());
-        for field in ["hostDeviceId", "signingPublicKey", "pairingEpoch", "pairedAt"] {
-            assert_eq!(restored[field], record[field]);
-        }
-        assert_eq!(devices.as_array().unwrap().iter().find(|r| r["deviceId"] == "mobile-2").unwrap()["revokedAt"], revoked_at);
-        repository.execute(RepositoryRequest::RevokeDevice {
-            device_id: "mobile-1".into(), revoked_at: "new-revocation".into(),
-        }).unwrap();
-        assert_eq!(repository.execute(restore(revoked_at)).unwrap(), json!({"restored": false}));
-        assert_eq!(repository.execute(RepositoryRequest::RestoreDevice {
-            device_id: "unknown-device".into(), expected_revoked_at: revoked_at.into(),
-        }).unwrap(), json!({"restored": false}));
-        let request: PairingRepositoryRequest = serde_json::from_value(json!({
-            "type": "restore_device", "device_id": "mobile-1", "expected_revoked_at": "new-revocation"
-        })).unwrap();
-        assert!(matches!(request, PairingRepositoryRequest::RestoreDevice { .. }));
-        assert!(validate_pairing_response(PairingResponseKind::Restored, json!({"restored": true, "extra": true})).is_err());
-    }
-
-    #[test]
     fn removes_paired_device_row_without_blocking_later_re_pairing() {
         let directory = tempfile::tempdir().unwrap();
         let mut repository = Repository::open(&directory.path().join("remove-device.sqlite3")).unwrap();
@@ -2242,8 +2164,8 @@ mod tests {
             "pairedAt": "2026-07-27T12:00:00.000Z",
             "revokedAt": null
         });
-        repository.pair_device(&record).unwrap();
-        repository.pair_device(&other).unwrap();
+        pair_device(&mut repository.connection, &record).unwrap();
+        pair_device(&mut repository.connection, &other).unwrap();
 
         let request: PairingRepositoryRequest = serde_json::from_value(json!({
             "type": "remove_device",
@@ -2290,7 +2212,7 @@ mod tests {
             json!({ "removed": false })
         );
 
-        let devices = repository.list_paired_devices().unwrap();
+        let devices = list_paired_devices(&repository.connection).unwrap();
         let ids: Vec<&str> = devices
             .as_array()
             .unwrap()
@@ -2313,7 +2235,7 @@ mod tests {
                 .unwrap(),
             json!({ "stored": true })
         );
-        let after = repository.list_paired_devices().unwrap();
+        let after = list_paired_devices(&repository.connection).unwrap();
         let restored = after
             .as_array()
             .unwrap()

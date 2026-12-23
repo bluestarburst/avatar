@@ -13,6 +13,21 @@ pub fn open(path: &Path, client: bool) -> Result<Connection, String> {
     Ok(repository.connection)
 }
 
+/// The host's pairing repository, as `assistant_desktop_conversation_pairing` runs it.
+pub fn enroll(conn: &mut Connection, record: &Value) -> Result<(), String> {
+    crate::pair_device(conn, record).map(|_| ()).map_err(|error| error.to_string())
+}
+
+pub fn paired_devices(conn: &Connection) -> Result<Value, String> {
+    crate::list_paired_devices(conn).map_err(|error| error.to_string())
+}
+
+pub fn revoke_pairing(conn: &Connection, device: &str, at: &str) -> Result<(), String> {
+    conn.execute("UPDATE paired_devices SET revoked_at = ?2 WHERE device_id = ?1", params![device, at])
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 /// A device that signed in after the database was seeded: the row the host's
 /// pairing repository writes when it enrolls it.
 pub fn pair_device(conn: &Connection, host: &str, peer: &str, key: &Value) -> Result<(), String> {

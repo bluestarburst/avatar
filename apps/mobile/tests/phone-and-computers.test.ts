@@ -157,4 +157,59 @@ describe.skipIf(!replicaHarnessAvailable)("a phone and the computers that host i
     expect(account.computer("desk").hermes.prompts).toEqual(["first", "third"]);
     expect(account.computer("laptop").hermes.prompts).toEqual(["second"]);
   }, 60_000);
+
+  it("stops at once when the user revokes it, says why, and catches up when it is allowed again", async () => {
+    const { account, phone } = await signIn("desk", "laptop");
+    const desk = account.computer("desk");
+    await phone.sendConversationPrompt("first", DEFAULT_AGENT_ID);
+    await vi.waitFor(async () => expect((await phoneThread(phone)).at(-1)).toEqual(answered("first", "desk")), WAIT);
+    await vi.waitFor(async () => expect(await account.phoneAccess("laptop")).toMatchObject({ deviceId: "phone" }), WAIT);
+
+    await account.disconnectPhone("desk");
+    await account.disconnectPhone("laptop");
+    await account.revokePhone("desk");
+    // The other computer of the account ends the access too, without being asked.
+    await desk.assembly.protocol.replicaPeerReady("laptop");
+    await vi.waitFor(async () => expect((await account.phoneAccess("laptop"))?.revokedAt).toEqual(expect.any(String)), WAIT);
+    await account.connectPhone("desk");
+    await vi.waitFor(() => expect(phone.view().connectionMessage).toMatch(/access was revoked.*Allow access again/i), WAIT);
+    await phone.sendConversationPrompt("second", DEFAULT_AGENT_ID).catch(() => undefined);
+    await desk.assembly.service.submitLocalTurn(DEFAULT_AGENT_ID, "typed at the desk");
+    await desk.assembly.service.waitForIdle();
+    expect(desk.hermes.prompts).toEqual(["first", "typed at the desk"]);
+    expect(JSON.stringify(await phoneThread(phone))).not.toContain("typed at the desk");
+    // The computers turned away what the phone still sent them, and nothing else went wrong.
+    for (const failure of account.failures.splice(0)) {
+      expect((failure as Error).message).toMatch(/does not have a current pairing|Replication peer is unavailable/);
+    }
+
+    expect(await account.allowPhone("desk")).toEqual({ restored: true });
+    await account.disconnectPhone("desk");
+    await account.connectPhone("desk");
+    await vi.waitFor(() => expect(phone.view()).toMatchObject({ enrolledHostDeviceId: "desk", enrollmentStatus: "enrolled" }), WAIT);
+    await vi.waitFor(async () => expect(await phone.openAssistantConversation()).toBe(true), WAIT);
+    await phone.sendConversationPrompt("third", DEFAULT_AGENT_ID);
+    await vi.waitFor(async () => expect(await phoneThread(phone)).toContainEqual(answered("third", "desk")), WAIT);
+    expect(JSON.stringify(await phoneThread(phone))).toContain("typed at the desk");
+    await vi.waitFor(async () => expect((await account.phoneAccess("laptop"))?.revokedAt ?? null).toBeNull(), WAIT);
+  }, 60_000);
+
+  it("moves to a computer it can reach when its lists only name computers that are gone", async () => {
+    const { account, phone } = await signIn("desk", "laptop");
+    await account.computer("desk").history.store.putModelConfig({ configId: "default", name: "Default",
+      entries: [{ kind: "local", deviceId: "desk", engine: "llamacpp", model: "desk-model" }] });
+    await account.computer("desk").assembly.protocol.replicaLocalCommitted();
+    await vi.waitFor(async () => expect(await phone.profileReplica!.store.modelConfigs())
+      .toMatchObject([{ configId: "default", entries: [{ deviceId: "desk" }] }]), WAIT);
+
+    // Merely switched off: the phone keeps waiting for the computer that runs its model.
+    await account.disconnectPhone("desk");
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(phone.view().enrolledHostDeviceId).toBe("desk");
+
+    await account.forgetComputer("desk");
+    await vi.waitFor(() => expect(phone.view()).toMatchObject({ enrolledHostDeviceId: "laptop", enrollmentStatus: "enrolled" }), WAIT);
+    expect(await phone.sendConversationPrompt("anyone there", DEFAULT_AGENT_ID)).toEqual({ queued: false });
+    await vi.waitFor(async () => expect((await phoneThread(phone)).at(-1)).toEqual(answered("anyone there", "laptop")), WAIT);
+  }, 60_000);
 });

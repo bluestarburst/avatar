@@ -87,6 +87,18 @@ fn handle(devices: &mut HashMap<String, Device>, line: &str) -> Result<Value, St
             replica_harness::pair_device(&device.conn, &device_id, peer, &message["peer"]["publicKey"])?;
             Ok(Value::Null)
         }
+        // The pairing rows through the code the desktop app stores and reads them with.
+        "enroll" => {
+            let device = devices.get_mut(&device_id).ok_or("unknown device")?;
+            replica_harness::enroll(&mut device.conn, &message["record"])?;
+            Ok(Value::Null)
+        }
+        "paired_devices" => replica_harness::paired_devices(&devices.get(&device_id).ok_or("unknown device")?.conn),
+        "revoke_pairing" => {
+            let device = devices.get(&device_id).ok_or("unknown device")?;
+            replica_harness::revoke_pairing(&device.conn, message["peer"].as_str().unwrap_or_default(), message["at"].as_str().unwrap_or_default())?;
+            Ok(Value::Null)
+        }
         "execute" => {
             let device = devices.get_mut(&device_id).ok_or("unknown device")?;
             let request = serde_json::from_value(message["request"].clone()).map_err(|error| error.to_string())?;

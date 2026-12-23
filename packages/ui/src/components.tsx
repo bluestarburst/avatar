@@ -700,6 +700,7 @@ export function ConversationSyncBadge({
         presentation.className,
         className,
       )}
+      data-sync-state={state}
       role="status"
       aria-live="polite"
       {...props}

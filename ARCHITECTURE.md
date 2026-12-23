@@ -93,11 +93,17 @@ and updater registration. Official release builds require the production identit
   `replica_store.rs`, `writerDeviceId` in TypeScript). Roster, access and display
   always use the device. Desktops moved by an older version keep the
   installation that holds their id (`openrtc_installation.rs`).
-- **Revocation.** A desktop signs `roster_revoke` for a device it unpaired
-  when it syncs the roster. `avatar devices revoke` also signs one at once,
-  including for a roster device this desktop never paired, such as an id a
-  device used before it kept one permanent id. The cuts keep every entry this
-  desktop already accepted from that device's logs.
+- **Revocation.** Access is one decision for the whole account. A desktop signs
+  `roster_revoke` for a device it unpaired when it syncs the roster.
+  `avatar devices revoke` also signs one at once, including for a roster device
+  this desktop never paired, such as an id a device used before it kept one
+  permanent id. The cuts keep every entry this desktop already accepted from
+  that device's logs. "Allow access again" and `avatar devices restore` sign
+  `roster_restore`, which lifts the revocation on every device. The newest
+  decision wins in any delivery order, and a device cannot restore itself. Every
+  desktop keeps its pairing row in step with the decision, so Devices shows a
+  device revoked elsewhere as revoked. Enrollment refuses a revoked device with
+  the reason, which the phone shows, and never restores it.
 - **Logs.** Each origin device writes its own append-only chain per stream.
   Every entry is signed, carries its origin sequence number and the digest of
   the previous entry, and is verified before it is stored. Storage and access
@@ -114,7 +120,9 @@ and updater registration. Official release builds require the production identit
   key would block every request between them.
   Settings → Devices → Remove forgets an offline device on the current device only:
   it deletes the local pairing and hides the device until it is online again,
-  then it enrolls again with no user steps. Assistant never deletes OpenRTC
+  then it enrolls again with no user steps, unless its access was revoked.
+  A phone with no enrolled computer enrolls with its chosen one, or with the
+  first computer OpenRTC shows when nothing is chosen. Assistant never deletes OpenRTC
   devices; a deleted OpenRTC projection hides the device from peers.
   Unknown entry kinds are stored and skipped, so one origin's chain never stalls
   on a feature this build does not know.

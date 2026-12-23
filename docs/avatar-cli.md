@@ -27,7 +27,7 @@ Build with `cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --bin 
   `devices list` and pass its exact `revokedAt` value so an old restoration
   request cannot undo a newer revocation. `devices revoke` also revokes the
   device in the account's synced history for every device, including an old
-  id this computer never paired. Restore does not undo that.
+  id this computer never paired. `devices restore` lifts it for every device.
 - **Profiles & model configs** (replicated on the signed `profiles` stream):
   - `profiles list`, `profiles put <json|->`, `profiles remove <template-id>`
     (`assistant-companion` cannot be removed).

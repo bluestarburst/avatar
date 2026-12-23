@@ -11,7 +11,7 @@ import type { HarnessAdapter, HarnessEvent, PermissionDecision } from "../../../
 import { HermesHarnessCommandExecutor } from "../../../../packages/adapters/src/hermes/commandExecutor.js";
 import type { HermesManagementAdapter } from "../../../../packages/adapters/src/hermes/managementAdapter.js";
 import { createAssistantConversationAssembly, type AssistantConversationAssembly } from "../../../desktop/src/assistantConversationAssembly.js";
-import { canonicalJwk, enrollUserScopedDevice } from "../../../desktop/src/deviceEnrollmentHost.js";
+import { admitUserScopedDevice, canonicalJwk, rejectUserScopedDeviceEnrollment } from "../../../desktop/src/deviceEnrollmentHost.js";
 import { createDesktopHistoryReplication, type DesktopHistoryReplication } from "../../../desktop/src/replicatedHistory/desktopHistoryReplication.js";
 import { seedDefaultProfiles } from "../../../desktop/src/settings/defaultProfileTemplates.js";
 import type { EnrolledComputerKey, EnrolledHost, MobileDeviceEnrollmentPersistence } from "../../src/deviceEnrollmentClient.js";
@@ -95,13 +95,14 @@ export interface Computer {
   hermes: ScriptedHermes;
   history: DesktopHistoryReplication;
   assembly: AssistantConversationAssembly;
-  paired: Map<string, PairedDeviceRecord>;
 }
 
 export async function createAccount(computerNames: readonly string[]) {
   const store = new ReplicaHarness();
   const directory = mkdtempSync(join(tmpdir(), "avatar-phone-and-computers-"));
   const names = [...computerNames, PHONE];
+  /** Devices OpenRTC still knows in this account. */
+  const known = new Set(names);
   const identities = new Map<string, DeviceSigningIdentity>(await Promise.all(names.map(async name => [name, await createDeviceSigningIdentity(name)] as const)));
   let clock = 0;
   /** The stores run on the real clock, like the apps. */
@@ -141,7 +142,7 @@ export async function createAccount(computerNames: readonly string[]) {
     const peers = names.filter(name => name !== device && connected(device, name)).map(deviceRecord);
     const hosts = peers.filter(peer => peer.deviceId !== PHONE);
     return { localDevice: deviceRecord(device), connectedDevices: peers, llmDevices: [], conversationHosts: hosts,
-      conversationHostCandidates: hosts, applicationRouteRevision: revision, knownDeviceIds: names };
+      conversationHostCandidates: hosts, applicationRouteRevision: revision, knownDeviceIds: [...known] };
   }
 
   // Desktops of an account enroll each other when they meet; here they already have.
@@ -153,13 +154,19 @@ export async function createAccount(computerNames: readonly string[]) {
   for (const name of computerNames) {
     const identity = identities.get(name)!;
     const peers = computerNames.filter(other => other !== name);
-    const paired = new Map(peers.map(peer => [peer, desktopPairing(name, peer)]));
     await store.call({ op: "open", device: name, host: true, path: join(directory, `${name}.sqlite3`), identity });
-    await store.call({ op: "seed_host", device: name, peers: peers.map(peer => ({ deviceId: peer, publicKey: identities.get(peer)!.publicKey })) });
+    await store.call({ op: "seed_host", device: name, peers: [] });
+    const listPairedDevices = async () => await store.call({ op: "paired_devices", device: name }) as PairedDeviceRecord[];
+    const getPairedDevice = async (deviceId: string) => (await listPairedDevices()).find(device => device.deviceId === deviceId) ?? null;
+    const storePairedDevice = async (record: PairedDeviceRecord) => {
+      await store.call({ op: "enroll", device: name, record });
+      return true;
+    };
+    for (const peer of peers) await storePairedDevice(desktopPairing(name, peer));
     let assembly!: AssistantConversationAssembly;
     const history = await createDesktopHistoryReplication({
       invoke: invoke(name), accountId: ACCOUNT_ID, hostDeviceId: name, hostDisplayName: name,
-      listPairedDevices: async () => [...paired.values()], routes: () => snapshot(name),
+      listPairedDevices, routes: () => snapshot(name),
       send: envelope => send(name, envelope.targetDeviceId, { conversation: { type: "workspace", payload: envelope } }),
       committed: async () => { await assembly?.protocol.replicaLocalCommitted(); },
     });
@@ -178,7 +185,7 @@ export async function createAccount(computerNames: readonly string[]) {
       },
       protocol: {
         hostIdentity: identity, replication: history.protocolOptions,
-        getPairedDevice: async deviceId => paired.get(deviceId), listPairedDevices: async () => [...paired.values()],
+        getPairedDevice: async deviceId => await getPairedDevice(deviceId) ?? undefined, listPairedDevices,
         send: envelope => send(name, envelope.targetDeviceId, { conversation: { type: "workspace", payload: envelope } }),
         readRecentHistory: async (conversationId, maxItems) => {
           const transcript = await history.transcript(conversationId);
@@ -197,7 +204,10 @@ export async function createAccount(computerNames: readonly string[]) {
       hostDeviceId: name, harnessId: profile.harnessId, profileId: "default", authorityEpoch,
       management: { modelCatalog: async () => modelCatalog(name) } as unknown as HermesManagementAdapter,
       listHarnesses: async () => [profile],
-      authorizeSender: async deviceId => Boolean(paired.get(deviceId) && !paired.get(deviceId)!.revokedAt),
+      authorizeSender: async deviceId => {
+        const device = await getPairedDevice(deviceId);
+        return Boolean(device && !device.revokedAt);
+      },
     });
     handlers.set(name, async wire => {
       if ("harness" in wire) {
@@ -210,18 +220,16 @@ export async function createAccount(computerNames: readonly string[]) {
       const message = wire.conversation;
       if (message.type === "workspace") return assembly.protocol.handleEnvelope(message.payload);
       if (message.type !== "device_enrollment_request") return;
-      const current = paired.get(message.payload.senderDeviceId);
-      const enrolled = await enrollUserScopedDevice({ request: message.payload, identity,
-        hostEpoch: assembly.service.workspaceMetadata!.hostEpoch, harnessAuthorityEpoch: authorityEpoch, current });
-      if (!current) {
-        await store.call({ op: "pair_device", device: name, peer: { deviceId: enrolled.record.deviceId, publicKey: JSON.parse(enrolled.record.signingPublicKey) } });
-      }
-      paired.set(enrolled.record.deviceId, enrolled.record);
-      await send(name, enrolled.record.deviceId, { conversation: { type: "device_enrollment_result", payload: enrolled.response } });
+      const request = message.payload;
+      const response = await admitUserScopedDevice({ request, identity,
+        hostEpoch: assembly.service.workspaceMetadata!.hostEpoch, harnessAuthorityEpoch: authorityEpoch },
+        { get: getPairedDevice, store: storePairedDevice })
+        .then(enrolled => enrolled.response, (error: Error) => rejectUserScopedDeviceEnrollment({ request, identity, message: error.message }));
+      await send(name, request.senderDeviceId, { conversation: { type: "device_enrollment_result", payload: response } });
       await history.refreshPairings();
       await settle(name);
     });
-    computers.set(name, { name, hermes, history, assembly, paired });
+    computers.set(name, { name, hermes, history, assembly });
   }
 
   async function settle(name: string): Promise<void> {
@@ -298,6 +306,25 @@ export async function createAccount(computerNames: readonly string[]) {
     phoneInvoke: invoke(PHONE),
     async connectPhone(name: string) { routes.add(link(PHONE, name)); await routesChanged(name); },
     async disconnectPhone(name: string) { routes.delete(link(PHONE, name)); await routesChanged(name); },
+    /** The computer leaves the account for good, as when it is reinstalled under a new id. */
+    async forgetComputer(name: string) { known.delete(name); routes.delete(link(PHONE, name)); await routesChanged(name); },
+    /** Devices → Revoke on a computer. */
+    async revokePhone(name: string) {
+      await store.call({ op: "revoke_pairing", device: name, peer: PHONE, at: new Date().toISOString() });
+      await computers.get(name)!.history.refreshPairings();
+    },
+    /** What Devices lists for the phone on a computer. */
+    async phoneAccess(name: string) {
+      return (await store.call({ op: "paired_devices", device: name }) as PairedDeviceRecord[]).find(device => device.deviceId === PHONE);
+    },
+    /** Devices → Allow access again on a computer. */
+    async allowPhone(name: string) {
+      const expectedRevokedAt = (await this.phoneAccess(name))!.revokedAt;
+      const result = await invoke(name)({ type: "restore_device", deviceId: PHONE, expectedRevokedAt });
+      await computers.get(name)!.history.refreshPairings();
+      await settle(name);
+      return result;
+    },
     /** What a device shows in the main thread. */
     async thread(transcript: Promise<{ items: Parameters<typeof transcriptMessages>[0] } | null>) {
       return transcriptMessages((await transcript)?.items ?? []).map(({ role, text, executorDeviceId }) => ({ role, text, executorDeviceId }));
