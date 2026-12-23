@@ -120,7 +120,7 @@ it("offers live setup progress and recovery controls from Computer & runtimes", 
   });
   const user = userEvent.setup();
   const openProviders = vi.fn();
-  render(<DesktopSettingsPage onClose={() => undefined} models={null} runtimes={<ThisComputerSettings client={localClient()} onOpenProviders={openProviders} />}
+  render(<DesktopSettingsPage onClose={() => undefined} permissions={null} models={null} runtimes={<ThisComputerSettings client={localClient()} onOpenProviders={openProviders} />}
     voice={null} updates={null} account={null} devices={null} initialSection="runtimes" />);
   const setup = within(screen.getByRole("region", { name: "Setup status and diagnostics" }));
   expect(await setup.findByText("Readiness check paused")).toBeTruthy();
@@ -290,7 +290,7 @@ it("shows an installed model tag with Remove, and Download again once removed", 
 it("scopes the device selector to the runtime page", async () => {
   const user = userEvent.setup();
   const changeDevice = vi.fn();
-  render(<DesktopSettingsPage onClose={() => undefined} models={<p>Shared profiles</p>} configs={<p>Shared configs</p>}
+  render(<DesktopSettingsPage onClose={() => undefined} permissions={null} models={<p>Shared profiles</p>}
     runtimes={<SettingsDeviceSelector devices={[{ id: "here", name: "This computer", local: true, online: true },
       { id: "studio", name: "Studio", online: true }]} value="here" onChange={changeDevice} />}
     voice={<p>Voice</p>} updates={<p>Updates</p>} account={<p>Accounts</p>} devices={<p>Devices</p>} initialSection="installations" />);
@@ -305,8 +305,18 @@ it("scopes the device selector to the runtime page", async () => {
   }
 });
 
+it("opens Permissions from an approval and shows the approval choices, project folder and chat apps", async () => {
+  const user = userEvent.setup();
+  render(<DesktopSettingsPage onClose={() => undefined} models={null} runtimes={null} voice={null} updates={null} account={null} devices={null}
+    permissions={<><p>Approval choices</p><p>Project folder</p></>} communications={<p>Discord setup</p>} initialSection="approvals" />);
+  expect(screen.getByText("Approval choices")).toBeTruthy();
+  expect(screen.getByText("Project folder")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Communications/ }));
+  expect(screen.getByText("Discord setup")).toBeTruthy();
+});
+
 it("exposes Developer API in the settings shell when provided", () => {
-  render(<DesktopSettingsPage onClose={() => undefined} models={null} runtimes={null} voice={null}
+  render(<DesktopSettingsPage onClose={() => undefined} permissions={null} models={null} runtimes={null} voice={null}
     updates={null} account={null} devices={null} developerApi={<p>API surface</p>} initialSection="developerApi" />);
   expect(screen.getByRole("button", { name: /^Developer API/ })).toBeTruthy();
   expect(screen.getByText("API surface")).toBeTruthy();

@@ -5,10 +5,12 @@ import {
   Code2,
   Cpu,
   LayoutGrid,
+  MessagesSquare,
   MonitorSmartphone,
   Palette,
   PersonStanding,
   RefreshCw,
+  ShieldCheck,
   UserRound,
   Volume2,
   type LucideIcon,
@@ -29,6 +31,8 @@ export type AvatarSettingsSectionId =
   | "models"
   | "runtimes"
   | "character"
+  | "permissions"
+  | "communications"
   | "devices"
   | "account"
   | "developerApi"
@@ -90,6 +94,22 @@ export const AVATAR_SETTINGS_CATALOG: readonly AvatarSettingsSectionMeta[] = [
     description: "Optional desktop character, personality and curiosity",
     group: "Avatar",
     icon: PersonStanding,
+    platforms: ["desktop"],
+  },
+  {
+    id: "permissions",
+    title: "Permissions",
+    description: "When Avatar asks first, and the folder it works in",
+    group: "Avatar",
+    icon: ShieldCheck,
+    platforms: ["desktop"],
+  },
+  {
+    id: "communications",
+    title: "Communications",
+    description: "Optional chat apps you can reach Avatar from",
+    group: "Avatar",
+    icon: MessagesSquare,
     platforms: ["desktop"],
   },
   {
@@ -171,5 +191,7 @@ export function resolveAvatarSettingsSectionAlias(initialSection: string | undef
   if (initialSection === "installations" || initialSection === "computer") return "runtimes";
   if (initialSection === "developer" || initialSection === "api") return "developerApi";
   if (initialSection === "overlay" || initialSection === "personality") return "character";
+  if (initialSection === "approvals" || initialSection === "workspace") return "permissions";
+  if (initialSection === "discord") return "communications";
   return initialSection;
 }

@@ -439,7 +439,7 @@ To retire or rename a profile:
   empty-state through `packages/ui` (`avatarSettingsCatalog`,
   `useReplicatedTranscript`) and `packages/beautiful-ui`
   (`AssistantChatStage`, `WelcomeConversation`). Host-only sections (Computer &
-  runtimes, AI providers, Character, Developer API) are catalog-filtered out on controllers.
+  runtimes, AI providers, Character, Permissions, Communications, Developer API) are catalog-filtered out on controllers.
   Mobile remains OpenRTC `deviceRole: "client"` — no Hermes gateway or local LLM
   host. Optional on-device tiny models stay under Profiles & models on the phone.
   `ControllerSurface` in `@assistant/core/browser` is the narrow port for
@@ -449,7 +449,8 @@ To retire or rename a profile:
   speech engine lives here), AI providers (engines and online services),
   Profiles & models (profiles and model configs), Computer & runtimes (device
   selector, VRAM, installations, optional OpenCode and enrolled inference
-  hosting), Character (optional extras and VRM), Devices, Accounts, Developer API, and Updates.
+  hosting), Character (optional extras and VRM), Permissions (approval mode and
+  the project folder; an approval card links here), Communications (Discord), Devices, Accounts, Developer API, and Updates.
   Devices and Accounts are settings sections, not separate top-level chrome.
   Mobile/web `ClientSettings` uses the same section ids with controller content
   (client voice, remote host updates).

@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import {
   HistoryReplication, NativeReplicationStore, agentExecutorDeviceId, createDeviceSigningIdentity, nativeReplicatedTurns,
   type ConversationWorkspaceEnvelope, type DeviceSigningIdentity, type NativeReplicaRequest, type ProfileTemplate,
@@ -14,7 +15,7 @@ import { HermesProfileBridge, hermesProfileRuntimeAvailable } from "./hermesProf
 
 /** Shared by the replica tests: real native stores over the replica harness, and real Hermes homes. */
 export const harnessPath = process.env.ASSISTANT_REPLICA_HARNESS
-  ?? new URL("../../../../crates/conversation-store/target/debug/examples/replica_harness.exe", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+  ?? fileURLToPath(new URL(`../../../../crates/conversation-store/target/debug/examples/replica_harness${process.platform === "win32" ? ".exe" : ""}`, import.meta.url));
 export const harnessAvailable = existsSync(harnessPath);
 export { hermesProfileRuntimeAvailable };
 

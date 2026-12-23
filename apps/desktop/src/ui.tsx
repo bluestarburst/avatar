@@ -353,7 +353,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   const [settingsDeviceId, setSettingsDeviceId] = useState<string>();
   const settingsDeviceCache = useRef(new Map<string, DeviceView>());
   const [providerRecoveryNotice, setProviderRecoveryNotice] = useState<string>();
-  const openApprovalSettings = () => { setSettingsSection(current => ({id: "approvals", revision: (current?.revision ?? 0) + 1})); setPrimaryView("settings"); };
+  const openApprovalSettings = () => { setSettingsSection(current => ({id: "permissions", revision: (current?.revision ?? 0) + 1})); setPrimaryView("settings"); };
   const openModelAccountSettings = () => { setSettingsSection(current => ({id: "account", revision: (current?.revision ?? 0) + 1})); setPrimaryView("settings"); };
   const openProviderSettings = () => { setSettingsSection(current => ({id: "providers", revision: (current?.revision ?? 0) + 1})); setPrimaryView("settings"); };
   const openModelConfigSettings = () => { setSettingsSection(current => ({id: "models", revision: (current?.revision ?? 0) + 1})); setPrimaryView("settings"); };
@@ -5001,7 +5001,6 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
             communications={isTauriEnvironment() ? <DiscordSettings gateway={communicationsManagement?.discord} /> : undefined}
             key={settingsSection?.revision ?? 0}
             initialSection={settingsSection?.id}
-            approvals={<AgentApprovalSettings harness={harnessRef.current!} />}
             onClose={returnToDesktopChat}
             providers={<ProviderPages aside={<SettingsDeviceSelector plain devices={settingsDevices} value={selectedSettingsDevice.id} onChange={setSettingsDeviceId} />}>
               <ProvidersSettings key={`${selectedRuntimeClient.deviceId}:${selectedRuntimeClient.online}`}
@@ -5110,7 +5109,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
             developerApi={isTauriEnvironment() ? <DeveloperApiSettings hosts={meshSnapshot.connectedDevices.filter(device =>
               device.deviceId !== localDeviceId && pairedDevices.some(p => !p.revokedAt && p.deviceId === device.deviceId)
               && device.capabilities.some(c => c.id === "assistant.inference.v1" && c.kind === "host"))} /> : undefined}
-            workspace={<SettingsSection title="Workspace" description="Avatar handles your conversation and approvals. Manage Hermes profiles, skills, schedules, and detailed execution with the Hermes CLI or desktop app." aria-label="Avatar workspace">
+            permissions={<>
+              <AgentApprovalSettings harness={harnessRef.current} />
+              <SettingsSection title="Workspace" description="The folder Avatar reads and writes when you ask it to work with files." aria-label="Avatar workspace">
                 <SettingsRow aria-label="This desktop's project folder" title="This desktop's project folder"
                   description="New conversations hosted here use this folder for Hermes file and terminal tools. Existing conversations keep their folder."
                   control={<>
@@ -5124,7 +5125,8 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                   </p>
                   {hermesWorkspaceError ? <StatusText role="alert" tone="error">{hermesWorkspaceError}</StatusText> : null}
                 </SettingsRow>
-              </SettingsSection>}
+              </SettingsSection>
+            </>}
             updates={<HostUpdatesSettings hostId="local-app" hostName="this app" connected request={async request => {
               const service = workspaceHostServiceRef.current;
               if (request.action !== "execute") return nativeAppMaintenance(request);

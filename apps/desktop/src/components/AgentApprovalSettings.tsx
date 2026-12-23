@@ -3,7 +3,7 @@ import { Button, Notice, SettingsFooter, SettingsRow, SettingsSection, ToggleFie
 import type { HarnessAdapter, HermesModelsResult } from "@assistant/adapters/browser";
 
 /** Hermes owns the persisted approval mode; this form only projects and changes it. */
-export function AgentApprovalSettings({ harness }: { harness: HarnessAdapter }) {
+export function AgentApprovalSettings({ harness }: { harness?: HarnessAdapter | null }) {
   const [snapshot, setSnapshot] = useState<HermesModelsResult["approvals"]>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -15,7 +15,7 @@ export function AgentApprovalSettings({ harness }: { harness: HarnessAdapter }) 
     return () => { alive.current = false; };
   }, [harness]);
   async function read() {
-    if (!harness.manageModels || pending.current) return;
+    if (!harness?.manageModels || pending.current) return;
     pending.current = true; setBusy(true);
     try {
       const result = await harness.manageModels({ operation: "approvals_read" });
@@ -25,7 +25,7 @@ export function AgentApprovalSettings({ harness }: { harness: HarnessAdapter }) 
     finally { pending.current = false; if (alive.current) setBusy(false); }
   }
   async function save(mode: "smart" | "manual" | "off") {
-    if (!harness.manageModels || !snapshot || pending.current) return;
+    if (!harness?.manageModels || !snapshot || pending.current) return;
     pending.current = true; setBusy(true); setMessage("");
     try {
       const result = await harness.manageModels({ operation: "approvals_save", mode, expectedRevision: snapshot.revision });

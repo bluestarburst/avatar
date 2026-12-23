@@ -11,10 +11,10 @@ import {
 
 /** The Rust replica harness (`cargo build -p assistant-conversation-store --example replica_harness --features replica-harness`). */
 export const replicaHarnessPath = process.env.ASSISTANT_REPLICA_HARNESS
-  ?? fileURLToPath(new URL("../../../../crates/conversation-store/target/debug/examples/replica_harness.exe", import.meta.url));
+  ?? fileURLToPath(new URL(`../../../../crates/conversation-store/target/debug/examples/replica_harness${process.platform === "win32" ? ".exe" : ""}`, import.meta.url));
 export const replicaHarnessAvailable = existsSync(replicaHarnessPath);
 
-class ReplicaHarness {
+export class ReplicaHarness {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   private next = 0;

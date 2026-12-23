@@ -81,6 +81,7 @@ variable can skip every test and still report `OK`, so that is not evidence.
 | Changed area | First gate | Escalate when |
 | --- | --- | --- |
 | User-device discovery, signed enrollment, route generations, reconnect, device credentials | `pnpm test:connection:fast` | Run the bundle contract after changing exports/build wiring; use simulator only after changing native credential or resume integration |
+| Phone as a client of a computer: sign-in, models and profiles, prompts and replies, approvals, offline, more than one computer | `pnpm test:phone` | Joins the shipped phone client to the shipped desktop services over the real history store; only the link and Hermes are simulated. Needs Rust 1.92+, and fails rather than skips without the store bridge. Use a simulator for native keychain, resume or layout |
 | Conversation schemas, ACKs, cursors, outbox | `pnpm test:conversation:fast` | Add `test:conversation:sqlite` for persistence/transaction changes |
 | Local STT/TTS engine, model manifest, or capture bridge | `pnpm test:speech:fast` | Use one native microphone/playback smoke only after Web Audio, OS audio-session, native plugin, or model-runtime changes |
 | Desktop/mobile conversation UI | Exact component test file | Add the app package suite for shared state/controller changes; no native E2E for presentation-only changes |

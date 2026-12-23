@@ -67,6 +67,20 @@ fn handle(devices: &mut HashMap<String, Device>, line: &str) -> Result<Value, St
             replica_harness::seed_host(&device.conn, &device_id, &peers)?;
             Ok(Value::Null)
         }
+        // A client that signed in with another computer: the row the phone's keychain keeps for it.
+        "enroll_computer" => {
+            let device = devices.get_mut(&device_id).ok_or("unknown device")?;
+            let enrollment = device.enrollment.as_mut().ok_or("only an enrolled client keeps computers")?;
+            let computer = &message["computer"];
+            let computer_id = computer["deviceId"].as_str().ok_or("computer.deviceId is required")?.to_owned();
+            enrollment.computers.retain(|known| known.device_id != computer_id);
+            enrollment.computers.push(RosterSeed {
+                device_id: computer_id,
+                signing_public_key: computer["publicKey"].clone(),
+                display_name: "Computer".into(),
+            });
+            Ok(Value::Null)
+        }
         "pair_device" => {
             let device = devices.get(&device_id).ok_or("unknown device")?;
             let peer = message["peer"]["deviceId"].as_str().unwrap_or_default();
