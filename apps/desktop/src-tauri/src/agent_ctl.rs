@@ -38,6 +38,14 @@ const HISTORY_LIST_MAX: usize = 500;
 const HISTORY_REMOVE_MAX: usize = 64;
 const HISTORY_PREVIEW_CHARS: usize = 160;
 
+/// A refused restore changes nothing, so the command must not look like it worked.
+fn restored_or_refused(result: Value) -> Result<Value, String> {
+    if result["restored"] == true {
+        return Ok(result);
+    }
+    Err("Access was not changed: this device is unknown, or its access changed since that time. Run `avatar devices list` and pass the device's current revokedAt.".into())
+}
+
 /// Every message of a projected transcript, divergent branches included, as
 /// short rows an agent can pick ids from.
 fn history_rows(conversation_id: &str, transcript: &Value, limit: usize) -> Value {
@@ -244,7 +252,7 @@ fn approval_view(request: &ControlRequest) -> Option<ApprovalView> {
         }
         ControlRequest::DevicesRestore { device_id, expected_revoked_at } => (
             "Restore a paired device?".to_string(),
-            "Lets this device use your computers and shared chats again.".to_string(),
+            "Lets this device use all your computers and shared chats again.".to_string(),
             format!("avatar devices restore {device_id} {expected_revoked_at}"),
             vec![row("Device", device_id.clone())],
         ),
@@ -536,6 +544,7 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
                 ReplicaRequest::RestoreDevice { device_id, expected_revoked_at },
             )
             .await?;
+            let result = restored_or_refused(result)?;
             let _ = app.emit("assistant://replica-changed", ());
             Ok(result)
         }
@@ -810,6 +819,12 @@ mod tests {
         let mut call: ControlCall = serde_json::from_str(json).unwrap();
         call.agent = agent;
         call
+    }
+
+    #[test]
+    fn a_refused_device_restore_is_an_error() {
+        assert_eq!(restored_or_refused(json!({"restored": true})), Ok(json!({"restored": true})));
+        assert!(restored_or_refused(json!({"restored": false})).unwrap_err().contains("devices list"));
     }
 
     const MUTATING: &[&str] = &[

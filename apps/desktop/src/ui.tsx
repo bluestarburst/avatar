@@ -4442,8 +4442,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
       "view.open": {
         describe: "Show a page. args: {\"view\": \"chat\"|\"devices\"|\"account\"|\"settings\", \"section\"?: settings section id}",
         run: args => {
-          const { view, section } = (args ?? {}) as { view?: DesktopNavigationView; section?: string };
+          const { view, section: requested } = (args ?? {}) as { view?: DesktopNavigationView; section?: string };
           if (!view || !["chat", "devices", "account", "settings"].includes(view)) throw new Error("view must be chat, devices, account or settings.");
+          const section = requested ?? (view === "devices" || view === "account" ? view : undefined);
           if (section) setSettingsSection(current => ({ id: section, revision: (current?.revision ?? 0) + 1 }));
           setPrimaryView(view);
           return { view, section: section ?? null };

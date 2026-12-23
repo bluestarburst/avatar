@@ -115,7 +115,7 @@ export const AVATAR_SETTINGS_CATALOG: readonly AvatarSettingsSectionMeta[] = [
   {
     id: "devices",
     title: "Devices",
-    description: "Signed-in devices. Revoke is the only access change.",
+    description: "Signed-in devices. Revoke access or allow it again.",
     group: "Account",
     icon: MonitorSmartphone,
     platforms: ["desktop", "mobile", "web"],
