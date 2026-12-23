@@ -63,7 +63,7 @@ class AvatarPersonaDefaults(unittest.TestCase):
                 self.assertEqual(companion.conversation_system_prompt({'agent': {'system_prompt': system}}), system)
 
     @staticmethod
-    def _hermes_config(scratch, configs, saved):
+    def _hermes_config(scratch, configs, saved, reloaded=None):
         """Stand-in for Hermes' per-profile config edges, writing into ``configs``."""
         import contextlib
         import types
@@ -80,9 +80,12 @@ class AvatarPersonaDefaults(unittest.TestCase):
         def save_config(updates, **_):
             saved.append((scope['name'], updates))
             configs[scope['name']]['agent'].update(updates.get('agent', {}))
+            configs[scope['name']].update({key: value for key, value in updates.items() if key != 'agent'})
 
+        reloads = [] if reloaded is None else reloaded
         return patch.dict('sys.modules', {
             'hermes_cli': types.ModuleType('hermes_cli'),
+            'hermes_cli.plugins_activation': types.SimpleNamespace(reload_running_gateway=lambda: reloads.append(scope['name'])),
             'hermes_cli.config': types.SimpleNamespace(load_config_readonly=lambda: configs[scope['name']],
                                                        save_config=save_config),
             'hermes_cli.profiles': types.SimpleNamespace(get_profile_dir=lambda name: Path(scratch) / name),
@@ -103,6 +106,17 @@ class AvatarPersonaDefaults(unittest.TestCase):
                         self.assertEqual(configs[name]['agent']['reasoning_overrides'], {'some-model': effort})
                         self.assertFalse(companion.configure_profile_preferences(name, apply=True), 'already applied')
             self.assertEqual(len(saved), 3)
+
+    def test_a_running_gateway_reloads_a_profile_only_when_its_status_plugin_changed(self):
+        with tempfile.TemporaryDirectory(prefix='reload-') as scratch:
+            configs, reloaded = {'builder': {'agent': {'reasoning_effort': 'high'}}}, []
+            with self._hermes_config(scratch, configs, [], reloaded):
+                companion.configure_profile_preferences('builder')
+                self.assertEqual(reloaded, [], 'a check changes nothing')
+                companion.configure_profile_preferences('builder', apply=True)
+                self.assertEqual(reloaded, ['builder'])
+                companion.configure_profile_preferences('builder', apply=True)
+                self.assertEqual(reloaded, ['builder'], 'already applied')
 
     def test_every_teammate_gets_the_managed_reply_rule_and_keeps_its_own_prompt(self):
         # Hermes Bot Mode invites [SILENT] for FYI teammate messages; teammates must still answer requests.

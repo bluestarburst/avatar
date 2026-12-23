@@ -1,15 +1,38 @@
 import * as THREE from 'three';
 import type { VRM, VRMHumanBoneName } from '@pixiv/three-vrm';
-import { normalizeMotion, sampleMotionScript, type HandTarget } from './motionScript.mjs';
-import { MOTION_LIBRARY } from './motionLibrary.mjs';
+import { airborne, mirrorMotion, normalizeMotion, sampleMotionScript, type HandTarget, type RootPose } from './motionScript.mjs';
+import { DRIVE_LIBRARY, MOTION_LIBRARY, TRAVEL_LIBRARY } from './motionLibrary.mjs';
 import { createMotionProp, type MotionProp, type PropFrame } from './motionProps.js';
 
 export type MotionScript = ReturnType<typeof normalizeMotion>;
-type Source = 'activity' | 'request';
-interface Playing { offset:number; motion: MotionScript; start: number; seconds: number; source: Source }
+type Source = 'activity' | 'request' | 'travel' | 'drive';
+interface Playing { clock?: number; offset:number; motion: MotionScript; start: number; seconds: number; source: Source }
 
 const BUILTIN = new Map<string, MotionScript>(MOTION_LIBRARY.map(motion => [motion.name, normalizeMotion(motion)]));
 export function builtinMotion(name: string): MotionScript | undefined { return BUILTIN.get(name); }
+
+// Native movement is authored travelling to the viewer's right.
+const TRAVEL = new Map(TRAVEL_LIBRARY.map(motion => {
+  const right = normalizeMotion(motion);
+  return [motion.name, { right, left: mirrorMotion(right) }];
+}));
+export function travelMotion(name: string, facing: number) { return TRAVEL.get(name)?.[facing < 0 ? 'left' : 'right']; }
+// Two of each, so doing the same thing twice starts it over.
+const DRIVE = new Map(DRIVE_LIBRARY.map(motion => [motion.name, [0, 1].map(() => {
+  const right = normalizeMotion(motion);
+  return { right, left: mirrorMotion(right) };
+})]));
+/** Work on something `facing` her: 1 is the viewer's right. */
+export function driveMotion(name: string, facing: number, serial = 0) { return DRIVE.get(name)?.[serial % 2][facing < 0 ? 'left' : 'right']; }
+/** A way to fly there, never the same one twice running. */
+export function createTravel(random = Math.random) {
+  let last = '';
+  return (facing: number) => {
+    const names = [...TRAVEL.keys()].filter(name => name !== last && name !== 'travel-hop' && name !== 'travel-dash');
+    last = names[Math.min(names.length - 1, Math.floor(random() * names.length))];
+    return travelMotion(last, facing);
+  };
+}
 
 const FINGERS = ['Index', 'Middle', 'Ring', 'Little'] as const;
 const SEGMENTS: Array<[string, number]> = [['Proximal', 70], ['Intermediate', 90], ['Distal', 60]];
@@ -22,10 +45,11 @@ const from = new THREE.Vector3(), to = new THREE.Vector3(), scratch = new THREE.
  * and before pointing and gaze; every bone it touches is restored next frame
  * through `remember`.
  */
-export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene: THREE.Scene; modelHeight: number; floorLocal: number; remember(node: THREE.Object3D): void }) {
+export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene: THREE.Scene; modelHeight: number; floorLocal: number; remember(node: THREE.Object3D): void; viewer?(): THREE.Vector3; surface?(kind: 'ledge' | 'cursor' | 'target', near: THREE.Vector3): THREE.Vector3 | null }) {
   const { vrm, pivot, scene, modelHeight, floorLocal, remember } = options;
   const flip = vrm.meta.metaVersion === '0';
   let current: Playing | null = null, next: Playing | null = null, weight = 0, stopping = false;
+  let turned: { pitch: number; roll: number } | null = null, depth = false;
   let props: Array<{ prop: MotionProp; index: number }> = [];
   const node = (name: string) => vrm.humanoid.getNormalizedBoneNode(name as VRMHumanBoneName);
   const world = (name: string, out = new THREE.Vector3()) => { const n = node(name); return n ? n.getWorldPosition(out) : null; };
@@ -54,6 +78,29 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
     n.updateMatrixWorld(true);
   }
 
+  /** Move and turn the whole body. Offsets stay on screen axes however it is turned. */
+  function applyRoot(root: RootPose, w: number) {
+    // Release from the nearest upright, so a finished somersault never unwinds.
+    if (stopping && !turned) turned = { pitch: Math.round((root.pitch ?? 0) / 360) * 360, roll: Math.round((root.roll ?? 0) / 360) * 360 };
+    pivot.rotation.y += deg(root.yaw ?? 0) * w;
+    pivot.rotation.x += deg((root.pitch ?? 0) - (turned?.pitch ?? 0)) * w;
+    pivot.rotation.z += deg((root.roll ?? 0) - (turned?.roll ?? 0)) * w;
+    scratch.set(root.x ?? 0, root.y ?? 0, root.z ?? 0).multiplyScalar(modelHeight * w);
+    vrm.scene.position.add(scratch.applyQuaternion(swing.copy(pivot.quaternion).invert()));
+  }
+  /** Keep its face to the viewer as far as a neck allows, lying down or upside down. */
+  function faceViewer(eye: THREE.Vector3, w: number) {
+    for (const [name, share, most] of [['neck', .45, 35], ['head', 1, 45]] as const) {
+      const n = node(name); if (!n) continue;
+      n.updateWorldMatrix(true, true);
+      const front = new THREE.Vector3(0, 0, flip ? -1 : 1).applyQuaternion(n.getWorldQuaternion(new THREE.Quaternion()));
+      const wanted = eye.clone().sub(n.getWorldPosition(new THREE.Vector3())).normalize();
+      const angle = front.angleTo(wanted);
+      if (angle < 1e-3 || angle > Math.PI - .05) continue;
+      aim(n, front.clone(), front.clone().applyAxisAngle(new THREE.Vector3().crossVectors(front, wanted).normalize(), Math.min(angle * share, deg(most)) * w));
+    }
+  }
+
   function rebuildProps(motion: MotionScript | null) {
     for (const { prop } of props) prop.dispose();
     props = (motion?.props ?? []).map((spec, index) => {
@@ -63,7 +110,7 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
     });
   }
 
-  function begin(playing: Playing) { current = playing; stopping = false; rebuildProps(playing.motion); }
+  function begin(playing: Playing) { current = playing; stopping = false; turned = null; depth = airborne(playing.motion); rebuildProps(playing.motion); }
 
   return {
     get name() { return current && !stopping ? current.motion.name : null; },
@@ -78,7 +125,11 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
     get source() { return current?.source ?? null; },
     /** A motion that keeps it in place (no wandering while it plays). */
     get holding() { return Boolean(current && !stopping && current.motion.hold && weight > .05); },
-    get gazeOwned() { return Boolean(current && current.motion.gaze === 'own' && weight > .5); },
+    get gazeOwned() { return Boolean(current && current.motion.gaze !== 'follow' && weight > .5); },
+    /** Off the ground: its feet are not where it stands. */
+    get airborne() { return depth && Boolean(current) && weight > .01; },
+    /** Hold a motion to the clock of what it illustrates: native movement, or a step of work. */
+    scrub(time: number, source: 'travel' | 'drive' = 'travel') { for (const playing of [current, next]) if (playing?.source === source && !playing.motion.loop) playing.clock = time; },
     /** Play `motion` (null stops). Repeating the same motion and source keeps it running. */
     play(motion: MotionScript | null, elapsed: number, source: Source, seconds?: number, offset=0) {
       if (!motion) { if (current && current.source === source) stopping = true; if (next?.source === source) next = null; return; }
@@ -86,35 +137,37 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
       if (next && next.motion === motion && next.source === source) return;
       // A queued clip gets its full playback time after the outgoing fade.
       const playing = { motion, offset, start: elapsed, seconds: seconds ?? Infinity, source };
-      if (current && weight > .02) { next = playing; stopping = true; } else { next = null; begin(playing); }
+      // Acts of one job begin where the last left off: no drop back to standing between them.
+      if (current && !stopping && source === 'drive' && current.source === 'drive') { next = null; begin(playing); }
+      else if (current && weight > .02) { next = playing; stopping = true; } else { next = null; begin(playing); }
     },
     stop() { stopping = true; next = null; },
     apply(elapsed: number, delta: number, plant?: () => void) {
-      const result = { yaw: 0, face: {} as Record<string, number>, weight: 0 };
+      const result = { yaw: 0, face: {} as Record<string, number>, weight: 0, lens: 0 };
       if (current && !stopping && elapsed - current.start >= current.seconds) stopping = true;
-      weight += ((current && !stopping ? 1 : 0) - weight) * (1 - Math.exp(-delta * 7));
+      weight += ((current && !stopping ? 1 : 0) - weight) * (1 - Math.exp(-delta * (depth || next?.source === 'travel' || next?.source === 'drive' ? 16 : 7)));
       if (stopping && weight < .02) {
         weight = 0;
         if (next) { const playing = next; next = null; playing.start = elapsed; begin(playing); }
         else { current = null; stopping = false; rebuildProps(null); }
       }
       if (!current || weight < 1e-3) { plant?.(); return result; }
-      const sample = sampleMotionScript(current.motion, current.offset + elapsed - current.start);
-      if (!current.motion.loop && sample.done && !stopping) stopping = true;
+      const sample = sampleMotionScript(current.motion, current.clock ?? current.offset + elapsed - current.start);
+      if (!current.motion.loop && sample.done && !stopping && current.clock === undefined) stopping = true;
       const w = weight * weight * (3 - 2 * weight);
       result.weight = w;
       for (const [name, angles] of Object.entries(sample.bones)) setRotation(name, angles, w);
-      if (sample.root.y !== undefined) vrm.scene.position.y += sample.root.y * modelHeight * w;
-      if (sample.root.yaw !== undefined) { result.yaw = deg(sample.root.yaw) * w; pivot.rotation.y += result.yaw; }
+      applyRoot(sample.root, w);
+      result.yaw = deg(sample.root.yaw ?? 0) * w;
+      result.lens = depth ? w : 0;
       // Resolve support before computing the world-space hand and prop anchors.
       const freeLegs = Object.keys(sample.bones).some(name => /(?:Leg|Foot|Toes)$/.test(name));
-      if (!freeLegs && (sample.root.y === undefined || current.motion === builtinMotion('stretch'))) plant?.();
+      if (!freeLegs && !depth && (sample.root.y === undefined || current.motion === builtinMotion('stretch'))) plant?.();
       for (const [name, value] of Object.entries(sample.face)) result.face[name] = value;
 
       pivot.updateMatrixWorld(true);
       const quaternion = pivot.getWorldQuaternion(new THREE.Quaternion());
-      const up = new THREE.Vector3(0, 1, 0), forward = new THREE.Vector3(0, 0, 1).applyQuaternion(quaternion), left = new THREE.Vector3(1, 0, 0).applyQuaternion(quaternion);
-      forward.y = 0; forward.normalize(); left.y = 0; left.normalize();
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(quaternion), forward = new THREE.Vector3(0, 0, 1).applyQuaternion(quaternion), left = new THREE.Vector3(1, 0, 0).applyQuaternion(quaternion);
       const height = modelHeight * pivot.getWorldScale(new THREE.Vector3()).y;
       const floorY = pivot.localToWorld(new THREE.Vector3(0, floorLocal, 0)).y;
       const hips = world('hips') ?? pivot.getWorldPosition(new THREE.Vector3());
@@ -154,6 +207,15 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
           case 'forward': add(shoulder, 0, -.04, .36); break;
           case 'floor': add(shoulder, 0, 0, 0); p.y = floorY + .012 * height; break;
           case 'back': add(hips, .08, 0, -.1); break;
+          // Real things on the desktop: the edge it sits on, and the pointer.
+          case 'ledge': case 'cursor': case 'target': {
+            add(shoulder, .07, 0, 0);
+            const found = options.surface?.(spec.at, p.clone());
+            if (found) p.copy(found);
+            else if (spec.at === 'ledge') add(hips, .14, .02, .06);
+            else add(shoulder, 0, -.04, .36);
+            break;
+          }
           default: add(hips, 0, 0, .08);
         }
         return p.addScaledVector(out, spec.offset[0] * height).addScaledVector(up, spec.offset[1] * height).addScaledVector(forward, spec.offset[2] * height);
@@ -217,6 +279,8 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
           for (const segment of ['Proximal', 'Distal']) setRotation(`${side}Thumb${segment}`, [0, -sign * 20 * thumb, sign * 30 * thumb], hw, true);
         }
       }
+
+      if (current.motion.gaze === 'viewer' && options.viewer) faceViewer(options.viewer(), w);
 
       if (props.length) {
         vrm.scene.updateMatrixWorld(true);

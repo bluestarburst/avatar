@@ -138,6 +138,11 @@ pub enum ControlRequest {
         save: bool,
     },
     MotionStop,
+    /// One step of a Hermes computer-use action, so the avatar can be seen doing it.
+    /// Presentation only: it carries no typed text and starts no input.
+    Drive {
+        step: Value,
+    },
     MotionRemove {
         name: String,
     },

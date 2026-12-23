@@ -18,13 +18,14 @@ import {createHairSurfaceOcclusion,type SupportSurface} from './hairSurfaceOcclu
 import {createDrawnLook,type DrawnLook} from './drawnLook.js';
 import { createAttachedWaveRig } from './attachedWave.js';
 import { createPointingRig } from './pointingPose.js';
-import { createMotionLayer, builtinMotion, type MotionLayer, type MotionScript } from './motionLayer.js';
-import { activityMotion, createFlourishes, normalizeMotion } from './motionScript.mjs';
+import { createMotionLayer, builtinMotion, createTravel, driveMotion, travelMotion, type MotionLayer, type MotionScript } from './motionLayer.js';
+import { createDrive, createDriveMarks, driveAct, TOUCH_INSET, type DriveStep, type Errand } from './driveStage.js';
+import { AIR_FLOURISHES, activityMotion, airborne, createFlourishes, normalizeMotion } from './motionScript.mjs';
 import { personality, moodWeight } from "./personality.js";
 import { approach, autonomousScaleTarget, autonomyEnergy, classifyTouch, createMouth, createSpeechTrack, finishedRun, VISEMES, createBlinker, createExpressionMixer, createIdleTracker, createLookAround, createPanelInertia, createSaccades, EXPRESSIONS } from './liveliness.mjs';
 
 export type AvatarPhase = 'idle' | 'thinking' | 'working' | 'approval' | 'error';
-export interface LocomotionState { kind:'ready'|'walk'|'hop'|'float'|'fall'|'thrown'; facing:number; progress:number; duration:number; speed:number }
+export interface LocomotionState { kind:'ready'|'walk'|'hop'|'float'|'dash'|'hover'|'stand'|'fall'|'thrown'; facing:number; progress:number; duration:number; speed:number }
 export interface AvatarRenderer {
   /** Activity phase, and the running tool's id while working. */
   update(phase: AvatarPhase, detail?:{toolId?:string|null}): void;
@@ -42,6 +43,10 @@ export interface AvatarRenderer {
   setPlacement?(kind:number):void;
   setViewport?(rect:{x:number;y:number;width:number;height:number}):void;
   setSupportSurface?(surface:SupportSurface|null):void;
+  /** Where the thing Hermes is operating is now, and this page's own screen position. */
+  setErrand?(value:Errand|null,panel?:{x:number;y:number}):void;
+  /** One step of computer use for her to be seen doing. `shown` is false when she sits it out. */
+  drive?(step:DriveStep):{shown:boolean};
   setCursor?(position:{x:number;y:number}|null):void;
   setPointingTarget?(position:{x:number;y:number}|null):void;
   setQuiet?(value:boolean):void;
@@ -66,7 +71,7 @@ export interface AvatarRenderer {
   scaleByWheel?(deltaPixels:number):void;
   loadAnimation?(file:File,kind:AnimationKind):Promise<void>;
   observeGeometry?(listener:()=>void):()=>void;
-  geometry?():{placement:number;supportReady:boolean;headReady?:boolean;seatX:number;seatY:number;feetY:number;standX?:number;standY?:number;autonomy?:number;goalX?:number;goalY?:number;hit:{x:number;y:number;width:number;height:number};head?:{x:number;y:number;width:number;height:number}}|undefined;
+  geometry?():{placement:number;supportReady:boolean;headReady?:boolean;seatX:number;seatY:number;feetY:number;standX?:number;standY?:number;autonomy?:number;goalX?:number;goalY?:number;standFor?:number;lift?:number;errand?:boolean;aloft?:boolean;hit:{x:number;y:number;width:number;height:number};head?:{x:number;y:number;width:number;height:number}}|undefined;
   loadModel(file: File): Promise<boolean>;
   /** Drawn anime look or the plain model. Applies in place, mid-motion; a model without drawings stays plain. */
   setAppearance?(value:'drawn'|'model'):void;
@@ -125,6 +130,21 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   // and points at it briefly when it appears. Guidance pointing takes priority.
   let uiFocus:{x:number;y:number}|null=null,uiFocusAt=-Infinity;
   let quiet=false, typingUntil=0;
+  // Hermes working in another window: where it is, held still on the screen while she flies.
+  const work=createDrive(),marks=createDriveMarks(host.ownerDocument);
+  let errand:Errand|null=null,panel={x:0,y:0},errandSeenAt=-Infinity;
+  /** Whether she takes it on herself: not asleep, asked for quiet, or a character who would rather watch. */
+  const drives=()=>!quiet&&!reducedMotion.matches&&!staged&&!dragging&&personality.movementEnergy>=.25&&placementKind!==3;
+  const errandHere=():Errand|null=>{
+    if(!errand)return null;
+    const here=(r:{x:number;y:number;width:number;height:number})=>({x:r.x-panel.x,y:r.y-panel.y,width:r.width,height:r.height});
+    return {...here(errand),window:errand.window?here(errand.window):null};
+  };
+  /** Where her hand goes: on a small control's middle, just inside the near end of a wide one. */
+  const errandPoint=()=>{
+    const r=work.step?errandHere():null,inset=r?Math.min(r.width/2,TOUCH_INSET):0;
+    return r&&{x:(locomotion?.facing??1)>0?r.x+inset:r.x+r.width-inset,y:r.y+r.height/2};
+  };
   let stageCue: import('./performance.js').StageCue|null=null, beatStart=0;
   const presenting=()=>phase==='idle' && !dragging && !quiet && !staged && !reducedMotion.matches && elapsed>=typingUntil ? stageCue : null;
   const replyLeadSide=(side:ReplyEdgeSide):'left'|'right'|null=>side==='left'?'left':side==='right'?'right':null;
@@ -153,7 +173,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     const t=Math.min(1,Math.max(0,(elapsed-beatStart-.28)/.62));
     return {...cue,x:cue.x+cue.pull*(1-t*t*(3-2*t))};
   }
-  const attendTarget=()=>pointingTarget??(uiFocus&&phase==='approval'?uiFocus:stageTarget());
+  const attendTarget=()=>pointingTarget??(uiFocus&&phase==='approval'?uiFocus:errandPoint()??stageTarget());
   const pointTarget=()=>pointingTarget??(uiFocus&&phase==='approval'&&elapsed-uiFocusAt<2.2?uiFocus:
     stageCue?.reveal ? null :
     elapsed-beatStart>.18 && elapsed-beatStart<1.2+(stageCue?.energy??0) ? stageTarget() : null);
@@ -183,7 +203,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   // Motion scripts: activity poses (thinking, reading, writing, typing, talking),
   // idle flourishes and on-demand motions, with props. See motionLayer.ts.
   let motionLayer:MotionLayer|undefined,toolId:string|null=null,background:'explore'|'research'|null=null;
-  let requested:{motion:MotionScript;seconds:number;expires:number}|null=null,flourish:{name:string;until:number}|null=null;
+  let requested:{motion:MotionScript;seconds:number;expires:number;own?:boolean;reply?:boolean}|null=null,ownRequest=false,nextAir=0,flourish:{name:string;until:number}|null=null;
   const life=createLife();
   let sceneAction:SceneAction|null=null,sceneStart=0,sceneToken=0,frameId=0;
   let edgeOffset=0,edgeSide=1;
@@ -224,7 +244,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   function resetBody() {
     clearScene();life.reset();
     stopNovelClip();
-    memory.reset();supports.reset();typingUntil=0;response=undefined;flourish=null;flourishes.reset();
+    memory.reset();supports.reset();typingUntil=0;response=waitingCue=undefined;flourish=null;flourishes.reset();
     requested=null;background=null;stageCue=null;delete host.dataset.replyContact;
     motionLayer?.stop();mood.reset();director.stop();
     body.reset();
@@ -233,12 +253,73 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     pointing?.reset();
   }
   let response: {name:string; until:number} | undefined;
+  // A reaction to a message that landed while the person was still typing or it was landing.
+  let waitingCue: {cue:NonNullable<ReturnType<typeof reaction>>; until:number} | undefined;
   function react(cue: ReturnType<typeof reaction>) {
-    if (!cue || elapsed<typingUntil || quiet || reducedMotion.matches || !vrm || dragging || idleTracker.sleeping || requested || motionLayer?.request) return;
+    if (!cue || quiet || reducedMotion.matches || !vrm || dragging || idleTracker.sleeping || requested || motionLayer?.request) return;
+    if (elapsed<typingUntil || locomotion) { waitingCue={cue,until:waitingCue?.cue===cue?waitingCue.until:elapsed+5}; return; }
+    waitingCue=undefined;
     feel(cue.face);
+    if(cue.air&&airReady(8)&&goAirborne(cue.air,true))return;
     response={name:cue.motion,until:elapsed+1.9};
   }
-  let floatWeight=0,leanRoll=0;
+  let leanRoll=0;
+  const chooseTravel=createTravel();
+  let travel:MotionScript|undefined;
+  // A close camera for moves in depth. The picture plane through its middle keeps
+  // its size and place, so seats, anchors and hit areas stay where they were.
+  let lens=0;
+  const HALF_FOV=Math.tan(THREE.MathUtils.degToRad(15)),CLOSE_CAMERA=1.6;
+  function restingDistance(){
+    const centreZ=modelPivot?.position.z??0;
+    return (fitDistance-centreZ)*(host.closest('.assistant-avatar-host')?.classList.contains('avatar-minimal')?3:1);
+  }
+  function applyLens(weight:number){
+    if(!weight&&!lens)return;
+    lens=weight;
+    const far=restingDistance(),near=Math.min(far,CLOSE_CAMERA*modelHeight*developmentModelScale*autoScale);
+    const distance=1/THREE.MathUtils.lerp(1/far,1/near,weight);
+    camera.position.z=(modelPivot?.position.z??0)+distance;
+    camera.fov=2*THREE.MathUtils.radToDeg(Math.atan(HALF_FOV*far/distance));
+    camera.updateProjectionMatrix();
+  }
+  /** Up close its head can leave the screen it is on: slide the body back until it shows. */
+  function keepHeadInView(weight:number){
+    const view=screenBounds,head=vrm?.humanoid.getNormalizedBoneNode('head');
+    if(!view||!head||!vrm||!modelPivot)return;
+    vrm.scene.updateMatrixWorld(true);camera.updateMatrixWorld();
+    const rect=host.getBoundingClientRect(),world=head.getWorldPosition(new THREE.Vector3());
+    const depth=camera.position.z-world.z;if(depth<=0)return;
+    const pixels=rect.height/(2*depth*Math.tan(THREE.MathUtils.degToRad(camera.fov/2)));
+    const at=world.clone().project(camera),x=rect.x+(at.x+1)*rect.width/2,y=rect.y+(1-at.y)*rect.height/2;
+    // The head joint sits at the jaw: hair needs more room on every side than the joint does.
+    const room=.2*modelHeight*modelPivot.scale.x*pixels;
+    const held=(v:number,low:number,size:number)=>room*2>=size?low+size/2:Math.min(low+size-room,Math.max(low+room,v));
+    const shift=new THREE.Vector3((held(x,view.x,view.width)-x)/pixels,(y-held(y,view.y,view.height))/pixels,0).multiplyScalar(weight);
+    const move=(by:THREE.Vector3)=>{vrm!.scene.position.add(by.divideScalar(modelPivot!.scale.x).applyQuaternion(modelPivot!.quaternion.clone().invert()));vrm!.scene.updateMatrixWorld(true);};
+    if(shift.lengthSq()>=1e-10)move(shift);
+    // Her canvas can end in the middle of the screen: she comes a little less close rather than have a hand cut off there.
+    const inside={left:rect.x>view.x+1,right:rect.right<view.x+view.width-1,top:rect.y>view.y+1};
+    let back=0;
+    for(const bone of ['leftMiddleDistal','rightMiddleDistal','leftHand','rightHand'] as const){
+      const node=vrm.humanoid.getNormalizedBoneNode(bone);if(!node)continue;
+      const p=node.getWorldPosition(new THREE.Vector3()),away=camera.position.z-p.z;if(away<=.05)continue;
+      p.project(camera);
+      const over=Math.max(inside.right?p.x:0,inside.left?-p.x:0,inside.top?p.y:0)/.9;
+      if(over>1)back=Math.max(back,(over-1)*away);
+    }
+    if(back>0)move(new THREE.Vector3(0,0,-back*weight));
+  }
+  /** Lively enough to leave the ground, and free to. */
+  const airReady=(sooner=0)=>!quiet&&!reducedMotion.matches&&!lying&&!dragging&&!staged&&!locomotion&&elapsed>=nextAir-sooner&&!idleTracker.sleeping&&
+    personality.movementEnergy>=.5&&personality.expressiveness>=.5&&personality.gestureFrequency>0;
+  /** Its own idea, not a request: it gives way and is forgotten if it cannot start soon. */
+  function goAirborne(name:string,reply=false){
+    const motion=builtinMotion(name);
+    if(!motion||requested||motionLayer?.request)return false;
+    requested={motion,seconds:motion.duration,expires:elapsed+8,own:true,reply};nextAir=elapsed+motion.duration+14;
+    return true;
+  }
   function updateGaze(delta:number){
     if(!vrm)return;
     const head=vrm.humanoid.getNormalizedBoneNode('head');const rawHead=vrm.humanoid.getRawBoneNode('head');if(!head||!rawHead)return;
@@ -335,8 +416,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     if(!root?.classList.contains('avatar-minimal'))return;
     // The fixed canvas reserves the maximum 3x extent. Keep its projection stable
     // while model scale changes, preserving smooth wheel motion at every size.
-    const centreZ=modelPivot?.position.z??0;
-    camera.position.z=centreZ+(fitDistance-centreZ)*3;
+    camera.position.z=(modelPivot?.position.z??0)+restingDistance();
   }
 
   function resize() {
@@ -424,7 +504,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       if(sceneAction){
         framingState=framing(sceneAction,elapsed-sceneStart);
         if(framingState.done||quiet||dragging||staged||stageCue||pointingTarget||phase!=='idle'||requested||
-           motionLayer?.request||reducedMotion.matches||elapsed<typingUntil||document.hidden)clearScene();
+           motionLayer?.request||motionLayer?.airborne||reducedMotion.matches||elapsed<typingUntil||document.hidden)clearScene();
       }
       animateLocomotion(delta);
       animateLiveliness(delta);
@@ -617,6 +697,20 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     const pivot=seated?seatOffset:feetOffset;
     modelPivot.position.set(pivotCenter.x,pivotCenter.y+base*pivot*(1-vertical),pivotCenter.z);
   }
+  /** Where a scripted hand meets the desktop: the edge it sits on, or the pointer. */
+  function touchPoint(kind:'ledge'|'cursor'|'target',near:THREE.Vector3){
+    const bounds=host.getBoundingClientRect(),z=near.z;
+    const at=near.clone().project(camera),x=bounds.x+(1+at.x)*bounds.width/2;
+    let point=kind==='cursor'?cursor:kind==='target'?errandPoint():null;
+    if(kind==='ledge'){
+      if(!seated||!supportSurface)return null;
+      point={x:THREE.MathUtils.clamp(x,supportSurface.x,supportSurface.x+supportSurface.width),y:supportSurface.y};
+    }
+    const ndc=point&&cursorNDC(point.x,point.y,bounds);
+    if(!ndc)return null;
+    cursorRay.setFromCamera(new THREE.Vector2(ndc.x,ndc.y),camera);
+    return cursorRay.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,0,1),-z),new THREE.Vector3());
+  }
   /** Rotate a bone about a world axis over its animated pose; restored next frame. */
   function turnBone(name:import('@pixiv/three-vrm').VRMHumanBoneName,axis:THREE.Vector3,angle:number){
     const node=vrm?.humanoid.getNormalizedBoneNode(name);if(!node||Math.abs(angle)<1e-4)return;
@@ -639,10 +733,9 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     const cheerT=elapsed-cheerStart;
     armsUp=approach(armsUp,(hopping&&progress>=0&&progress<.88)||(motion&&cheerT>=0&&cheerT<.9)?1:airborne?1.2:0,delta,10);
     flail=approach(flail,airborne?1:0,delta,8);
-    floatWeight=approach(floatWeight,motion&&kind==='float'?1:0,delta,5);
     // Lean into flight and throws; the liveliness layer applies it with the body turn.
-    leanRoll=approach(leanRoll,motion&&kind==='float'?-(locomotion?.facing??0)*.2:airborne?-(locomotion?.facing??0)*.12:0,delta,4);
-    if(walkWeight+crouchWeight+tuckWeight+armsUp+flail+floatWeight<.005)return;
+    leanRoll=approach(leanRoll,airborne?-(locomotion?.facing??0)*.12:0,delta,4);
+    if(walkWeight+crouchWeight+tuckWeight+armsUp+flail<.005)return;
     vrm.scene.updateMatrixWorld(true);
     lateral.set(1,0,0).applyQuaternion(modelPivot.quaternion);
     frontAxis.set(0,0,1).applyQuaternion(modelPivot.quaternion);
@@ -666,20 +759,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     const raise=armsUp*1.25+Math.sin(elapsed*14)*.3*flail;
     turnBone('leftUpperArm',frontAxis,raise);
     turnBone('rightUpperArm',frontAxis,-raise);
-    turnBone('spine',lateral,.08*w+.22*crouchWeight-.1*flail-.06*floatWeight);
-    // Floating: legs together and trailing, knees soft, arms drifting out.
-    if(floatWeight>.005){
-      const f=floatWeight,drift=Math.sin(elapsed*2.2);
-      for(const [leg,sign] of [['left',1],['right',-1]] as const){
-        turnBone(`${leg}UpperLeg`,lateral,(.18+.05*drift*sign)*f);
-        turnBone(`${leg}LowerLeg`,lateral,(.48-.16*drift*sign)*f);
-        turnBone(`${leg}Foot`,lateral,(.24+.06*drift*sign)*f);
-        turnBone(`${leg}UpperArm`,lateral,(.28+.07*drift*sign)*f);
-      }
-      turnBone('leftUpperArm',frontAxis,(.55+.08*drift)*f);
-      turnBone('rightUpperArm',frontAxis,-(.55+.08*drift)*f);
-      vrm.scene.position.y+=Math.sin(elapsed*3)*.012*modelHeight*f;
-    }
+    turnBone('spine',lateral,.08*w+.22*crouchWeight-.1*flail);
     vrm.scene.position.y+=((lift*lift-.5)*.02*w-.11*crouchWeight)*modelHeight;
   }
   /** Liveliness layer: runs after the mixer, before gaze, so gaze keeps priority. */
@@ -720,9 +800,9 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     const roam=lookAround.sample(elapsed,motion&&!quiet&&elapsed>=typingUntil&&standing&&!focus&&phase==='idle'&&!rest.sleeping&&!dragging);
     if(motion&&standing&&!rest.sleeping&&!dragging)yawTarget=focus&&pointerHit?THREE.MathUtils.clamp((focus.x-(pointerHit.x+pointerHit.width/2))/400,-1,1)*.45:roam;
     // Moving: face the direction of travel, mostly in profile.
-    if(motion&&moving)yawTarget=moving.facing*(moving.kind==='walk'?1.2:moving.kind==='hop'?.85:moving.kind==='float'?.6:.45);
+    if(motion&&moving)yawTarget=moving.facing*(moving.kind==='walk'?1.2:moving.kind==='fall'||moving.kind==='thrown'?.45:moving.kind==='hover'&&work.step?.3:0);
     bodyYaw=approach(bodyYaw,yawTarget,delta,moving?7:3);
-    if(modelPivot){modelPivot.rotation.y=bodyYaw;modelPivot.rotation.z=standing?leanRoll:0;}
+    if(modelPivot){modelPivot.rotation.set(0,bodyYaw,standing?leanRoll:0);}
     // Autonomous size: lean in for decisions and attention, only while standing free.
     const ceiling=3/Math.max(developmentModelScale,1e-3);
     const preferred=motion&&standing&&!quiet?Math.min(ceiling,presenting()?.wide ? 1+.55*personality.expressiveness : autonomousScaleTarget(phase,{sleeping:rest.sleeping,attention:hoverAttention.tracking,dragging,moving:Boolean(locomotion),speaking})):1;
@@ -775,15 +855,43 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       host.dataset.motion=motionLayer.name??'none';
       return;
     }
-    if (phase !== 'idle' || requested || motionLayer.request || dragging) director.stop();
-    else react(director.take(elapsed));
+    const mine=requested?requested.own:ownRequest;
+    if (phase !== 'idle' || ((requested || motionLayer.request) && !mine) || dragging) director.stop();
+    else if (!requested && !motionLayer.request) react(director.take(elapsed));
     const standing=!seated&&!lying;
     const allowed=(m:MotionScript|undefined):m is MotionScript=>Boolean(m)&&!reducedMotion.matches&&!lying&&!dragging&&(m!.stance!=='stand'||standing);
     // Keep a deferred request for up to ten minutes. Once handed off,
     // only the layer owns playback time, including fades and one-shot ends.
     if(requested&&elapsed>=requested.expires)requested=null;
     if(motionLayer.request&&!allowed(motionLayer.request))motionLayer.stop();
-    if(requested&&allowed(requested.motion)){
+    // Its own idea gives way to work; a reaction to what was just said comes before thinking it over.
+    if(requested?.own&&(quiet||dragging||(requested.reply?phase==='approval'||phase==='error':phase!=='idle')))requested=null;
+    if(waitingCue){if(elapsed>=waitingCue.until)waitingCue=undefined;else if(elapsed>=typingUntil&&!locomotion)react(waitingCue.cue);}
+    // Crossing the desktop: the pose follows native movement's own clock.
+    // Working in another window: poise, act and wait beside it.
+    const act=work.step&&driveAct(work.step),there=standing&&locomotion?.kind==='hover'&&Boolean(act)&&!motionLayer.request;
+    const oops=work.step?.stage==='failed',doing=act?driveMotion(oops?'drive-oops':act.motion,locomotion?.facing??1,work.serial):undefined;
+    work.tick(elapsed,delta,doing?.duration??1,there,phase==='thinking'||phase==='working'||phase==='approval');
+    if(work.step&&there&&doing){
+      interruptActivity();requested=null;travel=undefined;
+      motionLayer.play(null,elapsed,'travel');
+      motionLayer.play(work.clock<1?doing:driveMotion('drive-wait',locomotion?.facing??1)!,elapsed,'drive');
+      motionLayer.scrub(work.clock*doing.duration,'drive');
+      host.dataset.drive=work.clock<1?work.step.stage:'wait';
+      return finish();
+    }
+    motionLayer.play(null,elapsed,'drive');delete host.dataset.drive;
+    const flying=!reducedMotion.matches&&standing&&(locomotion?.kind==='float'||locomotion?.kind==='dash'||(locomotion?.kind==='hop'&&!actions.has('jump')))?locomotion:null;
+    if(flying){
+      travel??=flying.kind==='float'?chooseTravel(flying.facing):travelMotion(flying.kind==='dash'?'travel-dash':'travel-hop',flying.facing);
+      if(travel){
+        motionLayer.play(travel,elapsed,'travel');
+        motionLayer.scrub(Math.min(1,Math.max(0,flying.progress+(elapsed-flying.at)/Math.max(.1,flying.duration)))*travel.duration);
+      }
+    }else {travel=undefined;motionLayer.play(null,elapsed,'travel');}
+    if(flying)interruptActivity();
+    else if(requested&&allowed(requested.motion)&&locomotion?.kind!=='ready'){
+      ownRequest=Boolean(requested.own);
       motionLayer.play(requested.motion,elapsed,'request',requested.seconds);
       requested=null;
     }else if(!motionLayer.request){
@@ -794,7 +902,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       let offset=0;
       if(quiet||dragging||idleTracker.sleeping||reducedMotion.matches||lying||phase==='approval'||phase==='error'){
         memory.reset();flourish=null;
-      }else if(sceneAction||elapsed<typingUntil||stageCue||name||phase!=='idle'||(locomotion&&locomotion.kind!=='ready')||pointingTarget)interruptActivity();
+      }else if(sceneAction||elapsed<typingUntil||stageCue||name||phase!=='idle'||(locomotion&&locomotion.kind!=='ready')||pointingTarget||work.step)interruptActivity();
       else {
         if(flourish&&elapsed>=flourish.until)flourish=null;
         const resume=!flourish && memory.resume(elapsed);
@@ -803,9 +911,10 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
         }
         if(!flourish&&!memory.waiting){
           const energy=autonomyEnergy(phase,{reducedMotion:reducedMotion.matches,sleeping:idleTracker.sleeping,dragging,speaking:false});
-          const suggestion=flourishes.pick(elapsed,{seated,expressive:personality.expressiveness>.8&&personality.movementEnergy>.7,energy:Math.min(1,energy*2*personality.gestureFrequency),sleepy:false});
+          const suggestion=flourishes.pick(elapsed,{seated,lively:airReady(),expressive:personality.expressiveness>.8&&personality.movementEnergy>.7,energy:Math.min(1,energy*2*personality.gestureFrequency),sleepy:false});
           const pick=suggestion?life.choose(suggestion,personality,elapsed):null;
           const m=pick?builtinMotion(pick):undefined;
+          if(pick&&m?.stance==='stand'&&AIR_FLOURISHES.includes(pick)){goAirborne(pick);return;}
           if(pick&&m&&allowed(m))flourish={name:pick,until:elapsed+(m.loop?m.duration*2:m.duration)};
         }
         name=flourish?.name??null;
@@ -813,12 +922,19 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const m=name?builtinMotion(name):undefined;
       motionLayer.play(allowed(m)?m:null,elapsed,'activity',undefined,offset);
     }
+    finish();
+    function finish(){
+    if(!vrm||!motionLayer)return;
     const grounded = standing && !dragging && dragWeight < .01 && !sceneAction &&
       (!locomotion || locomotion.kind==='ready') && elapsed-hopStart>.35 &&
-      elapsed-squashStart>.4 && walkWeight+tuckWeight+floatWeight<.01;
+      elapsed-squashStart>.4 && walkWeight+tuckWeight<.01;
     const result=motionLayer.apply(elapsed,delta,grounded ? plant : undefined);
+    applyLens(result.lens);
+    if(result.lens&&motionLayer.source!=='drive')keepHeadInView(result.lens);
     if(result.weight>0&&vrm.expressionManager)for(const [name,value] of Object.entries(result.face)){const current=vrm.expressionManager.getValue(name)??0;vrm.expressionManager.setValue(name,current+(value-current)*result.weight);}
     host.dataset.motion=motionLayer.name??'none';
+    marks.update(work,errandHere(),elapsed,phase==='approval'&&work.step?.stage==='aim',locomotion?.facing??1,locomotion?.kind==='hover');
+    }
   }
   function visibility() {
     if(document.hidden){overlayBudget.deactivate(ownerToken);resetBody();}
@@ -831,7 +947,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
 
   const api: AvatarRenderer = {
     observeGeometry(listener){geometryListeners.add(listener);return()=>geometryListeners.delete(listener);},
-    observeConversation(id,message){if(conversation!==id){conversation=id;resetBody();}react(director.observe(id,message,elapsed));},
+    observeConversation(id,message){if(conversation!==id){conversation=id;resetBody();}const cue=director.observe(id,message,elapsed);if(cue&&message?.role==='user')typingUntil=Math.min(typingUntil,elapsed);react(cue);},
     replayReactions(){return phase==='idle' && !reducedMotion.matches ? director.replay(elapsed) : 0;},
     update(next,detail) { const previous=phase;phase = next;
       if(next!==previous){
@@ -844,8 +960,8 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const motion=spec.motion!==undefined?normalizeMotion(spec.motion):builtinMotion(String(spec.name??''));
       if(!motion)throw new Error(`There is no built-in motion named "${String(spec.name??'')}".`);
       const seconds=typeof spec.seconds==='number'&&Number.isFinite(spec.seconds)?Math.min(120,Math.max(.5,spec.seconds)):motion.loop?Math.max(8,motion.duration*2):motion.duration;
-      memory.reset();response=undefined;director.stop();requested={motion,seconds,expires:elapsed+600};flourish=null;idleTracker.activity(elapsed);
-      const deferred=motion.stance==='stand'&&(seated||lying)?'This motion needs it standing. It will wait up to ten minutes.':undefined;
+      memory.reset();response=waitingCue=undefined;director.stop();requested={motion,seconds,expires:elapsed+600};flourish=null;idleTracker.activity(elapsed);
+      const deferred=motion.stance==='stand'&&(lying||(seated&&(quiet||placementKind===0)))?'This motion needs it standing. It will wait up to ten minutes.':undefined;
       return {name:motion.name,label:motion.label,seconds,...(deferred?{deferred}:{})};
     },
     playNovelClip(clip,options){
@@ -868,13 +984,14 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       return {name:clip.name,duration};
     },
     stopMotion(){
+      work.end();
       clearScene();life.event('stop',elapsed);
       stopNovelClip();
       if(stageCue?.reveal){pointing?.reset();delete host.dataset.replyContact;delete host.dataset.grips;}
       memory.reset();flourishes.dismiss(elapsed);
       body.stop(elapsed);
       director.stop();
-      response=undefined;
+      response=waitingCue=undefined;
       flourish=null;
       requested=null;
       cheerStart=hopStart=-Infinity;
@@ -901,7 +1018,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     setLocomotion(value){
       if(staged)return;
       const previous=locomotion?.kind;
-      locomotion=value&&['ready','walk','hop','float','fall','thrown'].includes(value.kind)&&[value.facing,value.progress,value.duration,value.speed].every(Number.isFinite)?{...value,at:elapsed}:null;
+      locomotion=value&&['ready','walk','hop','float','dash','hover','stand','fall','thrown'].includes(value.kind)&&[value.facing,value.progress,value.duration,value.speed].every(Number.isFinite)?{...value,at:elapsed}:null;
       const next=locomotion?.kind;
       if(next===previous)return;
       if((next==='fall'||next==='thrown')&&vrm)feel('fall');
@@ -912,6 +1029,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     },
     setPanelMotion(value){
       if(![value.x,value.y].every(Number.isFinite))return;
+      panel={x:value.x,y:value.y};if(value.dragging)work.end();
       inertia.observe(value,elapsed);
       if(dragging&&!value.dragging&&vrm)feel('land');
       if(value.dragging){clearScene();idleTracker.activity(elapsed);}
@@ -1014,6 +1132,23 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     },
     setSeated(next){seated=next;if(elapsed>=gestureUntil)chooseAnimation();},
     setViewport(rect){screenBounds=rect;},
+    setErrand(value,at){
+      if(at&&[at.x,at.y].every(Number.isFinite))panel={x:at.x,y:at.y};
+      const placed=(r:{x:number;y:number;width:number;height:number})=>({x:r.x+panel.x,y:r.y+panel.y,width:r.width,height:r.height});
+      errand=value&&[value.x,value.y,value.width,value.height].every(Number.isFinite)?{...placed(value),window:value.window?placed(value.window):null}:null;
+      if(errand)errandSeenAt=elapsed;
+      // Its window closed, or someone picked her up.
+      else if(work.step&&elapsed-errandSeenAt>.6)work.end();
+    },
+    drive(step){
+      if(!vrm||!drives()){work.end();return {shown:false};}
+      if(step.stage==='end'){work.show(step,elapsed);return {shown:Boolean(work.step)};}
+      clearScene();idleTracker.activity(elapsed);errandSeenAt=elapsed;waitingCue=undefined;
+      if(requested?.own)requested=null;
+      if(ownRequest&&motionLayer?.request)motionLayer.stop();
+      work.show(step,elapsed);
+      return {shown:Boolean(work.step)};
+    },
     setSupportSurface(value){
       const next=supports.observe(value,elapsed);
       supportSurface=next?value:null;
@@ -1054,11 +1189,14 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       // Native placement must not attach to a contact measured midway through a pose blend.
       const supportReady=!(seated||lying)||captureSupportAt===Infinity;
       // Feet contact for native walking and hopping; held steady while a move runs.
-      if(!locomotion||!stand)stand=project(standWorld);
+      if(!stand||((!locomotion||(locomotion.kind==='ready'&&!seated))&&!motionLayer?.airborne))stand=project(standWorld);
       // A motion that holds it in place, or one it was asked to play, keeps it put.
       const autonomy=motionLayer?.holding||motionLayer?.source==='request'?0:autonomyEnergy(phase,{reducedMotion:reducedMotion.matches,sleeping:idleTracker.sleeping,dragging,speaking:speech.speaking(performance.now()/1000)});
+      // A standing motion asked for on a seat: get up for it, clear of the edge if it turns over.
+      const rise=requested?.motion.stance==='stand'&&!quiet&&!reducedMotion.matches&&!dragging&&elapsed>=typingUntil&&!stageCue?requested:null;
+      const standFor=rise?{standFor:rise.seconds+.35,lift:airborne(rise.motion)?1:0}:locomotion?.kind==='hover'||locomotion?.kind==='stand'?{standFor:motionLayer?.request?undefined:0}:{};
       const goal=pointingTarget?{goalX:pointingTarget.x,goalY:pointingTarget.y}:{};
-      return{placement:placementKind,supportReady,headReady:elapsed>=headSettlesAt,seatX:support.x,seatY:support.y,feetY:bottom,standX:Math.max(0,stand.x),standY:Math.max(0,stand.y),autonomy:sceneAction||quiet||elapsed<typingUntil||stageCue||memory.waiting?0:Math.min(1,autonomy*2*personality.movementEnergy),...goal,hit:pointerHit,head};
+      return{placement:placementKind,supportReady,headReady:elapsed>=headSettlesAt,seatX:support.x,seatY:support.y,feetY:bottom,standX:Math.max(0,stand.x),standY:Math.max(0,stand.y),autonomy:sceneAction||quiet||elapsed<typingUntil||stageCue||memory.waiting?0:Math.min(1,autonomy*2*personality.movementEnergy),...goal,...standFor,errand:Boolean(work.step&&drives()),aloft:Boolean(motionLayer?.airborne||(locomotion&&locomotion.kind!=='ready'&&locomotion.kind!=='walk')),hit:pointerHit,head};
     },
     setAppearance(value){
       appearance=value;showAppearance();
@@ -1121,12 +1259,12 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       camera.far = Math.max(100, distance * 4);
       camera.lookAt(center);
       camera.updateProjectionMatrix();
-      modelPivot=new THREE.Group();modelPivot.position.copy(center);next.scene.position.sub(center);rootRest.copy(next.scene.position);modelPivot.add(next.scene);scene.add(modelPivot);pivotCenter.copy(center);feetOffset=bounds.min.y-center.y;autoScale=1;bodyYaw=0;applyPivotScale();modelPivot.rotation.set(0,0,0);
-      motionLayer?.dispose();requested=null;flourish=null;flourishes.reset();floatWeight=leanRoll=0;
+      modelPivot=new THREE.Group();modelPivot.rotation.order='YXZ';modelPivot.position.copy(center);next.scene.position.sub(center);rootRest.copy(next.scene.position);modelPivot.add(next.scene);scene.add(modelPivot);pivotCenter.copy(center);feetOffset=bounds.min.y-center.y;autoScale=1;bodyYaw=0;applyPivotScale();modelPivot.rotation.set(0,0,0);
+      motionLayer?.dispose();requested=null;flourish=null;flourishes.reset();leanRoll=lens=0;travel=undefined;camera.fov=30;
       plant=createStance(modelPivot,next.scene,
         name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName),
         node=>gazeBones.push({node,base:node.quaternion.clone()}));
-      motionLayer=createMotionLayer({vrm:next,pivot:modelPivot,scene,modelHeight:size.y,floorLocal:feetOffset,remember:node=>gazeBones.push({node,base:node.quaternion.clone()})});
+      motionLayer=createMotionLayer({viewer:()=>camera.position,surface:touchPoint,vrm:next,pivot:modelPivot,scene,modelHeight:size.y,floorLocal:feetOffset,remember:node=>gazeBones.push({node,base:node.quaternion.clone()})});
       resetBody();
       mood.reset();inertia.reset();idleTracker.reset(elapsed);sleepWeight=0;dragWeight=0;hopStart=patStart=-Infinity;lastHead=undefined;pokes.length=0;springBase.clear();mouth.reset();speech.reset();speechAccent=0;locomotion=null;stand=undefined;walkWeight=crouchWeight=tuckWeight=armsUp=flail=0;squashStart=cheerStart=-Infinity;
       // Spring settings are world-space lengths/forces in three-vrm 3.5.5.
@@ -1156,7 +1294,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       renderer.setAnimationLoop(null);
       document.removeEventListener('visibilitychange', visibility);
       resizeObserver.disconnect();
-      pointing?.reset();pointingTarget=null;motionLayer?.dispose();
+      marks.dispose();pointing?.reset();pointingTarget=null;motionLayer?.dispose();
       drawn?.dispose();drawn=null;
       if (vrm) VRMUtils.deepDispose(vrm.scene);
       bones.clear();

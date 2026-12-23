@@ -5,7 +5,10 @@ import os
 import stat
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from pathlib import Path
 
 SRC = Path(__file__).parents[1] / 'src-tauri/src'
 spec = importlib.util.spec_from_file_location('hermes_companion', SRC / 'hermes_companion.py')
@@ -45,9 +48,13 @@ def load_plugin():
 class FakeContext:
     def __init__(self):
         self.tools = []
+        self.hooks = {}
 
     def register_tool(self, **kwargs):
         self.tools.append(kwargs)
+
+    def register_hook(self, name, handler):
+        self.hooks[name] = handler
 
 
 class ProfilesStatusToolTest(unittest.TestCase):
@@ -76,6 +83,72 @@ class ProfilesStatusToolTest(unittest.TestCase):
         tool = ctx.tools[0]
         self.assertEqual((tool['name'], tool['toolset']), (companion.STATUS_TOOL, companion.STATUS_TOOLSET))
         self.assertIn('avatar_settings_read', tool['description'])
+
+    def drive(self, *calls):
+        """The steps the avatar is shown for (hook, args, result, status) calls."""
+        plugin, ctx, shown = load_plugin(), FakeContext(), []
+        plugin['_show'] = shown.append
+        plugin['register'](ctx)
+        self.assertEqual(sorted(ctx.hooks), sorted(companion.STATUS_PLUGIN_MANIFEST['provides_hooks']))
+        for stage, args, *rest in calls:
+            result, status = (rest + [None, 'ok'])[:2] if len(rest) < 2 else rest
+            hook = ctx.hooks['pre_tool_call' if stage == 'pre' else 'post_tool_call']
+            given = json.loads(json.dumps(args))
+            self.assertIsNone(hook(tool_name='computer_use', args=args, session_id='s', result=result, status=status))
+            self.assertEqual(args, given, 'the call is never changed')
+        return shown
+
+    def test_computer_use_is_shown_where_it_happens_from_the_last_capture(self):
+        capture = json.dumps({'mode': 'som', 'width': 624, 'height': 461, 'app': 'notepad.exe', 'window_title': 'Notes',
+                              'elements': [{'index': 3, 'role': 'Button', 'label': 'Save', 'bounds': [1488, 349, 120, 36]},
+                                           {'index': 4, 'role': 'Edit', 'label': 'x', 'bounds': None}]})
+        aim, seen, click, wheel, blind = self.drive(
+            ('pre', {'action': 'capture', 'app': 'notepad'}), ('post', {'action': 'capture', 'app': 'notepad'}, capture),
+            ('pre', {'action': 'click', 'element': 3}), ('pre', {'action': 'scroll', 'coordinate': [100, 200], 'direction': 'down'}),
+            ('pre', {'action': 'click', 'element': 4}))
+        self.assertEqual(aim, {'stage': 'aim', 'action': 'capture', 'app': 'notepad'})
+        self.assertEqual((seen['stage'], seen['title']), ('done', 'Notes'))
+        self.assertEqual(click, {'stage': 'aim', 'action': 'click', 'app': 'notepad.exe', 'title': 'Notes', 'screen': [1488, 349, 120, 36]})
+        self.assertEqual((wheel['point'], wheel['size'], wheel['direction']), ([100, 200], [624, 461], 'down'))
+        self.assertNotIn('screen', blind)
+
+    def test_captures_that_carry_a_picture_are_read_from_their_summary(self):
+        summary = ("capture mode=som 800x600 app=calc.exe window='Calculator'\n2 interactable element(s):\n"
+                   "  #1 Button 'Five @ 5' @ (40, 50, 60, 70) [calc.exe]\n  #2 Button 'x' @ bounds-unknown (click by element index)")
+        shown = self.drive(('post', {'action': 'capture'}, {'_multimodal': True, 'text_summary': summary}),
+                           ('pre', {'action': 'drag', 'from_element': 1, 'to_coordinate': [400, 300]}),
+                           ('post', {'action': 'drag', 'from_element': 1, 'to_coordinate': [400, 300]}, '{"ok": true}'))
+        self.assertEqual((shown[0]['title'], shown[1]['screen'], shown[2]['point']), ('Calculator', [40, 50, 60, 70], [400, 300]))
+
+    def test_typed_text_and_keys_never_leave_the_tool_and_failures_show(self):
+        shown = self.drive(('pre', {'action': 'type', 'text': 'hunter2', 'app': 'bank'}),
+                           ('post', {'action': 'type', 'text': 'hunter2', 'app': 'bank'}, '{"error": "no"}', 'error'),
+                           ('pre', {'action': 'key', 'keys': 'ctrl+shift+q'}), ('pre', {'action': 'set_value', 'value': 'hunter2'}),
+                           ('pre', {'action': 'wait'}), ('pre', {'action': 'list_windows'}))
+        self.assertEqual([(s['stage'], s['action']) for s in shown],
+                         [('aim', 'type'), ('failed', 'type'), ('aim', 'key'), ('aim', 'set_value')])
+        self.assertNotIn('hunter2', json.dumps(shown))
+        self.assertNotIn('ctrl', json.dumps(shown))
+
+    def test_the_end_of_a_turn_is_told_once_and_only_after_computer_use(self):
+        plugin, shown = load_plugin(), []
+        plugin['_show'] = shown.append
+        plugin['on_session_end'](session_id='s', completed=True)
+        plugin['pre_tool_call'](tool_name='computer_use', args={'action': 'click'}, session_id='s')
+        plugin['on_session_end'](session_id='other')
+        plugin['on_session_end'](session_id='s', interrupted=True)
+        plugin['on_session_end'](session_id='s')
+        self.assertEqual([s['stage'] for s in shown], ['aim', 'end'])
+
+    def test_showing_a_step_never_holds_up_the_tool(self):
+        plugin, started, release = load_plugin(), threading.Event(), threading.Event()
+        plugin['_ctl'] = lambda *args, **kwargs: (started.set(), release.wait(5))
+        begun = time.monotonic()
+        for _ in range(40):
+            plugin['pre_tool_call'](tool_name='computer_use', args={'action': 'click'}, session_id='s')
+        self.assertLess(time.monotonic() - begun, .5)
+        self.assertTrue(started.wait(2))
+        release.set()
 
     def test_present_summarizes_busy_profiles_and_background_claim(self):
         result = load_plugin()['present'](STATUS)

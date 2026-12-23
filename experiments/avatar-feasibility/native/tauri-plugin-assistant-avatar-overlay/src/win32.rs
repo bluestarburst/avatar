@@ -6,7 +6,7 @@
 //! regions, per-monitor-DPI placement, and sitting on window, taskbar and display
 //! edges. The rules live in `placement.rs`; this file only observes the OS into a
 //! `Frame` and applies the engine's `Output`. Everything runs on the main thread.
-use crate::placement::{Desktop, Engine, Frame, Geometry, Monitor, Output, PlacementReply, Point, Rect, Support};
+use crate::placement::{Desktop, Engine, Errand, Frame, Geometry, Monitor, Output, PlacementReply, Point, Rect, Support};
 use crate::window_target::AVATAR_WINDOW_LABEL;
 use std::{
     ffi::c_void,
@@ -18,7 +18,7 @@ use std::{
 };
 use tauri::{AppHandle, Manager, WebviewWindow, Wry};
 use windows_sys::{core::BOOL, Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+    Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::{
         Dwm::{
             DwmGetWindowAttribute, DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_BORDER_COLOR,
@@ -27,14 +27,14 @@ use windows_sys::{core::BOOL, Win32::{
         },
         Gdi::{ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, SetWindowRgn, HDC, HMONITOR, MONITORINFO},
     },
-    System::Threading::GetCurrentProcessId,
+    System::Threading::{GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION},
     UI::{
         HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
         Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, VK_LBUTTON, VK_RBUTTON},
         Shell::{DefSubclassProc, SetWindowSubclass},
         WindowsAndMessaging::{
             EnumWindows, GetWindow, GW_CHILD, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetSystemMetrics,
-            GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+            GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
             SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW, WindowFromPoint, GA_ROOT,
             GWL_EXSTYLE, SM_CXDOUBLECLK, SM_SWAPBUTTON, GWL_STYLE, SPI_GETCLIENTAREAANIMATION,
             SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING,
@@ -59,6 +59,7 @@ pub struct Overlay {
     stop: AtomicBool,
     busy: AtomicBool,
     started: Instant,
+    covered: Mutex<Option<(Instant, bool)>>,
 }
 
 /// One consistent look at the desktop.
@@ -448,14 +449,34 @@ impl Overlay {
     }
 
     /// Optionally accept the renderer's latest geometry, then report native placement state.
+    /// Whether an application really fills a display. Windows also says so for a
+    /// full-screen click-through layer, such as the pointer Hermes' computer-use
+    /// driver draws, and she must not go quiet for that.
+    pub fn screen_covered(&self) -> bool {
+        let Ok(mut seen) = self.covered.lock() else { return true };
+        if let Some((at, covered)) = *seen {
+            if at.elapsed().as_millis() < 500 {
+                return covered;
+            }
+        }
+        let covered = self
+            .with_engine(|_, frame, desktop| {
+                let windows = desktop.windows();
+                frame.monitors.iter().any(|m| crate::placement::full_screen(&windows, &m.frame))
+            })
+            .unwrap_or(true);
+        *seen = Some((Instant::now(), covered));
+        covered
+    }
+
     pub fn placement(&self, geometry: Option<Geometry>) -> Result<(PlacementReply, i32), String> {
-        self.with_engine(|engine, frame, _| {
+        self.with_engine(|engine, frame, desktop| {
             if let Some(geometry) = geometry {
                 if !engine.set_geometry(geometry, frame.size, frame.scale) {
                     return Err("Native geometry validation failed.".to_owned());
                 }
             }
-            Ok((engine.reply(frame), engine.kind()))
+            Ok((engine.reply(frame, desktop), engine.kind()))
         })?
     }
 
@@ -485,6 +506,7 @@ pub fn attach(window: &WebviewWindow<Wry>, slot: &Slot) -> Result<Arc<Overlay>, 
         stop: AtomicBool::new(false),
         busy: AtomicBool::new(false),
         started: Instant::now(),
+        covered: Mutex::new(None),
     });
     window.as_ref().set_auto_resize(false).map_err(|e| e.to_string())?;
     overlay.remove_dwm_frame();
@@ -555,6 +577,93 @@ pub fn next_display(app:&AppHandle<Wry>)->Result<(),String>{
     let mut view=overlay.observe().ok_or("Display unavailable.")?;
     view.scale=target_scale;
     overlay.layout(origin,size,&view)
+}
+
+fn window_title(hwnd: HWND) -> String {
+    let mut buffer = [0u16; 512];
+    let len = unsafe { GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
+    String::from_utf16_lossy(&buffer[..len.max(0) as usize])
+}
+
+/// The executable a window belongs to, without its folder or extension.
+fn program(pid: u32) -> String {
+    let mut buffer = [0u16; 512];
+    let mut len = buffer.len() as u32;
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return String::new();
+        }
+        let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        if ok == 0 {
+            return String::new();
+        }
+    }
+    let path = String::from_utf16_lossy(&buffer[..len as usize]);
+    std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// The frontmost window that fits what an agent said about it.
+fn find_window(target: &crate::ErrandTarget, windows: &[Support]) -> Option<Support> {
+    let of = |s: &Support| {
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd_of(s.id), &mut pid) };
+        pid
+    };
+    if let Some(id) = target.window_id {
+        if let Some(found) = windows.iter().find(|s| s.id == id as isize) {
+            return Some(*found);
+        }
+    }
+    if let Some(title) = target.title.as_deref().filter(|t| !t.is_empty()) {
+        if let Some(found) = windows.iter().find(|s| window_title(hwnd_of(s.id)) == title) {
+            return Some(*found);
+        }
+    }
+    if let Some(pid) = target.pid {
+        if let Some(found) = windows.iter().find(|s| of(s) == pid) {
+            return Some(*found);
+        }
+    }
+    let app = target.app.as_deref()?.trim().to_lowercase();
+    let app = app.strip_suffix(".exe").unwrap_or(&app);
+    (app.len() >= 2).then(|| windows.iter().find(|s| {
+        program(of(s)).to_lowercase().contains(app) || window_title(hwnd_of(s.id)).to_lowercase().contains(app)
+    }).copied())?
+}
+
+/// Point her at something in another application, or end the errand with `None`.
+/// Returns whether it was found. Nothing here reads or changes that application.
+pub fn set_errand(app: &AppHandle<Wry>, target: Option<crate::ErrandTarget>) -> Result<bool, String> {
+    let overlay = attached(app).ok_or("Avatar unavailable.")?;
+    overlay.with_engine(|engine, frame, desktop| {
+        let Some(target) = target else {
+            engine.errand = None;
+            return false;
+        };
+        let windows = desktop.windows();
+        let window = find_window(&target, &windows);
+        let next = match (window, target.at) {
+            (None, Some(crate::ErrandAt::Screen([x, y, w, h]))) => Some(Errand { window: None, part: Rect::new(x, y, w.max(1.0), h.max(1.0)) }),
+            (None, _) => None,
+            (Some(s), Some(crate::ErrandAt::Screen([x, y, w, h]))) => Some(Errand { window: Some(s.id), part: Rect::new(x - s.rect.x, y - s.rect.y, w.max(1.0), h.max(1.0)) }),
+            // Coordinates are read off a screenshot of the window, possibly a smaller one.
+            (Some(s), Some(crate::ErrandAt::Image { point: [x, y], size: [w, h] })) => {
+                let (kx, ky) = (s.rect.width / w.max(1.0), s.rect.height / h.max(1.0));
+                Some(Errand { window: Some(s.id), part: Rect::new(x * kx - 14.0, y * ky - 14.0, 28.0, 28.0) })
+            }
+            // The window itself: keep the control she is already at, else take the side with room.
+            (Some(s), None) => engine.errand.filter(|e| e.window == Some(s.id)).or_else(|| {
+                let screen = frame.monitors.iter().find(|m| m.frame.intersects(&s.rect)).map_or(s.rect, |m| m.frame);
+                let left = s.rect.x - screen.x > screen.right() - s.rect.right();
+                let x = if left { 0.0 } else { s.rect.width - 24.0 };
+                Some(Errand { window: Some(s.id), part: Rect::new(x, s.rect.height * 0.34, 24.0, s.rect.height * 0.2) })
+            }),
+        };
+        engine.errand = next;
+        next.is_some()
+    })
 }
 
 /// Tray placement modes (auto, taskbar, display bottom, free).

@@ -164,7 +164,7 @@ test('wide reveal shares one named edge trajectory from either side, reprojects 
   const atMid=sampleReveal(leftCue.reveal,leftCue.reveal.startedAt+REVEAL_DELAY_MS+REVEAL_DURATION_MS/2);
   const atEnd=sampleReveal(leftCue.reveal,leftCue.reveal.startedAt+REVEAL_DELAY_MS+REVEAL_DURATION_MS);
   assert.equal(atStart.point.x,leftCue.reveal.anchor.x+leftCue.pull);
-  assert.equal(atMid.progress,0.5);
+  assert.ok(Math.abs(atMid.progress-0.5)<1e-9);
   assert.equal(atEnd.point.x,leftCue.reveal.anchor.x);
   assert.equal(atEnd.done,true);
   // 2. Resize halfway through reprojects the anchor without restarting startedAt.

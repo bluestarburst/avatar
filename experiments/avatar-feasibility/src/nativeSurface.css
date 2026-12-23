@@ -36,6 +36,7 @@ body:not([data-avatar-overlay="true"]) .avatar-minimal .assistant-avatar-host { 
   transition:opacity 180ms ease,visibility 0s linear 180ms;
 }
 .avatar-minimal .avatar-composer[data-expanded="true"] {height:var(--composer-height,56px);padding:6px;opacity:1;visibility:visible;pointer-events:auto;transition-delay:0s;}
+.avatar-minimal .avatar-composer[data-expanded="true"][data-aloft="true"]:has(textarea:placeholder-shown) {opacity:0;pointer-events:none;}
 .avatar-minimal .composer-expanded {display:flex;align-items:flex-end;gap:8px;width:100%;height:100%;}
 .avatar-minimal .avatar-composer button {
   width:40px;height:40px;min-height:40px;flex:0 0 40px;padding:9px;border:0;border-radius:50%;
@@ -114,6 +115,8 @@ body:not([data-avatar-overlay="true"]) .avatar-minimal .assistant-avatar-host { 
 .avatar-minimal .avatar-settings button[data-settings-id=stage-quiet] {margin-bottom:4px;border-bottom:1px solid #ffffff1a;}
 
 
+.avatar-minimal .avatar-speech {transition:opacity .2s;}
+.avatar-minimal .avatar-speech[data-aloft="true"] {opacity:0;pointer-events:none;}
 /* Only the narrow clipping edges fade. Long bubbles keep a fully sharp centre. */
 .avatar-minimal .avatar-speech,.avatar-minimal .avatar-speech-overflow {--history-edge:min(18px,10%);}
 .avatar-minimal .avatar-speech {

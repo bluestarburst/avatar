@@ -68,6 +68,23 @@ These are planned deliverables. Optional experiments can close with a documented
 | P9.1 · Sparse neural frames | Replay the P8.1 gesture with cached art, CPU-only and VRAM-capped keyframes, then continuous generation where feasible. Use Studio matrix `ctx-ed8548fa-c11d-4066-bda2-a87f068017ff`. | Compare consistency, late frames, memory, token throughput, speech and Stop latency. Drop stale art and show native fallback under contention. |
 | P10.1 · Enrolled handoff | Transfer expiring intention, mood and progress between same-profile enrolled surfaces. Recompute local geometry and wait for readiness before retiring the source. | Demonstrate desktop-to-phone success and disconnect recovery with one speaker, unchanged inference host and no transferred permissions, screenshots or transcript. |
 
+## Autonomous character plan
+
+The long-running plan (phases A1–A9) is Studio entry `ctx-a0c60c5f-8d7f-436e-847b-e48c1e630ec6`. Update that entry when a phase changes. It is separate from P9.1 and P10.1 above.
+
+| ID | State | Where |
+| --- | --- | --- |
+| A1 · Ene-like body language | Built on Windows, local | `motionScript.mjs`, `motionLibrary.mjs`, `motionLayer.ts`, `placement/locomotion.rs` |
+| A2 · Acting out computer use | Built on Windows, local | `driveStage.ts`, `avatar_motion.rs`, `assistant-status` plugin in `hermes_companion.py` |
+| A3 · Activities of its own | Next | Studio item `avatar-own-activities` |
+| A7 · Conversation timing | Planned | `avatar-conversation-timing` |
+| A4 · Memory of places | Planned | `avatar-place-memory` |
+| A5 · Initiative | Planned | `avatar-initiative` |
+| A6 · Its own interface | Planned | `avatar-own-interface` |
+| A8 · macOS and several displays | Planned | `avatar-drive-macos` |
+
+Movement rule, measured from one reference clip of Takomoto Ene: pose changes take 0.3–0.5 s, holds last 0.5–1.6 s, and 40–68% of frames in a shot are identical. Draw back, burst, hold with one small part still moving, burst away. Use depth.
+
 ## Windows implementation and evidence
 
 The six priorities extend the A–E checkpoint at `420790c`. All links refer to this checkout. The behavior remains local to the active character. No new inference slot, network transport or computer-use executor is involved.

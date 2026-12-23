@@ -18,10 +18,24 @@ const WALK_HEIGHTS: f64 = 0.45;
 const HOP_WINDUP: f64 = 0.18;
 /// Seconds to wait for the renderer to stand before moving anyway.
 const STAND_TIMEOUT: f64 = 1.5;
-/// Floating speed in body heights per second, and the lift-off before she drifts.
-const FLOAT_HEIGHTS: f64 = 1.6;
-const FLOAT_LIFTOFF: f64 = 0.3;
+/// A flight is two bursts with a pose held in the air between them. The renderer's
+/// travel motions (`motionLibrary.mjs`) are keyed to the same fractions.
+const COIL_END: f64 = 0.10;
+const DASH_END: f64 = 0.30;
+const HANG_END: f64 = 0.66;
+const ARRIVE_END: f64 = 0.86;
+/// Rising from a seat for a standing motion, and coming back down to it.
+const RISE: f64 = 0.35;
+const RISE_HEIGHTS: f64 = 0.45;
 const MOTION_ANCHOR: i32 = -1;
+/// Where she hovers beside something she is working on, in standing heights from
+/// it: near enough to touch, with her shoulder a little above it.
+const REACH_X: f64 = 0.40;
+const REACH_Y: f64 = 0.66;
+/// How far inside a wide control she touches it, in CSS pixels (`TOUCH_INSET`).
+const TOUCH_INSET: f64 = 26.0;
+/// The travel motion `travel-dash` is keyed to the same fraction.
+const LEAN_END: f64 = 0.16;
 
 /// A place the avatar can rest: a window or taskbar edge, or a display floor.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,8 +50,12 @@ pub struct Seat {
 pub enum Plan {
     Walk { to: f64 },
     Hop { landing: Seat },
-    /// Far or high destinations: she floats there on a gentle arc.
+    /// Far or high destinations: she flies there, stopping to hang in the air.
     Float { landing: Seat },
+    /// Up on her feet above her own seat for a while; `lift` clears the edge for turning over.
+    Stand { seconds: f64, lift: bool },
+    /// Off to hover beside the thing she is working on (`Engine::errand`).
+    Visit,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -53,7 +71,10 @@ pub struct Pending {
 pub enum Motion {
     Walk { seat: Seat, from: f64, to: f64, start: f64, duration: f64 },
     Hop { from: Point, landing: Seat, start: f64, duration: f64, apex: f64 },
-    Float { from: Point, landing: Seat, start: f64, duration: f64, lift: f64 },
+    Float { from: Point, via: Point, landing: Seat, start: f64, duration: f64 },
+    Stand { seat: Seat, start: f64, duration: f64, lift: f64 },
+    /// `side` is -1 when she is left of the target.
+    Visit { from: Point, side: f64, target: Point, start: f64, duration: f64 },
     Air { thrown: bool, position: Point, velocity: Point, last: f64, start: f64 },
 }
 
@@ -68,6 +89,37 @@ pub struct MotionState {
     pub duration: f64,
     /// Horizontal speed in CSS px/s, for leg cadence.
     pub speed: f64,
+}
+
+/// There in under half the time, slightly past it, then still. Matches the
+/// renderer's `snap` ease so the body and the window arrive together.
+fn snap(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (-5.5 * t).exp() * (6.3 * t).cos() + t * 0.004086
+}
+
+/// The contact point `t` (0..1) through a flight.
+fn flight(from: Point, via: Point, to: Point, h: f64, t: f64) -> Point {
+    let mix = |a: Point, b: Point, f: f64| Point { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
+    let ahead = (to.x - from.x).signum() * h;
+    let coiled = Point { x: from.x - 0.08 * ahead, y: from.y };
+    // A slow drift while she hangs there, so the hold is never quite still.
+    let drifted = Point { x: via.x + 0.06 * ahead, y: via.y - 0.03 * h };
+    let above = Point { x: to.x, y: to.y - 0.16 * h };
+    let part = |a: f64, b: f64| ((t - a) / (b - a)).clamp(0.0, 1.0);
+    if t < COIL_END {
+        let f = part(0.0, COIL_END);
+        mix(from, coiled, f * f * (3.0 - 2.0 * f))
+    } else if t < DASH_END {
+        mix(coiled, via, snap(part(COIL_END, DASH_END)))
+    } else if t < HANG_END {
+        mix(via, drifted, part(DASH_END, HANG_END))
+    } else if t < ARRIVE_END {
+        mix(drifted, above, snap(part(HANG_END, ARRIVE_END)))
+    } else {
+        let f = part(ARRIVE_END, 1.0);
+        mix(above, to, f * f)
+    }
 }
 
 /// Small deterministic generator; the engine seeds it from the clock.
@@ -101,7 +153,7 @@ impl Engine {
         if let Some(p) = &self.pending {
             let facing = match p.plan {
                 Plan::Walk { to } => p.seat.map_or(1.0, |s| if to >= s.fraction { 1.0 } else { -1.0 }),
-                Plan::Hop { .. } | Plan::Float { .. } => self.facing,
+                Plan::Hop { .. } | Plan::Float { .. } | Plan::Stand { .. } | Plan::Visit => self.facing,
             };
             return Some(MotionState { kind: "ready", facing, progress: 0.0, duration: 0.0, speed: 0.0 });
         }
@@ -128,6 +180,23 @@ impl Engine {
                 duration,
                 speed: (self.float_distance / duration.max(0.1)) / s,
             }),
+            Motion::Stand { start, duration, lift, .. } => Some(MotionState {
+                kind: if lift > 0.0 { "hover" } else { "stand" },
+                facing: self.facing,
+                progress: ((now - start) / duration).clamp(0.0, 1.0),
+                duration,
+                speed: 0.0,
+            }),
+            Motion::Visit { start, duration, side, .. } => {
+                let arrived = now - start >= duration;
+                Some(MotionState {
+                    kind: if arrived { "hover" } else { "dash" },
+                    facing: if arrived { -side } else { self.facing },
+                    progress: ((now - start) / duration).clamp(0.0, 1.0),
+                    duration,
+                    speed: 0.0,
+                })
+            }
             Motion::Air { thrown, velocity, start, .. } => Some(MotionState {
                 kind: if thrown { "thrown" } else { "fall" },
                 facing: if velocity.x.abs() > 30.0 { velocity.x.signum() } else { self.facing },
@@ -210,6 +279,21 @@ impl Engine {
         self.geometry.map_or(300.0, |g| g.hit.height) * frame.scale
     }
 
+    /// Her standing height, steady while a pose swells towards the viewer.
+    fn stand_height(&self, frame: &Frame) -> f64 {
+        if self.flight_height > 0.0 { self.flight_height } else { self.body_height(frame) }
+    }
+
+    /// Get up from her seat for a standing motion the renderer wants to play.
+    pub(super) fn rise(&mut self, frame: &Frame) {
+        let Some(g) = self.geometry else { return };
+        let Some(seconds) = g.stand_for.filter(|s| *s > 0.0) else { return };
+        if frame.reduced_motion || self.drag.is_some() || self.current_seat(frame).is_none() || frame.now - self.landed_at < 0.6 {
+            return;
+        }
+        self.begin(Plan::Stand { seconds: seconds.min(121.0), lift: g.lift.unwrap_or(0.0) > 0.0 }, frame);
+    }
+
     fn settle(&mut self, seat: Seat, frame: &Frame) {
         self.motion = None;
         self.pending = None;
@@ -280,6 +364,7 @@ impl Engine {
             if (ready && waited >= 0.35) || waited >= STAND_TIMEOUT {
                 self.pending = None;
                 let h = self.body_height(frame);
+                self.flight_height = h;
                 match (p.plan, p.seat) {
                     (Plan::Walk { to }, Some(seat)) => {
                         let rect = self.seat_rect(&seat, frame, desktop).unwrap_or_default();
@@ -301,10 +386,18 @@ impl Engine {
                         let distance = (to.x - point.x).hypot(to.y - point.y);
                         self.facing = if to.x >= point.x { 1.0 } else { -1.0 };
                         self.float_distance = distance;
-                        let duration = (distance / (FLOAT_HEIGHTS * h).max(120.0 * frame.scale)).clamp(1.2, 5.0);
-                        let lift = 0.25 * h + 0.15 * (to.y - point.y).abs();
-                        self.motion = Some(Motion::Float { from: point, landing, start: frame.now + FLOAT_LIFTOFF, duration, lift });
+                        let duration = (2.3 + distance / (3000.0 * frame.scale)).clamp(2.4, 3.2);
+                        // Hang halfway, above the line between the seats and inside the display.
+                        let top = self.current_monitor(frame).map_or(f64::MIN, |m| m.frame.y);
+                        let via = Point { x: (point.x + to.x) / 2.0, y: ((point.y + to.y) / 2.0 - 0.35 * h).max(top + 1.3 * h) };
+                        self.motion = Some(Motion::Float { from: point, via, landing, start: frame.now, duration });
                     }
+                    (Plan::Stand { seconds, lift }, Some(seat)) => {
+                        let lift = if lift { RISE_HEIGHTS * h } else { 0.0 };
+                        self.motion = Some(Motion::Stand { seat, start: frame.now, duration: seconds + 2.0 * RISE, lift });
+                    }
+                    (Plan::Stand { .. }, None) => {}
+                    (Plan::Visit, _) => self.dash(frame, desktop, point),
                     (Plan::Walk { .. }, None) => {}
                 }
             }
@@ -346,7 +439,7 @@ impl Engine {
                 }
                 Some(moved)
             }
-            Motion::Float { from, landing, start, duration, lift } => {
+            Motion::Float { from, via, landing, start, duration } => {
                 let Some(rect) = self.seat_rect(&landing, frame, desktop) else {
                     self.motion = None;
                     self.start_air(frame, Point::default(), false);
@@ -354,19 +447,66 @@ impl Engine {
                 };
                 let to = Self::edge(&landing, &rect);
                 let t = ((frame.now - start) / duration).clamp(0.0, 1.0);
-                // Ease out of the seat and into the landing; a soft bob while drifting.
-                let e = t * t * (3.0 - 2.0 * t);
-                let bob = (frame.now * 3.0).sin() * 0.03 * self.body_height(frame) * (std::f64::consts::PI * t).sin();
-                let rise = if frame.now < start { (1.0 - (start - frame.now) / FLOAT_LIFTOFF).clamp(0.0, 1.0) * 0.08 * lift } else { 0.0 };
-                let x = from.x + (to.x - from.x) * e;
-                let y = from.y + (to.y - from.y) * e - lift * (std::f64::consts::PI * e).sin() - bob - rise;
-                let moved = self.origin_for(frame, Point { x, y });
+                let moved = self.origin_for(frame, flight(from, via, to, self.stand_height(frame), t));
                 if t >= 1.0 {
                     let moved = self.origin_for(frame, to).or(moved);
                     self.settle(landing, frame);
                     return Some(moved);
                 }
                 Some(moved)
+            }
+            Motion::Stand { seat, start, mut duration, lift } => {
+                let Some(rect) = self.seat_rect(&seat, frame, desktop) else {
+                    self.motion = None;
+                    self.start_air(frame, Point::default(), false);
+                    return Some(None);
+                };
+                let passed = frame.now - start;
+                // The renderer says when its motion is over; come down then, not later.
+                if passed > 2.0 * RISE && passed < duration - RISE && self.geometry.and_then(|g| g.stand_for) == Some(0.0) {
+                    duration = passed + RISE;
+                    self.motion = Some(Motion::Stand { seat, start, duration, lift });
+                }
+                let left = ((duration - passed) / RISE).clamp(0.0, 1.0);
+                let raised = snap(passed / RISE) * (1.0 - (1.0 - left) * (1.0 - left));
+                let edge = Self::edge(&seat, &rect);
+                let moved = self.origin_for(frame, Point { x: edge.x, y: edge.y - lift * raised });
+                if passed >= duration {
+                    self.settle(seat, frame);
+                }
+                Some(moved)
+            }
+            Motion::Visit { from, side, target, start, duration } => {
+                let Some(rect) = self.errand_rect(frame, desktop) else {
+                    self.go_home(frame, desktop);
+                    return Some(None);
+                };
+                let aim = Self::touch(&rect, side, frame.scale);
+                let h = self.stand_height(frame);
+                let arrived = frame.now - start >= duration;
+                // A new thing out of reach: dash again. A window dragged along keeps her beside it.
+                if arrived && (aim.x - target.x).hypot(aim.y - target.y) > 0.12 * h {
+                    if let Some(here) = self.contact_now(frame) {
+                        self.dash(frame, desktop, here);
+                    }
+                    return Some(None);
+                }
+                let to = self.beside(aim, side, h, frame);
+                let t = ((frame.now - start) / duration).clamp(0.0, 1.0);
+                let back = Point { x: from.x - (to.x - from.x).signum() * 0.05 * h, y: from.y + 0.03 * h };
+                let mut at = if t < LEAN_END {
+                    let f = t / LEAN_END;
+                    let f = f * f * (3.0 - 2.0 * f);
+                    Point { x: from.x + (back.x - from.x) * f, y: from.y + (back.y - from.y) * f }
+                } else {
+                    let f = snap((t - LEAN_END) / (1.0 - LEAN_END));
+                    Point { x: back.x + (to.x - back.x) * f, y: back.y + (to.y - back.y) * f }
+                };
+                if arrived {
+                    self.motion = Some(Motion::Visit { from, side, target: aim, start, duration });
+                    at.y -= 0.012 * h * ((frame.now - start - duration) * 1.7).sin();
+                }
+                Some(self.origin_for(frame, at))
             }
             Motion::Air { thrown, position, velocity, last, start } => {
                 let dt = (frame.now - last).clamp(0.0, 0.05);
@@ -406,6 +546,95 @@ impl Engine {
                 self.motion = Some(Motion::Air { thrown, position: p, velocity: v, last: frame.now, start });
                 Some(self.origin_for(frame, p))
             }
+        }
+    }
+
+    /// Where the thing she is working on is now, while the renderer is willing to go.
+    fn errand_rect(&self, frame: &Frame, desktop: &mut dyn Desktop) -> Option<Rect> {
+        if self.geometry.and_then(|g| g.errand) != Some(true) || frame.reduced_motion || self.mode == MODE_FREE {
+            return None;
+        }
+        let rect = self.errand?.on_screen(desktop)?;
+        let (x, y) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+        frame.monitors.iter().any(|m| m.frame.contains(x, y)).then_some(rect)
+    }
+
+    fn touch(rect: &Rect, side: f64, scale: f64) -> Point {
+        let inset = (rect.width / 2.0).min(TOUCH_INSET * scale);
+        Point { x: if side < 0.0 { rect.x + inset } else { rect.right() - inset }, y: rect.y + rect.height / 2.0 }
+    }
+
+    /// Her feet, when she hovers on `side` of a point and stays inside its display.
+    fn beside(&self, aim: Point, side: f64, h: f64, frame: &Frame) -> Point {
+        let y = aim.y + REACH_Y * h;
+        let y = frame.monitors.iter().find(|m| m.frame.contains(aim.x, aim.y)).map_or(y, |m| y.min(m.work.bottom()).max(m.work.y + 1.02 * h));
+        Point { x: aim.x + side * REACH_X * h, y }
+    }
+
+    /// Dash from `from` to the side of the errand she comes from.
+    fn dash(&mut self, frame: &Frame, desktop: &mut dyn Desktop, from: Point) {
+        let Some(rect) = self.errand_rect(frame, desktop) else {
+            self.go_home(frame, desktop);
+            return;
+        };
+        let h = self.stand_height(frame);
+        let mut side = if from.x <= rect.x + rect.width / 2.0 { -1.0 } else { 1.0 };
+        let mut target = Self::touch(&rect, side, frame.scale);
+        // Not where part of her would leave the display.
+        if let Some(m) = frame.monitors.iter().find(|m| m.frame.contains(target.x, target.y)) {
+            let x = target.x + side * REACH_X * h;
+            if x - 0.22 * h < m.frame.x || x + 0.22 * h > m.frame.right() {
+                side = -side;
+                target = Self::touch(&rect, side, frame.scale);
+            }
+        }
+        let to = self.beside(target, side, h, frame);
+        let distance = (to.x - from.x).hypot(to.y - from.y) / h;
+        self.facing = if to.x >= from.x { 1.0 } else { -1.0 };
+        let duration = (0.42 + 0.12 * distance).clamp(0.45, 1.1);
+        self.motion = Some(Motion::Visit { from, side, target, start: frame.now, duration });
+    }
+
+    /// Where on its edge an unhurried walk has got to.
+    pub(super) fn stroll(&self, now: f64) -> Option<Seat> {
+        match (self.motion, self.pending) {
+            (Some(Motion::Walk { seat, from, to, start, duration }), _) => {
+                Some(Seat { fraction: from + (to - from) * ((now - start) / duration).clamp(0.0, 1.0), ..seat })
+            }
+            (None, Some(Pending { plan: Plan::Walk { .. }, seat, .. })) => seat,
+            _ => None,
+        }
+    }
+
+    /// Leave her seat, or a stroll, for the errand.
+    pub(super) fn run_errand(&mut self, frame: &Frame, desktop: &mut dyn Desktop) {
+        if self.drag.is_some() || self.errand_rect(frame, desktop).is_none() {
+            return;
+        }
+        if let Some(at) = self.stroll(frame.now) {
+            self.settle(at, frame);
+        }
+        self.home = self.current_seat(frame);
+        self.begin(Plan::Visit, frame);
+    }
+
+    /// Back to the seat she left, the nearest other one, or down onto whatever is below.
+    fn go_home(&mut self, frame: &Frame, desktop: &mut dyn Desktop) {
+        self.motion = None;
+        let home = self.home.take().filter(|seat| match seat.target {
+            Some(id) => visible_target(id, seat.fraction, &self.snapshot(frame, desktop)).is_some(),
+            None => true,
+        });
+        let plan = match home {
+            Some(landing) => Some(Plan::Float { landing }),
+            None => self.plan_hop(frame, desktop, None),
+        };
+        match plan {
+            Some(plan) => {
+                let point = self.contact_now(frame).unwrap_or(self.origin);
+                self.pending = Some(Pending { plan, seat: None, point, since: frame.now });
+            }
+            None => self.start_air(frame, Point::default(), false),
         }
     }
 
@@ -623,6 +852,9 @@ mod tests {
             autonomy: Some(autonomy),
             goal_x: None,
             goal_y: None,
+            errand: None,
+            stand_for: None,
+            lift: None,
         }
     }
 
@@ -838,6 +1070,122 @@ mod tests {
         assert!(highest < b.rect.y, "the arc rises above the destination edge: {highest}");
         assert_eq!(e.target_id, Some(2));
         assert_eq!(e.kind(), WINDOW);
+    }
+
+    #[test]
+    fn a_flight_bursts_hangs_and_bursts_again_instead_of_gliding() {
+        let (from, via, to) = (Point { x: 200.0, y: 900.0 }, Point { x: 800.0, y: 470.0 }, Point { x: 1500.0, y: 250.0 });
+        let at = |t: f64| flight(from, via, to, 300.0, t);
+        let gone = |a: f64, b: f64| (at(b).x - at(a).x).hypot(at(b).y - at(a).y);
+        assert!(at(COIL_END).x < from.x, "draws back first");
+        assert!(gone(COIL_END, DASH_END) > 600.0);
+        assert!(gone(DASH_END + 0.01, HANG_END) < 30.0, "stays in the air: {}", gone(DASH_END + 0.01, HANG_END));
+        assert!(gone(HANG_END, HANG_END + 0.08) > 0.75 * gone(HANG_END, ARRIVE_END), "leaves fast");
+        assert!((at(0.0).x - from.x).abs() < 1e-6 && (at(1.0).x - to.x).abs() < 1e-6 && (at(1.0).y - to.y).abs() < 1e-6);
+        // No jump where one part hands over to the next.
+        for edge in [COIL_END, DASH_END, HANG_END, ARRIVE_END] {
+            assert!(gone(edge - 1e-6, edge + 1e-6) < 0.1, "{edge}");
+        }
+    }
+
+    #[test]
+    fn a_standing_motion_lifts_her_off_her_seat_and_puts_her_back_when_it_ends() {
+        let mut window = Support { id: 7, rect: Rect::new(200.0, 600.0, 1200.0, 300.0), taskbar: false };
+        let mut d = Fake { windows: vec![window] };
+        let (mut e, mut origin) = seated(window, 0.5);
+        let asked = |seconds| Geometry { stand_for: Some(seconds), lift: Some(1.0), ..geometry(FREE, 0.0) };
+        e.geometry = Some(Geometry { placement: Some(WINDOW), ..asked(3.0) });
+        e.rise(&frame(10.0, origin));
+        assert!(e.moving() && e.kind() == FREE);
+        let mut now = 10.0;
+        let mut tick = |e: &mut Engine, d: &mut Fake, now: &mut f64, seconds: f64, says: f64| {
+            for _ in 0..(seconds * 60.0) as usize {
+                *now += 1.0 / 60.0;
+                e.geometry = Some(asked(says));
+                if let Some(o) = e.tick(&frame(*now, origin), d).origin {
+                    origin = o;
+                }
+            }
+            origin
+        };
+        let high = tick(&mut e, &mut d, &mut now, 1.5, 3.0);
+        assert_eq!(e.motion_state(now).unwrap().kind, "hover");
+        assert!((high.y + 390.0 - (600.0 - 135.0)).abs() < 2.0, "above the edge: {}", high.y + 390.0);
+        window.rect.x += 80.0;
+        d.windows = vec![window];
+        let moved = tick(&mut e, &mut d, &mut now, 0.1, 3.0);
+        assert!((moved.x - high.x - 80.0).abs() < 1.0, "stays over a window that moves");
+        tick(&mut e, &mut d, &mut now, 0.6, 0.0);
+        assert!(!e.moving(), "comes down as soon as the motion is over");
+        assert_eq!((e.kind(), e.target_id), (WINDOW, Some(7)));
+    }
+
+    #[test]
+    fn she_dashes_beside_what_is_being_operated_follows_it_and_goes_back_to_her_seat() {
+        let seat = Support { id: 7, rect: Rect::new(60.0, 800.0, 500.0, 200.0), taskbar: false };
+        let mut app = Support { id: 9, rect: Rect::new(900.0, 300.0, 800.0, 500.0), taskbar: false };
+        let mut d = Fake { windows: vec![app, seat] };
+        let (mut e, mut origin) = seated(seat, 0.5);
+        // A button in the middle of the app: 40 x 20 px at (400, 250) inside it.
+        e.errand = Some(Errand { window: Some(9), part: Rect::new(380.0, 240.0, 40.0, 20.0) });
+        let mut now = 10.0;
+        let mut tick = |e: &mut Engine, d: &mut Fake, now: &mut f64, seconds: f64, willing: bool| {
+            let mut kinds = Vec::new();
+            for _ in 0..(seconds * 60.0) as usize {
+                *now += 1.0 / 60.0;
+                let placement = e.kind();
+                e.geometry = Some(Geometry { errand: Some(willing), ..geometry(placement, 0.0) });
+                if let Some(o) = e.tick(&frame(*now, origin), d).origin {
+                    origin = o;
+                }
+                kinds.extend(e.motion_state(*now).map(|m| m.kind));
+            }
+            (Point { x: origin.x + 500.0, y: origin.y + 390.0 }, kinds)
+        };
+        let (feet, _) = tick(&mut e, &mut d, &mut now, 0.3, false);
+        assert!(!e.moving() && (feet.y - 390.0 + 390.0).is_finite(), "stays put until the renderer is willing");
+        let (feet, kinds) = tick(&mut e, &mut d, &mut now, 2.5, true);
+        assert!(kinds.contains(&"dash"));
+        assert_eq!(e.motion_state(now).unwrap().kind, "hover");
+        assert_eq!(e.motion_state(now).unwrap().facing, 1.0, "faces the thing she works on");
+        let (dx, dy) = (1300.0 - feet.x, feet.y - 550.0);
+        assert!((dx - 120.0).abs() < 3.0 && (dy - 198.0).abs() < 6.0, "beside it, not on it: {dx} {dy}");
+        app.rect.x -= 6.0;
+        d.windows = vec![app, seat];
+        let (moved, _) = tick(&mut e, &mut d, &mut now, 0.1, true);
+        assert!((moved.x - feet.x + 6.0).abs() < 1.5, "stays beside a window that moves");
+        e.errand = Some(Errand { window: Some(9), part: Rect::new(700.0, 60.0, 40.0, 20.0) });
+        let (feet, kinds) = tick(&mut e, &mut d, &mut now, 1.6, true);
+        assert!(kinds.contains(&"dash"), "dashes to the next control");
+        assert!((feet.x - (894.0 + 720.0 - 120.0)).abs() < 3.0);
+        e.errand = None;
+        tick(&mut e, &mut d, &mut now, 5.0, true);
+        assert_eq!((e.kind(), e.target_id), (WINDOW, Some(7)), "back where she sat");
+    }
+
+    #[test]
+    fn work_interrupts_a_stroll_where_she_is() {
+        let seat = Support { id: 7, rect: Rect::new(60.0, 800.0, 1500.0, 200.0), taskbar: false };
+        let app = Support { id: 9, rect: Rect::new(900.0, 300.0, 800.0, 400.0), taskbar: false };
+        let mut d = Fake { windows: vec![app, seat] };
+        let (mut e, mut origin) = seated(seat, 0.1);
+        e.begin(Plan::Walk { to: 0.9 }, &frame(10.0, origin));
+        let (mut now, mut kinds) = (10.0, Vec::new());
+        for i in 0..240 {
+            now += 1.0 / 60.0;
+            if i == 90 {
+                e.errand = Some(Errand { window: Some(9), part: Rect::new(380.0, 240.0, 40.0, 20.0) });
+            }
+            e.geometry = Some(Geometry { errand: Some(true), ..geometry(e.kind(), 0.0) });
+            if let Some(o) = e.tick(&frame(now, origin), &mut d).origin {
+                origin = o;
+            }
+            kinds.extend(e.motion_state(now).map(|m| m.kind));
+        }
+        assert!(kinds.contains(&"walk") && kinds.contains(&"dash"));
+        assert_eq!(e.motion_state(now).unwrap().kind, "hover", "does not finish the walk first");
+        let home = e.home.expect("remembers the edge she was on");
+        assert!(home.target == Some(7) && home.fraction > 0.1 && home.fraction < 0.5, "{}", home.fraction);
     }
 
     #[test]

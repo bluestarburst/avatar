@@ -211,6 +211,8 @@ export function mountAvatarSurface(
     setPerformance:(cue:import('./performance.js').StageCue|null)=>renderer.setPerformance?.(cue),
     setCursor:(value:{x:number;y:number}|null)=>{renderer.setCursor?.(value);chat?.cursor(value);},
     setPointingTarget:(value:{x:number;y:number}|null)=>renderer.setPointingTarget?.(value),
+    setErrand:(value:import('./driveStage.js').Errand|null,panel?:{x:number;y:number})=>renderer.setErrand?.(value,panel),
+    drive:(step:import('./driveStage.js').DriveStep)=>renderer.drive?.(step)??{shown:false},
     setSupportSurface:(value:import('./hairSurfaceOcclusion.js').SupportSurface|null)=>renderer.setSupportSurface?.(value),
     setViewport:(value:{x:number;y:number;width:number;height:number})=>{renderer.setViewport?.(value);chat?.viewport(value);approval?.viewport(value);},
     setPointerClick:(value:{revision:number;x:number;y:number})=>approval?.pointerClick(value),

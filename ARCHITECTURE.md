@@ -744,7 +744,9 @@ To retire or rename a profile:
   open space while the arm follows a visual target. Prop release precedes
   pointing. Reduced motion starts paused. Quiet movement is a session
   preference. Windows also uses the shell notification state and checks Escape
-  during presentations because the overlay does not take focus.
+  during presentations because the overlay does not take focus. Its "busy"
+  state counts only while a real window fills a display: click-through layers,
+  such as the pointer of Hermes' computer-use driver, also set it.
 - **Window events and displays (Windows).** The local overlay menu offers
   a one-minute watch on the selected eligible foreground window. Native code
   compares positions and sizes and sends only moved, resized or lost. Focus
@@ -775,6 +777,14 @@ To retire or rename a profile:
   the running tool's kind from `activity.toolId`, such as reading for browse
   tools or typing for terminals; talking while speaking; reading or
   investigating while a scheduled job runs), then an occasional idle flourish.
+  Hands can also hold real things: `ledge` (the edge it sits on), `cursor` (the
+  person's pointer) and `target` (the control Hermes is operating). A script's
+  `root` moves and turns the whole body on every axis; motions that leave the
+  ground use a closer camera that keeps the seat's size and place, and the body
+  slides back when its head would leave the screen. `conversationDirector.ts`
+  matches a few plain words in the newest message and picks a reaction, in the
+  air when personality and free space allow. A reaction to the person's message
+  plays as soon as they send it, before the thinking pose.
   Agents list, play, save and remove motions with `avatar motion`, and the
   bundled `assistant-avatar-motion` skill teaches them to write new ones. No
   thinking clip ships; thinking is a motion script.
@@ -783,7 +793,9 @@ To retire or rename a profile:
   seated edge, hops to another visible window, falls to the next edge below
   when the seat closes or is covered, and flies, bounces and lands after a
   fast drag release (automatic placement only). Destinations that are far away
-  or well above it are reached by floating there on an arc instead of a hop. Movement waits for the renderer
+  or well above it are reached by flight instead of a hop: it draws back, dashes to
+  a point in the air, hangs there, dashes again and lands. A standing motion
+  asked for while seated makes it rise, act and return to its seat. Movement waits for the renderer
   to stand, positions the standing feet contact (`standX`/`standY` in the
   geometry), and seats it with the existing `place` rules when it ends.
   - **Energy:** the renderer sends `autonomy` in the geometry: 1 when idle,
@@ -791,13 +803,38 @@ To retire or rename a profile:
     motion.
   - **Goals:** a guidance point is sent as `goalX`/`goalY` and makes it walk
     or hop beside it.
+  - **Computer use:** `avatar drive` gives the engine an errand, the window and
+    control Hermes operates. It dashes beside it, hovers there following the
+    window, and returns to its seat afterwards.
   - **Renderer state:** scene events carry `motion` (ready, walk, hop, float,
-    fall, thrown). The renderer animates these procedurally unless the tray's
+    fall, thrown, stand, dash, hover). The renderer animates these procedurally unless the tray's
     optional Walking, Jumping, Falling or Celebrating slot holds a humanoid
     FBX (Mixamo, "In Place") or VRM Animation (`.vrma`, for example VRoid's
     official motion pack).
   - **macOS:** the Swift controller does not move the avatar on its own, and
     it ignores these geometry fields.
+- **Acting out computer use (Windows).** Hermes owns `computer_use`, its driver
+  and its approvals. The `assistant-status` plugin registers Hermes' public
+  `pre_tool_call`, `post_tool_call` and `on_session_end` hooks and reports each
+  step to the
+  overlay with `avatar drive`: the stage (`aim`, `done`, `failed`, `end`), the
+  action, the window and the control's position from the newest capture. The
+  hooks queue on a thread, return nothing and never delay or change a call.
+  Typed text, key names and control labels are not sent, and the command
+  refuses unknown fields. `driveStage.ts` maps actions to poses and draws the
+  brackets, scan line, rings and action tag as click-through, screen-reader
+  hidden marks once she hovers beside the target; the overlay window carries
+  them, so they would trail it during a dash. Only her head takes the pointer
+  meanwhile, so clicks near the control pass through, and earlier chat bubbles
+  fade unless the message box is open. The body waits with its hand on the control until the step
+  finishes, including while an approval is open, so a tap can show slightly
+  after the real click. It stays home when quiet, reduced motion, dragging,
+  presenting or low movement energy apply, and goes home when the Hermes turn
+  that used the computer ends or is stopped, after 45 idle seconds, or when
+  picked up. The turn is usually a teammate's, so the chat's own state does not
+  end it. When Avatar changes this plugin it asks a running gateway to reload
+  the profile's plugins (`reload_running_gateway`), which reads them only once.
+  It injects no input.
 - **Background profiles.** Curiosity and Personality start disabled. Each
   template selects one desktop, an interval and a quiet period. Hermes cron
   runs a preflight script that checks Avatar activity, including projected

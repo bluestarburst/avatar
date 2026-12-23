@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
 import * as THREE from 'three';
-import { normalizeMotion, sampleMotionScript, toolMotion, activityMotion, createFlourishes, STANDING_FLOURISHES, SEATED_FLOURISHES } from '../src/motionScript.mjs';
-import { MOTION_LIBRARY, BUILTIN_MOTION_NAMES } from '../src/motionLibrary.mjs';
+import { normalizeMotion, sampleMotionScript, toolMotion, activityMotion, airborne, createFlourishes, ease, mirrorMotion, AIR_FLOURISHES, STANDING_FLOURISHES, SEATED_FLOURISHES } from '../src/motionScript.mjs';
+import { MOTION_LIBRARY, TRAVEL_LIBRARY, BUILTIN_MOTION_NAMES } from '../src/motionLibrary.mjs';
 
 const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
 
@@ -104,7 +104,8 @@ test('invalid fields identify the broken channel before playback', () => {
   badKey({ hands: { left: { shape: 'fist' } } }, /hands.left.at/);
   badKey({ hands: { right: { at: 'chinn' } } }, /keys\[1\].hands.right.at: unknown anchor "chinn"/);
   badKey({ hand: {} }, /keys\[1\].hand/);
-  badKey({ root: { x: 1 } }, /root.x/);
+  badKey({ root: { scale: 1 } }, /root.scale/);
+  badKey({ root: { z: 'near' } }, /root.z/);
   badKey({ face: { constructor: 1 } }, /face.constructor/);
   badKey({ hands: { left: { at: 'chest', direction: [0, 0, 0] } } }, /direction/);
   badKey({ hands: { left: { at: 'chest', direction: [1, 0, 0], palm: 'toString' } } }, /palm/);
@@ -124,7 +125,7 @@ test('elbow poles blend continuously and yaw takes the short arc', () => {
 
 test('seated flourishes and gesture contacts stay compatible with the active pose', () => {
   const scripts = new Map(MOTION_LIBRARY.map(script => [script.name, normalizeMotion(script)]));
-  for (const [name] of SEATED_FLOURISHES) assert.equal(scripts.get(name).stance, 'any', name);
+  for (const [name] of SEATED_FLOURISHES) assert.equal(scripts.get(name).stance, AIR_FLOURISHES.includes(name) ? 'stand' : 'any', name);
   for (const name of ['stretch', 'pushups', 'levitate', 'hum', 'present']) assert.equal(scripts.get(name).stance, 'stand', name);
   const clap = scripts.get('clap');
   const { left, right } = sampleMotionScript(clap, clap.duration * .42).hands;
@@ -180,6 +181,57 @@ test('queued one-shots keep their duration, and shoulder targets leave a finite,
   layer.dispose();
 });
 
+test('a burst arrives early and overshoots, and a somersault does not take the short way round', () => {
+  for (const kind of ['snap', 'whip']) { close(ease(kind, 0), 0); close(ease(kind, 1), 1, 1e-3); }
+  const peak = Math.max(...Array.from({ length: 101 }, (_, i) => ease('snap', i / 100)));
+  assert.ok(ease('snap', .3) > .9 && peak > 1.03 && peak < 1.1, `${peak}`);
+  assert.ok(ease('whip', .25) < -.08, 'draws back first');
+  const flip = normalizeMotion({ name: 'over', duration: 1, keys: [{ t: 0, root: { pitch: 0 } }, { t: 1, ease: 'linear', root: { pitch: -360 } }] });
+  close(sampleMotionScript(flip, .5).root.pitch, -180);
+  assert.equal(airborne(flip), true);
+  assert.equal(airborne(normalizeMotion({ name: 'turn', duration: 1, keys: [{ t: 0, root: { y: .1, yaw: 20 } }] })), false);
+});
+
+test('air moves hold still between bursts, end upright where they began, and mirror for the other way', () => {
+  for (const script of [...MOTION_LIBRARY.filter(m => airborne(normalizeMotion(m))), ...TRAVEL_LIBRARY.filter(m => m.name !== 'travel-dash')]) { // a dash ends hovering at the work
+    const motion = normalizeMotion(script), end = sampleMotionScript(motion, motion.duration).root;
+    for (const axis of ['x', 'y', 'z', 'yaw']) close(end[axis] ?? 0, 0);
+    for (const axis of ['pitch', 'roll']) close((end[axis] ?? 0) % 360, 0);
+    const near = Array.from({ length: 101 }, (_, i) => sampleMotionScript(motion, motion.duration * i / 100).root.z);
+    assert.ok(Math.max(...near) >= .4, `${script.name} comes towards the viewer`);
+    if (script.name === 'travel-hop') continue;
+    const still = near.filter((z, i) => i && Math.abs(z - near[i - 1]) < .012).length;
+    assert.ok(still >= 40, `${script.name} holds for ${still}% of its time`);
+  }
+  const right = normalizeMotion(TRAVEL_LIBRARY[0]), left = mirrorMotion(right);
+  const a = sampleMotionScript(right, .3), b = sampleMotionScript(left, .3);
+  close(b.root.roll, -a.root.roll); close(b.root.yaw, -a.root.yaw); close(b.root.z, a.root.z);
+  assert.deepEqual(b.bones.leftLowerLeg.map(Math.abs), a.bones.rightLowerLeg.map(Math.abs));
+  assert.deepEqual(mirrorMotion(left), right);
+});
+
+test('a finished somersault fades out upright, and offsets keep to screen axes while turned over', async () => {
+  const { createMotionLayer } = await loadLayer();
+  const pivot = new THREE.Group(), scene = new THREE.Scene(), body = new THREE.Group();
+  pivot.rotation.order = 'YXZ'; scene.add(pivot); pivot.add(body);
+  const vrm = { scene: body, meta: { metaVersion: '1' }, humanoid: { getNormalizedBoneNode: () => undefined } };
+  const layer = createMotionLayer({ vrm, pivot, scene, modelHeight: 1, floorLocal: 0, remember() {} });
+  const step = now => { pivot.rotation.set(0, 0, 0); body.position.set(0, 0, 0); const r = layer.apply(now, 1 / 60); pivot.updateMatrixWorld(true); return r; };
+  layer.play(normalizeMotion({ name: 'over', duration: 1, keys: [{ t: 0, root: { z: 0, roll: 0 } }, { t: .5, root: { z: .8, roll: 180 } }, { t: 1, root: { z: .8, roll: 360 } }] }), 0, 'request');
+  let turned = 0;
+  for (let f = 0; f <= 60; f++) step(f / 60), turned = Math.max(turned, Math.abs(pivot.rotation.z));
+  assert.ok(turned > Math.PI);
+  assert.ok(Math.abs(body.getWorldPosition(new THREE.Vector3()).z - .8) < .02);
+  for (let f = 61; f < 100; f++) { step(f / 60); assert.ok(Math.abs(Math.sin(pivot.rotation.z / 2)) < .05, `unwound to ${pivot.rotation.z}`); }
+  assert.equal(layer.airborne, false);
+  const flight = normalizeMotion(TRAVEL_LIBRARY[1]);
+  layer.play(flight, 3, 'travel');
+  for (let f = 0; f < 60; f++) { layer.scrub(.5); step(3 + f / 60); }
+  const held = pivot.rotation.x; layer.scrub(.5); step(9);
+  close(pivot.rotation.x, held, 1e-3);
+  layer.dispose();
+});
+
 test('quiet idle play backs off over a workday and yields to Stop', () => {
   const idle=createFlourishes(()=>.5);
   const picks=[];
@@ -187,7 +239,7 @@ test('quiet idle play backs off over a workday and yields to Stop', () => {
     if(t===400)idle.dismiss(t);
     const next=idle.pick(t,{seated:false,energy:t>=3600&&t<7200?0:.5,sleepy:false});
     if(!next)continue;
-    assert.ok(!['levitate','pushups','clap','hum'].includes(next));
+    assert.ok(!['levitate','pushups','clap','hum',...AIR_FLOURISHES].includes(next));
     assert.ok(t<400||t>=1000);
     assert.ok(t<3600||t>=7200);
     assert.notEqual(next,picks.at(-1));

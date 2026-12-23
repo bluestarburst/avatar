@@ -476,13 +476,14 @@ async fn placement(window:WebviewWindow,state:tauri::State<'_,OverlayState>,geom
         }
         #[cfg(target_os="windows")] {
             let geometry=json.map(|text|serde_json::from_str::<placement::Geometry>(&text)).transpose().map_err(|_|"Native geometry validation failed.")?;
-            use windows_sys::Win32::UI::{Shell::{QUNS_ACCEPTS_NOTIFICATIONS,SHQueryUserNotificationState},Input::KeyboardAndMouse::{GetAsyncKeyState,VK_ESCAPE}};
+            use windows_sys::Win32::UI::{Shell::{QUNS_ACCEPTS_NOTIFICATIONS,QUNS_BUSY,SHQueryUserNotificationState},Input::KeyboardAndMouse::{GetAsyncKeyState,VK_ESCAPE}};
             let mut notifications=0;
+            let overlay=win32::overlay(&state.1)?;
             let quiet=unsafe { SHQueryUserNotificationState(&mut notifications) } != 0
-                || notifications != QUNS_ACCEPTS_NOTIFICATIONS;
+                || (notifications != QUNS_ACCEPTS_NOTIFICATIONS && (notifications != QUNS_BUSY || overlay.screen_covered()));
             // The overlay is nonactivating. Check only Escape during an active performance.
             let dismiss=presenting==Some(true) && unsafe { GetAsyncKeyState(VK_ESCAPE as i32) } < 0;
-            let (reply,kind)=win32::overlay(&state.1)?.placement(geometry)?;
+            let (reply,kind)=overlay.placement(geometry)?;
             let rect=|r:&placement::Rect|serde_json::json!({"x":r.x,"y":r.y,"width":r.width,"height":r.height});
             Ok(serde_json::json!({
                 "supportSurface":reply.support_surface.map(|(r,radius)|serde_json::json!({"x":r.x,"y":r.y,"width":r.width,"height":r.height,"cornerRadius":radius})),
@@ -495,6 +496,7 @@ async fn placement(window:WebviewWindow,state:tauri::State<'_,OverlayState>,geom
                 // Computer guidance targets use macOS accessibility; Windows reports it idle.
                 "guidance":{"schemaVersion":1,"ownerEpoch":"windows","status":"idle","markerDrawn":false},
                 "cursor":{"x":reply.cursor.x,"y":reply.cursor.y},
+                "errand":reply.errand.as_ref().map(|(part,window)|{let mut value=rect(part);value["window"]=window.as_ref().map(rect).into();value}),
             }))
         }
         #[cfg(not(any(target_os="macos",target_os="windows")))] {let _=(state,json);Err("macOS overlay unavailable.".into())}
@@ -679,6 +681,40 @@ pub struct SpeechSettingsHost {
     pub read: fn(&tauri::AppHandle<Wry>) -> Result<bool, String>,
     pub toggle: fn(&tauri::AppHandle<Wry>) -> Result<bool, String>,
 }
+/// Something Hermes is operating in another application, as its computer-use tool
+/// describes it.
+#[derive(Clone, Debug, Default)]
+pub struct ErrandTarget {
+    pub app: Option<String>,
+    pub title: Option<String>,
+    pub pid: Option<u32>,
+    pub window_id: Option<i64>,
+    pub at: Option<ErrandAt>,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum ErrandAt {
+    /// x, y, width, height in physical screen pixels.
+    Screen([f64; 4]),
+    /// A point on a screenshot of the window.
+    Image { point: [f64; 2], size: [f64; 2] },
+}
+
+/// Send her to work on `target`, or home with `None`. True when it was found.
+pub async fn set_errand(app: &tauri::AppHandle<Wry>, target: Option<ErrandTarget>) -> Result<bool, String> {
+    let window = app.get_webview_window(window_target::AVATAR_WINDOW_LABEL).ok_or("Avatar window unavailable.")?;
+    let app = app.clone();
+    on_main(window, move |_| {
+        #[cfg(target_os = "windows")]
+        return win32::set_errand(&app, target);
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (app, target);
+            Ok(false)
+        }
+    })
+    .await
+}
+
 pub fn init() -> tauri::plugin::TauriPlugin<Wry> { init_with_speech(None) }
 
 /// Host-owned Avatar mode on: show the settings tray. The host creates the

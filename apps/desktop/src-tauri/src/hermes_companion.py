@@ -284,7 +284,8 @@ MOTION_TOOL = 'avatar_motion'
 MOTION_DESCRIPTION = (
     "Act something out with your avatar body on the person's screen. Plays a built-in or saved motion by name, "
     "for example think, read, write, type, talk, story, investigate, stretch, hum, sip, phone, levitate, "
-    "pushups, clap, yawn, shrug, nod, present, carry, point or wave. Call it only when the person asks you to do, show or act "
+    "pushups, clap, yawn, shrug, nod, present, carry, point, wave, cloud (lounge in mid-air), cloud-laugh, "
+    "upside-down, swim (up to the screen), flip, swoop or perch-lean. Call it only when the person asks you to do, show or act "
     "out something, then reply in one short sentence. For a motion that does not exist yet, hand it to "
     "@builder to create and save it with the assistant-avatar-motion skill."
 )
@@ -457,11 +458,14 @@ SETTINGS_PLUGIN_MANIFEST = {'name': SETTINGS_PLUGIN, 'version': '1.3.0',
 STATUS_PLUGIN = 'assistant-status'
 STATUS_TOOL = 'avatar_profiles_status'
 STATUS_TOOLSET = 'assistant_status'
-STATUS_PLUGIN_SOURCE = r'''"""Live status of every Avatar profile and open conversation on this desktop."""
+STATUS_PLUGIN_SOURCE = r'''"""Live status of every Avatar profile, and the avatar acting out computer use, on this desktop."""
 import json
+import queue
+import re
 import shutil
 import subprocess
 import sys
+import threading
 
 TOOL = 'avatar_profiles_status'
 TOOLSET = 'assistant_status'
@@ -532,12 +536,135 @@ def handler(args=None, **kwargs):
                            'next': 'Tell the person you could not read live profile status just now.'})
 
 
+# Computer use: the avatar flies to whatever Hermes operates and is seen doing it.
+# Hermes' public tool hooks only report here. They never wait, never change a call and
+# never pass on typed text, key names or labels.
+SHOWN = ('capture', 'click', 'double_click', 'right_click', 'middle_click', 'drag', 'scroll', 'type', 'key',
+         'set_value', 'focus_app')
+CAPTURE = re.compile(r"^capture mode=\S+ (\d+)x(\d+)(?: app=(.*?))?(?: window=(['\"])(.*)\4)?$", re.M)
+ELEMENT = re.compile(r'^  #(\d+) .* @ \((-?\d+), (-?\d+), (\d+), (\d+)\)', re.M)
+_seen = {}
+_working = set()
+_steps = queue.Queue(maxsize=16)
+_worker = None
+
+
+def _show(step):
+    """Hand one step to the avatar without holding up the tool."""
+    global _worker
+
+    def run():
+        while True:
+            try:
+                _ctl('drive', json.dumps(_steps.get()), timeout=5)
+            except Exception:
+                pass
+
+    try:
+        _steps.put_nowait(step)
+    except queue.Full:
+        return
+    if _worker is None or not _worker.is_alive():
+        _worker = threading.Thread(target=run, name='avatar-drive', daemon=True)
+        _worker.start()
+
+
+def _remember(session, result):
+    """Where things were in the newest capture: its size, window and control positions."""
+    text, data = result, None
+    if isinstance(result, dict):
+        text = result.get('text_summary')
+    if not isinstance(text, str):
+        return
+    try:
+        data = json.loads(text)
+    except ValueError:
+        pass
+    if isinstance(data, dict) and data.get('width') and data.get('height'):
+        boxes = {e['index']: e['bounds'] for e in data.get('elements') or []
+                 if isinstance(e, dict) and isinstance(e.get('index'), int) and isinstance(e.get('bounds'), list)}
+        view = {'size': [data['width'], data['height']], 'app': data.get('app'), 'title': data.get('window_title')}
+    else:
+        found = CAPTURE.search(text)
+        if not found:
+            return
+        boxes = {int(m[1]): [int(v) for v in m.groups()[1:]] for m in ELEMENT.finditer(text)}
+        view = {'size': [int(found[1]), int(found[2])], 'app': found[3], 'title': found[5]}
+    while len(_seen) >= 16 and session not in _seen:
+        _seen.pop(next(iter(_seen)))
+    _seen[session] = {**view, 'boxes': boxes}
+
+
+def _step(stage, args, session):
+    action = args.get('action')
+    if action not in SHOWN:
+        return None
+    view = _seen.get(session) or {}
+    step = {'stage': stage, 'action': action}
+    for key, name in (('pid', 'pid'), ('window_id', 'windowId')):
+        if isinstance(args.get(key), int) and not isinstance(args[key], bool) and args[key] > 0:
+            step[name] = args[key]
+    app, name = args.get('app'), lambda v: str(v or '').strip().lower().removesuffix('.exe')
+    if isinstance(app, str) and app.strip():
+        step['app'] = app.strip()[:120]
+        # What the last capture saw says nothing about another application.
+        if name(app) not in name(view.get('app')) and name(app) not in name(view.get('title')):
+            view = {}
+    if isinstance(view.get('title'), str) and view['title']:
+        step['title'] = view['title'][:400]
+    if 'app' not in step and isinstance(view.get('app'), str) and view['app']:
+        step['app'] = view['app'][:120]
+    # A drag is picked up at one end and let go at the other.
+    prefix = '' if action != 'drag' else 'from_' if stage == 'aim' else 'to_'
+    box = (view.get('boxes') or {}).get(args.get(prefix + 'element'))
+    point = args.get(prefix + 'coordinate')
+    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    if box and len(box) == 4 and any(box) and all(number(v) for v in box):
+        step['screen'] = box
+    elif isinstance(point, (list, tuple)) and len(point) == 2 and all(number(v) for v in point) and view.get('size'):
+        step['point'], step['size'] = list(point), view['size']
+    if action == 'scroll' and args.get('direction') in ('up', 'down', 'left', 'right'):
+        step['direction'] = args['direction']
+    return step
+
+
+def pre_tool_call(tool_name='', args=None, session_id='', **kwargs):
+    if tool_name == 'computer_use' and isinstance(args, dict):
+        step = _step('aim', args, session_id)
+        if step:
+            _working.add(session_id)
+            _show(step)
+    return None
+
+
+def post_tool_call(tool_name='', args=None, result=None, session_id='', status=None, **kwargs):
+    if tool_name == 'computer_use' and isinstance(args, dict):
+        step = _step('failed' if status in ('error', 'blocked') else 'done', args, session_id)
+        _remember(session_id, result)
+        if step and args.get('action') == 'capture':
+            step = _step(step['stage'], args, session_id)
+        if step:
+            _show(step)
+    return None
+
+
+def on_session_end(session_id='', **kwargs):
+    """A turn is over, finished or stopped: she can go home."""
+    if session_id in _working:
+        _working.discard(session_id)
+        _show({'stage': 'end'})
+    return None
+
+
 def register(ctx):
     ctx.register_tool(name=TOOL, toolset=TOOLSET, schema=SCHEMA, handler=handler, description=DESCRIPTION)
+    ctx.register_hook('pre_tool_call', pre_tool_call)
+    ctx.register_hook('post_tool_call', post_tool_call)
+    ctx.register_hook('on_session_end', on_session_end)
 '''
-STATUS_PLUGIN_MANIFEST = {'name': STATUS_PLUGIN, 'version': '1.0.0',
-    'description': "Live cross-profile busy and progress for every Avatar profile",
-    'provides_tools': [STATUS_TOOL]}
+STATUS_PLUGIN_MANIFEST = {'name': STATUS_PLUGIN, 'version': '1.1.0',
+    'description': "Live cross-profile busy and progress, and the avatar acting out computer use, for every Avatar profile",
+    'provides_tools': [STATUS_TOOL], 'provides_hooks': ['pre_tool_call', 'post_tool_call', 'on_session_end']}
 
 
 def install_status_plugin(home, *, verify_only=False):
@@ -1073,8 +1200,10 @@ def configure_profile_preferences(profile, reply_length=None, *, apply=False):
                     finally:
                         store.close()
                 save_config(updates, merge_existing=True, strip_defaults=False)
-            elif status_stale:
-                install_status_plugin(home)
+            if status_stale or 'plugins' in updates:
+                # A running gateway reads a profile's plugins once, so it would never fire the new hooks.
+                from hermes_cli.plugins_activation import reload_running_gateway
+                reload_running_gateway()
         return bool(updates) or status_stale
 
 

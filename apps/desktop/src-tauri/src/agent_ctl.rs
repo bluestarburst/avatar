@@ -346,6 +346,7 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
                 "motion play <name|json|file.json|-> [--seconds N] [--save]",
                 "motion stop",
                 "motion remove <name>",
+                "drive <json|->",
                 "background <explore|research|clear> [--seconds N]",
                 "profiles status",
                 "activity",
@@ -380,6 +381,7 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
         ControlRequest::MotionList => crate::avatar_motion::list(&app),
         ControlRequest::MotionPlay { name, motion, seconds, save } => crate::avatar_motion::play(&app, name, motion, seconds, save).await,
         ControlRequest::MotionStop => crate::avatar_motion::stop(&app).await,
+        ControlRequest::Drive { step } => crate::avatar_motion::drive(&app, &step).await,
         ControlRequest::MotionRemove { name } => crate::avatar_motion::remove(&app, &name),
         ControlRequest::Background { kind, seconds } => {
             if kind.as_deref() == Some("research") {

@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 mod locomotion;
 pub use locomotion::MotionState;
-use locomotion::{Motion, Pending};
+use locomotion::{Motion, Pending, Seat};
 
 /// What the avatar is resting on. The numbers are the plugin API's `placement` kinds.
 pub const FREE: i32 = 0;
@@ -108,6 +108,33 @@ pub struct Geometry {
     pub goal_x: Option<f64>,
     #[serde(default)]
     pub goal_y: Option<f64>,
+    /// A standing motion waits for her to get up: for how long. Zero once it is over.
+    #[serde(default)]
+    pub stand_for: Option<f64>,
+    /// Above zero when that motion turns over and needs room below.
+    #[serde(default)]
+    pub lift: Option<f64>,
+    /// She is willing to go and work on `Engine::errand`.
+    #[serde(default)]
+    pub errand: Option<bool>,
+}
+
+/// Something in another application being operated: part of a window in physical
+/// pixels from its corner, or of the whole desktop without one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Errand {
+    pub window: Option<isize>,
+    pub part: Rect,
+}
+
+impl Errand {
+    fn on_screen(&self, desktop: &mut dyn Desktop) -> Option<Rect> {
+        let Some(id) = self.window else { return Some(self.part) };
+        let window = desktop.window_rect(id)?;
+        let part = Rect::new(window.x + self.part.x, window.y + self.part.y, self.part.width, self.part.height);
+        // The window can shrink under a stale position.
+        part.intersection(&window)
+    }
 }
 
 impl Geometry {
@@ -121,7 +148,7 @@ impl Geometry {
             .iter()
             .all(|value| value.is_finite() && *value >= 0.0 && *value <= 16384.0)
             && [self.stand_x, self.stand_y, self.goal_x, self.goal_y].iter().flatten().all(|v| v.is_finite() && v.abs() <= 65536.0)
-            && self.autonomy.is_none_or(|v| v.is_finite())
+            && [self.autonomy, self.stand_for, self.lift].iter().flatten().all(|v| v.is_finite())
             && self.hit.width > 0.0
             && self.hit.height > 0.0
     }
@@ -218,6 +245,8 @@ pub struct PlacementReply {
     pub pointer_click: (u32, Point),
     pub visible_viewport: Option<Rect>,
     pub cursor: Point,
+    /// The errand and its window, in content CSS pixels.
+    pub errand: Option<(Rect, Option<Rect>)>,
 }
 
 /// Ease only a changed local contact. A moving supporting window stays unsmoothed.
@@ -363,11 +392,15 @@ pub struct Engine {
     walk_speed: f64,
     /// Screen distance of the current float, for the renderer's drift speed.
     float_distance: f64,
+    flight_height: f64,
     last_scale: f64,
     landed_at: f64,
     next_wander: f64,
     rng: u64,
     last_goal: Option<Point>,
+    pub errand: Option<Errand>,
+    /// The seat she left for an errand.
+    home: Option<Seat>,
 }
 
 impl Engine {
@@ -537,7 +570,7 @@ impl Engine {
         Some(self.origin)
     }
 
-    pub fn reply(&self, frame: &Frame) -> PlacementReply {
+    pub fn reply(&self, frame: &Frame, desktop: &mut dyn Desktop) -> PlacementReply {
         let s = frame.scale;
         let to_css = |p: Point| Point { x: (p.x - frame.origin.x) / s, y: (p.y - frame.origin.y) / s };
         let support_surface = match (self.seat_kind, self.target_id, self.support_frame) {
@@ -561,6 +594,14 @@ impl Engine {
             pointer_click: self.pointer,
             visible_viewport: self.visible_content(frame),
             cursor: to_css(frame.cursor),
+            errand: self.errand.and_then(|errand| {
+                let css = |r: Rect| {
+                    let corner = to_css(Point { x: r.x, y: r.y });
+                    Rect::new(corner.x, corner.y, r.width / s, r.height / s)
+                };
+                let window = errand.window.and_then(|id| desktop.window_rect(id)).map(css);
+                errand.on_screen(desktop).map(|part| (css(part), window))
+            }),
         }
     }
 
@@ -849,8 +890,14 @@ impl Engine {
             return out;
         }
         self.last_scale = frame.scale;
+        if !self.moving() || self.stroll(frame.now).is_some() {
+            self.run_errand(frame, desktop);
+        }
         if !self.moving() {
             self.seek(frame, desktop);
+        }
+        if !self.moving() {
+            self.rise(frame);
         }
         out.origin = match self.locomote(frame, desktop) {
             Some(moved) => moved,
@@ -974,7 +1021,7 @@ mod tests {
 
     // A 1000x800 CSS overlay, avatar 100x300 CSS centred, pelvis at (500, 220).
     fn geometry(placement: Option<i32>) -> Geometry {
-        Geometry { seat_x: 500.0, seat_y: 220.0, feet_y: 400.0, hit: Rect::new(450.0, 100.0, 100.0, 300.0), placement, support_ready: Some(true), stand_x: None, stand_y: None, autonomy: None, goal_x: None, goal_y: None }
+        Geometry { seat_x: 500.0, seat_y: 220.0, feet_y: 400.0, hit: Rect::new(450.0, 100.0, 100.0, 300.0), placement, support_ready: Some(true), stand_x: None, stand_y: None, autonomy: None, goal_x: None, goal_y: None, stand_for: None, lift: None, errand: None }
     }
 
     fn frame<'a>(monitors: &'a [Monitor], scale: f64, origin: Point) -> Frame<'a> {
@@ -1116,7 +1163,7 @@ mod tests {
         f.now = 12.0;
         e.tick(&f, &mut d);
         assert_eq!(e.avatar_single_clicks, 1, "the first press of a double click never becomes single");
-        assert_eq!(e.reply(&f).pointer_click.0, 3, "every press is a pointer click");
+        assert_eq!(e.reply(&f, &mut Fake { windows: vec![] }).pointer_click.0, 3, "every press is a pointer click");
     }
 
     #[test]
@@ -1157,7 +1204,7 @@ mod tests {
         f.cursor_over_overlay = true;
         f.secondary_down = true;
         e.tick(&f, &mut d);
-        let reply = e.reply(&f);
+        let reply = e.reply(&f, &mut Fake { windows: vec![] });
         assert_eq!(reply.context_click.0, 1);
         assert!((reply.context_click.1.x - 520.0).abs() < 1e-9 && (reply.context_click.1.y - 260.0).abs() < 1e-9);
         assert!((reply.cursor.x - 520.0).abs() < 1e-9);
@@ -1203,7 +1250,7 @@ mod tests {
             assert!((pelvis_y - window.rect.y).abs() < 1.0, "pelvis on the edge at scale {scale}: {pelvis_y} vs {}", window.rect.y);
             let pelvis_x = origin.x + 500.0 * scale;
             assert!(pelvis_x >= window.rect.x && pelvis_x <= window.rect.right());
-            let reply = e.reply(&Frame { origin, ..f });
+            let reply = e.reply(&Frame { origin, ..f }, &mut Fake { windows: vec![] });
             let (surface, radius) = reply.support_surface.expect("support surface is reported in content space");
             assert!((surface.y * scale + origin.y - window.rect.y).abs() < 1e-6);
             assert_eq!(radius, 8.0);
@@ -1469,7 +1516,7 @@ mod tests {
             assert!(std::ptr::eq(e.current_monitor(&landed).unwrap(), &screens[expected_idx]));
             assert!(e.set_regions(vec![ui, g.hit], Point { x: 1000.0, y: 800.0 }, &landed).is_ok());
             // Visible viewport reflects the destination display in CSS pixels.
-            let reply = e.reply(&landed);
+            let reply = e.reply(&landed, &mut Fake { windows: vec![] });
             let vis = reply.visible_viewport.expect("visible viewport present");
             assert!(vis.width > 0.0 && vis.height > 0.0 && vis.width <= 1000.0 + 1e-9 && vis.height <= 800.0 + 1e-9);
             // Hit testing: interactive on avatar & UI HUD, click-through outside.
@@ -1506,7 +1553,7 @@ mod tests {
         ];
         let mut e = engine(1.0);
         let f = frame(&monitors, 1.0, Point { x: 1700.0, y: 100.0 });
-        let reply = e.reply(&f);
+        let reply = e.reply(&f, &mut Fake { windows: vec![] });
         // 1000x800 overlay at x=1700: 220px on monitor 0, 780px on monitor 1.
         let v = reply.visible_viewport.unwrap();
         assert!((v.x - 220.0).abs() < 1e-9 && (v.width - 780.0).abs() < 1e-9);

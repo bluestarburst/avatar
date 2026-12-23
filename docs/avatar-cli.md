@@ -115,9 +115,16 @@ Build with `cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --bin 
     built-in or saved motion by name, or a new motion script (the format is in
     the `assistant-avatar-motion` skill). `--save` keeps a script under
     `<appData>/avatar-motions/<name>.json` (64 KiB each, 200 at most) so later
-    calls can play it by name; a saved name wins over a built-in. A motion
-    that needs it standing waits while it sits.
+    calls can play it by name. Built-in names cannot be saved over. A motion
+    that needs it standing makes it get up, act and sit back down.
   - `motion stop`, `motion remove <name>`.
+  - `drive <json|->`: shows one step of computer use that Hermes is doing
+    (Windows). `{"stage":"aim","action":"click","pid":123,"screen":[x,y,w,h]}`,
+    then `done` or `failed`, then `{"stage":"end"}`. Name the window with
+    `windowId`, `title`, `pid` or `app`; place the control with `screen`
+    (screen pixels) or `point` and `size` (a point on a screenshot of the
+    window). It only animates: it cannot click, and unknown fields such as
+    text are refused. Avatar's Hermes plugin calls it; agents do not need to.
   - `background <explore|research|clear> [--seconds N]`: shows that it is
     doing work of its own (reading or investigating poses while idle) until
     the timeout (default 600 s) or `clear`. Scheduled Hermes jobs call it
@@ -174,7 +181,7 @@ profiles it touches.
   `launch-at-login on|off`.
 - Free: every command that only reads (including `skills status`,
   `ui state` and `ui actions`), plus `models test`,
-  `config snapshot create|list|show`, `motion` and `background`.
+  `config snapshot create|list|show`, `motion`, `drive` and `background`.
 - An approval is bound to the digest of the exact request, is single use, and
   lapses after 150 seconds (`ASSISTANT_CTL_APPROVAL_TTL_SECS` overrides it).
   Denied or unanswered commands exit nonzero with a message the agent can relay,

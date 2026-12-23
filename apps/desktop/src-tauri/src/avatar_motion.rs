@@ -13,6 +13,7 @@ pub const MOTION_EVENT: &str = "assistant-avatar-motion";
 pub const BUILTIN_MOTIONS: &[&str] = &[
     "think", "read", "write", "type", "talk", "story", "investigate", "stretch", "hum", "sip", "phone", "levitate",
     "pushups", "clap", "yawn", "shrug", "nod", "present", "carry", "point", "wave",
+    "cloud", "cloud-laugh", "upside-down", "swim", "flip", "swoop", "perch-lean",
 ];
 const MAX_SAVED: usize = 200;
 const MAX_BYTES: usize = 64 * 1024;
@@ -131,6 +132,79 @@ pub async fn stop(app: &tauri::AppHandle) -> Result<Value, String> {
     send(app, json!({ "kind": "stop" })).await
 }
 
+/// The computer-use actions she acts out. Listing and waiting have nothing to show.
+const DRIVE_ACTIONS: &[&str] = &[
+    "capture", "click", "double_click", "right_click", "middle_click", "drag", "scroll", "type", "key", "set_value", "focus_app",
+];
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DriveStep {
+    /// `aim` before the action runs, then `done` or `failed`; `end` sends her home.
+    stage: String,
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
+    direction: Option<String>,
+    #[serde(default)]
+    app: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    pid: Option<u32>,
+    #[serde(default)]
+    window_id: Option<i64>,
+    /// A control's x, y, width, height in screen pixels.
+    #[serde(default)]
+    screen: Option<[f64; 4]>,
+    /// Or a point on a screenshot of the window, with that screenshot's size.
+    #[serde(default)]
+    point: Option<[f64; 2]>,
+    #[serde(default)]
+    size: Option<[f64; 2]>,
+}
+
+fn drive_step(step: &Value) -> Result<DriveStep, String> {
+    let step: DriveStep = serde_json::from_value(step.clone()).map_err(|e| format!("Invalid drive step: {e}"))?;
+    if !["aim", "done", "failed", "end"].contains(&step.stage.as_str()) {
+        return Err("A drive step's stage is aim, done, failed or end.".into());
+    }
+    if step.stage != "end" && !DRIVE_ACTIONS.contains(&step.action.as_str()) {
+        return Err(format!("A drive step's action is one of {}.", DRIVE_ACTIONS.join(", ")));
+    }
+    if step.direction.as_deref().is_some_and(|d| !["up", "down", "left", "right"].contains(&d)) {
+        return Err("A drive step's direction is up, down, left or right.".into());
+    }
+    let sane = |v: &f64| v.is_finite() && v.abs() <= 65536.0;
+    if !(step.screen.iter().flatten().all(sane) && step.point.iter().flatten().all(sane) && step.size.iter().flatten().all(|v| sane(v) && *v >= 1.0)) {
+        return Err("A drive step's position is out of range.".into());
+    }
+    Ok(step)
+}
+
+/// Show one step of the work Hermes is doing in another application. Hermes owns
+/// the action; this only moves her to it and tells the overlay what to act out.
+pub async fn drive(app: &tauri::AppHandle, step: &Value) -> Result<Value, String> {
+    use tauri_plugin_assistant_avatar_overlay::{set_errand, ErrandAt, ErrandTarget};
+    let step = drive_step(step)?;
+    if app.get_webview_window("avatar").is_none() {
+        return Ok(json!({ "shown": false }));
+    }
+    let found = if step.stage == "end" {
+        // The overlay finishes the last act and then sends her home itself.
+        false
+    } else {
+        let at = match (step.screen, step.point, step.size) {
+            (Some(rect), ..) => Some(ErrandAt::Screen(rect)),
+            (None, Some(point), Some(size)) => Some(ErrandAt::Image { point, size }),
+            _ => None,
+        };
+        set_errand(app, Some(ErrandTarget { app: step.app, title: step.title, pid: step.pid, window_id: step.window_id, at })).await?
+    };
+    let precise = step.screen.is_some() || step.point.is_some();
+    send(app, json!({ "kind": "drive", "stage": step.stage, "action": step.action, "direction": step.direction, "found": found, "precise": precise })).await
+}
+
 pub fn remove(app: &tauri::AppHandle, name: &str) -> Result<Value, String> {
     let path = saved_path(app, name)?;
     match std::fs::remove_file(&path) {
@@ -151,6 +225,22 @@ pub async fn background(app: &tauri::AppHandle, kind: Option<String>, seconds: O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drive_step_shows_where_and_what_but_cannot_carry_text() {
+        let step = drive_step(&json!({"stage": "aim", "action": "click", "app": "notepad", "screen": [10, 20, 80, 30]})).unwrap();
+        assert_eq!((step.stage.as_str(), step.screen), ("aim", Some([10.0, 20.0, 80.0, 30.0])));
+        assert!(drive_step(&json!({"stage": "end"})).is_ok());
+        for bad in [
+            json!({"stage": "aim", "action": "type", "text": "secret"}),
+            json!({"stage": "aim", "action": "launch"}),
+            json!({"stage": "go", "action": "click"}),
+            json!({"stage": "done", "action": "scroll", "direction": "sideways"}),
+            json!({"stage": "aim", "action": "click", "point": [1, 2], "size": [0, 0]}),
+        ] {
+            assert!(drive_step(&bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn names_and_scripts_are_checked_before_they_reach_the_overlay() {

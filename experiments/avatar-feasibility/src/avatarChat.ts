@@ -48,7 +48,7 @@ export function avatarSpeech(snapshot:AssistantPresentationSnapshot) {
   return [...messages.values()];
 }
 
-export function mountAvatarChat(root:HTMLElement,geometry:()=>{hit:Rect;head?:Rect;placement?:number;supportReady?:boolean}|undefined,canSend:boolean,renderReports?:RenderAvatarReports,renderMarkdown?:RenderAvatarMarkdown) {
+export function mountAvatarChat(root:HTMLElement,geometry:()=>{hit:Rect;head?:Rect;placement?:number;supportReady?:boolean;aloft?:boolean;errand?:boolean}|undefined,canSend:boolean,renderReports?:RenderAvatarReports,renderMarkdown?:RenderAvatarMarkdown) {
   const reportViews=new Map<string,{fingerprint:string;dispose:()=>void}>();
   const markdownViews=new Map<string,{value:string;rendered?:string;update(value:string):void;dispose():void}>();
   const messageBubbles=new Map<string,HTMLElement>();
@@ -312,6 +312,10 @@ export function mountAvatarChat(root:HTMLElement,geometry:()=>{hit:Rect;head?:Re
     if(uiDrag&&lastBounds&&JSON.stringify(bounds)===JSON.stringify(lastBounds)){applyPositions(bounds);return;}
     lastBounds=bounds;
     const model=geometry();
+    // An empty message box steps aside while the body flies; it keeps focus and returns on the first letter.
+    form.dataset.aloft=String(Boolean(model?.aloft)&&!input.value);
+    // Earlier messages would cover the control she is working on, unless someone is writing.
+    speech.dataset.aloft=String(Boolean(model?.errand)&&form.dataset.expanded!=='true');
     composerHead=model?.head?unscaleRect(model.head,uiScale):undefined;
     const hit=model?unscaleRect(model.hit,uiScale):{x:bounds.width/2-24,y:210,width:48,height:120};
     const head=model?.head?unscaleRect(model.head,uiScale):undefined;

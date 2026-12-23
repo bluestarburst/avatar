@@ -1,14 +1,23 @@
-type Cue = { face: "delight" | "concern" | "curious" | "warm"; motion: string };
+type Cue = { face: "delight" | "concern" | "curious" | "warm"; motion: string; air?: string };
 type Message = { messageId: string; text: string; role: string };
 
+// `air` is the same feeling off the ground, for when it is free and lively enough.
 export function reaction(text: string): Cue | undefined {
   const line = text.slice(0, 384).split("```")[0].trim();
   if (/\b(sorry|sad|worried|scared|upset|struggling|frustrated|disappointed|unfortunately|failed|not working|didn't work)\b|😢|😞/iu.test(line))
     return { face: "concern", motion: "nod" };
+  if (/\b(haha\w*|hehe\w*|lol|lmao|hilarious|so funny|joke)\b|😂|🤣/iu.test(line))
+    return { face: "delight", motion: "clap", air: "cloud-laugh" };
+  if (/\b(come (here|closer|over)|look at (me|this)|i'm bored|so bored|are you there|over here)\b/iu.test(line))
+    return { face: "warm", motion: "wave", air: "swim" };
   if (/^(hi|hey|hello|good morning|good evening)\b|👋/iu.test(line))
-    return { face: "warm", motion: "wave" };
-  if (/\b(thanks|thank you|awesome|wonderful|amazing|congratulations|great job|it worked)\b|🎉|❤️|😊/iu.test(line))
+    return { face: "warm", motion: "wave", air: "swoop" };
+  if (/\b(it worked|we did it|congratulations|amazing|woo+|yay)\b|🎉/iu.test(line))
+    return { face: "delight", motion: "clap", air: "flip" };
+  if (/\b(thanks|thank you|awesome|wonderful|great job)\b|❤️|😊/iu.test(line))
     return { face: "delight", motion: "clap" };
+  if (/\b(weird|strange|confusing|makes no sense|upside down|hmm+)\b/iu.test(line))
+    return { face: "curious", motion: "think", air: "upside-down" };
   if (/\?\s*$|^(how|why|what|could you|can you)\b/iu.test(line))
     return { face: "curious", motion: "think" };
 }

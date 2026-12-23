@@ -10,17 +10,22 @@
 //   the midline), y up, z forward.
 //   Optional direction points from wrist to fingertips in the same axes,
 //   with palm indicating which way the palm should face.
-// - root: y in body heights, yaw in degrees.
+// - root: x, y, z in body heights on screen axes (x to the viewer's right, y up,
+//   z towards the viewer) and yaw, pitch, roll in degrees about its middle.
+//   Pitch 90 lies face down with the head towards the viewer; roll 180 hangs
+//   upside down. Pitch and roll do not wrap, so 360 is a full somersault.
 
 export const MOTION_BONES=['hips','spine','chest','upperChest','neck','head','leftShoulder','rightShoulder','leftUpperArm','rightUpperArm','leftLowerArm','rightLowerArm','leftHand','rightHand','leftUpperLeg','rightUpperLeg','leftLowerLeg','rightLowerLeg','leftFoot','rightFoot'];
-export const HAND_ANCHORS=['hips','belly','chest','front','lap','chin','mouth','eyes','forehead','top','ear','shoulder','hip','side','out','up','forward','floor','back'];
+export const HAND_ANCHORS=['hips','belly','chest','front','lap','chin','mouth','eyes','forehead','top','ear','shoulder','hip','side','out','up','forward','floor','back','ledge','cursor','target'];
 export const HAND_SHAPES={
   relaxed:[.3,.35,.4,.45,.2],open:[0,0,0,0,0],fist:[1,1,1,1,.8],point:[0,1,1,1,.7],
   peace:[0,0,1,1,.7],thumbsUp:[1,1,1,1,-.4],pinch:[.55,.3,.3,.3,.6],grip:[.75,.8,.85,.9,.55],
 };
-export const PROP_KINDS=['book','notepad','pen','mug','magnifier','phone','laptop','dumbbell','wand','lightbulb','sparkles','symbol','parcel'];
+export const PROP_KINDS=['book','notepad','pen','mug','magnifier','phone','laptop','keyboard','dumbbell','wand','lightbulb','sparkles','symbol','parcel'];
 export const FACE_NAMES=['happy','angry','sad','relaxed','surprised','blink','aa','oh'];
-export const EASES=['inOut','linear','in','out'];
+export const EASES=['inOut','linear','in','out','snap','whip'];
+export const ROOT_LIMITS={x:[-1.5,1.5],y:[-.9,1.5],z:[-2.5,1.1],yaw:[-180,180],pitch:[-720,720],roll:[-720,720]};
+const ROOT_AXES=Object.keys(ROOT_LIMITS);
 const NAME=/^[a-z0-9][a-z0-9-]{0,39}$/;
 const LIMIT={hips:[90,180,60],spine:[60,45,40],chest:[45,40,35],upperChest:[40,35,30],neck:[45,60,40],head:[60,80,45]};
 
@@ -60,7 +65,7 @@ export function normalizeMotion(input){
     name,label:typeof input.label==='string'?input.label.slice(0,60):name,
     duration:clamp(input.duration,.3,30),loop:Boolean(input.loop),
     stance:choice(input.stance,['stand','any'],'stance','any'),
-    hold:Boolean(input.hold),gaze:choice(input.gaze,['own','follow'],'gaze','follow'),
+    hold:Boolean(input.hold),gaze:choice(input.gaze,['own','follow','viewer'],'gaze','follow'),
     keys:[],props:[],
   };
   let previous=-1;
@@ -107,10 +112,12 @@ export function normalizeMotion(input){
       }
     }
     if(key.root!==undefined){
-      fields(key.root,label+'.root',['y','yaw']);
+      fields(key.root,label+'.root',ROOT_AXES);
       out.root={};
-      if(key.root.y!==undefined){if(!finite(key.root.y))throw new Error(`${label}.root.y must be a number.`);out.root.y=clamp(key.root.y,-.9,1.5);}
-      if(key.root.yaw!==undefined){if(!finite(key.root.yaw))throw new Error(`${label}.root.yaw must be a number.`);out.root.yaw=clamp(key.root.yaw,-180,180);}
+      for(const [axis,value] of Object.entries(key.root)){
+        if(!finite(value))throw new Error(`${label}.root.${axis} must be a number.`);
+        out.root[axis]=clamp(value,...ROOT_LIMITS[axis]);
+      }
     }
     if(key.face!==undefined){
       fields(key.face,label+'.face',FACE_NAMES);
@@ -149,6 +156,10 @@ export function ease(kind,f){
   if(kind==='linear')return f;
   if(kind==='in')return f*f;
   if(kind==='out')return 1-(1-f)*(1-f);
+  // A burst: there in under half the time, a little past it, then still.
+  if(kind==='snap')return 1-Math.exp(-5.5*f)*Math.cos(6.3*f)+f*.004086;
+  // The same burst after drawing back the other way.
+  if(kind==='whip'){const g=f/.3;return g<1?-.1*g*g*(3-2*g):-.1+1.1*ease('snap',(f-.3)/.7);}
   return f*f*(3-2*f);
 }
 
@@ -207,7 +218,7 @@ export function sampleMotionScript(motion,time){
     hands[side]={from,to,f,weight,curls:shapeCurls(from.shape).map((c,i)=>mix(c,shapeCurls(to.shape)[i],f)),shaped:Boolean(from.shape||to.shape),elbowOut:mix(from.elbow==='out'?1:0,to.elbow==='out'?1:0,f)};
   }
   const root={};
-  for(const axis of ['y','yaw']){const keys=channel(motion,key=>key.root?.[axis]);if(keys.length){const {a,b,f}=bracket(keys,u,motion.loop);root[axis]=(axis==='yaw'?mixYaw:mix)(a.value,b.value,f);}}
+  for(const axis of ROOT_AXES){const keys=channel(motion,key=>key.root?.[axis]);if(keys.length){const {a,b,f}=bracket(keys,u,motion.loop);root[axis]=(axis==='yaw'?mixYaw:mix)(a.value,b.value,f);}}
   const face={};
   for(const name of FACE_NAMES){const keys=channel(motion,key=>key.face?.[name]);if(keys.length){const {a,b,f}=bracket(keys,u,motion.loop);face[name]=mix(a.value,b.value,f);}}
   const props=motion.props.map(prop=>{
@@ -216,6 +227,25 @@ export function sampleMotionScript(motion,time){
     return {...prop,scale:Math.max(0,Math.min(1,pop))};
   });
   return {u,done,bones,hands,root,face,props};
+}
+
+/** Whether a motion leaves the ground: it travels in depth or sideways, or turns over. */
+export function airborne(motion){
+  return motion.keys.some(key=>key.root&&['x','z','pitch','roll'].some(axis=>key.root[axis]));
+}
+
+/** The same motion for travel the other way: left and right trade places. */
+export function mirrorMotion(motion){
+  const other=name=>name.startsWith('left')?'right'+name.slice(4):name.startsWith('right')?'left'+name.slice(5):name;
+  const flip=(name,value)=>['x','yaw','roll'].includes(name)?-value:value;
+  return {...motion,
+    keys:motion.keys.map(key=>({...key,
+      ...(key.bones&&{bones:Object.fromEntries(Object.entries(key.bones).map(([name,[x,y,z]])=>[other(name),[x,-y,-z]]))}),
+      ...(key.hands&&{hands:Object.fromEntries(Object.entries(key.hands).map(([side,hand])=>[other(side),hand]))}),
+      ...(key.root&&{root:Object.fromEntries(Object.entries(key.root).map(([axis,value])=>[axis,flip(axis,value)]))}),
+    })),
+    props:motion.props.map(prop=>({...prop,hand:other(prop.hand)})),
+  };
 }
 
 // --- Choosing what to play -------------------------------------------------
@@ -251,8 +281,11 @@ export function activityMotion({phase,toolId,speaking,seated,lying,sleeping,back
 }
 
 /** Idle flourishes, chosen now and then while it has nothing to do. */
-export const STANDING_FLOURISHES=[['stretch',3],['hum',3],['sip',2],['phone',2],['levitate',2],['pushups',1],['clap',1],['yawn',1]];
-export const SEATED_FLOURISHES=[['read',3],['sip',3],['phone',2],['think',1]];
+export const STANDING_FLOURISHES=[['cloud',3],['upside-down',2],['swim',2],['flip',2],['stretch',3],['hum',3],['sip',2],['phone',2],['levitate',2],['pushups',1],['clap',1],['yawn',1]];
+export const SEATED_FLOURISHES=[['perch-lean',3],['cloud',2],['upside-down',1],['swim',1],['flip',1],['read',3],['sip',3],['phone',2],['think',1]];
+
+/** Moves off the ground, for a personality with some energy to spare. */
+export const AIR_FLOURISHES=['cloud','upside-down','swim','flip'];
 
 export function createFlourishes(random=Math.random){
   let next=null,last='',unanswered=0;
@@ -260,7 +293,7 @@ export function createFlourishes(random=Math.random){
     reset(){next=null;unanswered=0;},
     dismiss(elapsed){next=elapsed+600;unanswered=4;},
     /** A flourish name when one is due; `energy` 0..1 scales how often. */
-    pick(elapsed,{seated,energy,sleepy,expressive=false}){
+    pick(elapsed,{seated,energy,sleepy,expressive=false,lively=false}){
       if(energy<=0)return null;
       if(next===null){next=elapsed+(25+30*random())/Math.max(.25,energy);return null;}
       if(elapsed<next)return null;
@@ -268,7 +301,7 @@ export function createFlourishes(random=Math.random){
       if(!expressive)unanswered=Math.min(4,unanswered+1);
       next=elapsed+(35+50*random())*(expressive?1:1+unanswered)/Math.max(.25,energy);
       if(sleepy&&!seated){last='yawn';return 'yawn';}
-      const table=(seated?SEATED_FLOURISHES:STANDING_FLOURISHES).filter(([name])=>name!==last&&(expressive||!['levitate','pushups','clap','hum'].includes(name)));
+      const table=(seated?SEATED_FLOURISHES:STANDING_FLOURISHES).filter(([name])=>name!==last&&(lively||!AIR_FLOURISHES.includes(name))&&(expressive||!['levitate','pushups','clap','hum'].includes(name)));
       const total=table.reduce((sum,[,w])=>sum+w,0);
       let roll=random()*total;
       for(const [name,w] of table){roll-=w;if(roll<=0){last=name;return name;}}
