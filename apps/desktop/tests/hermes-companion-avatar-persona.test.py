@@ -1,4 +1,4 @@
-"""Builtin Avatar persona defaults; no Hermes install required."""
+"""Builtin Avatar persona defaults. Run with a Hermes release's Python; no profile or model is touched."""
 import importlib.util
 import json
 import os
@@ -14,10 +14,11 @@ spec.loader.exec_module(companion)
 
 
 class AvatarPersonaDefaults(unittest.TestCase):
-    def test_avatar_builtin_matches_owner_length_and_name(self):
-        self.assertEqual(len(companion.COMPANION_PERSONA.encode('utf-8')), 1808)
+    def test_avatar_builtin_is_no_named_character_and_leaves_handoffs_to_the_contract(self):
         self.assertTrue(companion.COMPANION_PERSONA.startswith(
-            'You are portraying Kasane Teto. Call yourself Teto, not Hermes.'))
+            'You are Avatar, a friendly desktop companion. Call yourself Avatar, not Hermes.'))
+        # A character such as Teto is the owner's own choice, never a shipped default.
+        self.assertNotIn('teto', json.dumps([companion.BUILTIN_PERSONAS, companion.BUILTIN_TITLES]).lower())
         self.assertIn('conversational companion, not the execution worker', companion.COMPANION_PERSONA)
         # The handoff rules live once, in the managed contract; a second copy in the
         # character repeated an example reply the model then said without calling the tool.
@@ -25,7 +26,7 @@ class AvatarPersonaDefaults(unittest.TestCase):
         self.assertNotIn('message_agent', companion.COMPANION_PERSONA)
         self.assertIn('Never say you sent, forwarded, queued, or messaged anyone',
                       companion.conversation_contract(companion.DEFAULT_REPLY_LENGTH))
-        self.assertEqual(companion.BUILTIN_TITLES['avatar'], 'Teto')
+        self.assertEqual(companion.BUILTIN_TITLES['avatar'], 'Avatar')
         self.assertEqual(companion.BUILTIN_TITLES['assistant'], 'Assistant')
         self.assertEqual(companion.builtin_persona(True), companion.COMPANION_PERSONA)
         self.assertEqual(companion.builtin_persona(False), companion.DEFAULT_ASSISTANT_PERSONA)
@@ -126,7 +127,8 @@ class AvatarPersonaDefaults(unittest.TestCase):
                        'my-custom-profile': {'agent': {'reasoning_effort': 'high',
                                                        'system_prompt': 'Owner overlay.\n\n' + stale}},
                        'assistant-companion': {'agent': {'reasoning_effort': 'low'}}}
-            with self._hermes_config(scratch, configs, []):
+            saved = []
+            with self._hermes_config(scratch, configs, saved):
                 for name in ('builder', 'my-custom-profile'):
                     with self.subTest(profile=name):
                         self.assertTrue(companion.configure_profile_preferences(name, apply=True))
@@ -136,8 +138,11 @@ class AvatarPersonaDefaults(unittest.TestCase):
                         self.assertFalse(companion.configure_profile_preferences(name, apply=True), 'already applied')
                 self.assertTrue(configs['my-custom-profile']['agent']['system_prompt'].startswith('Owner overlay.'))
                 # Avatar's own contract carries its relay rule instead.
-                self.assertFalse(companion.configure_profile_preferences('assistant-companion', apply=True))
+                saved.clear()
+                companion.configure_profile_preferences('assistant-companion', apply=True)
+                self.assertEqual([list(updates) for _, updates in saved], [['plugins']], 'only the status plugin every profile gets')
                 self.assertNotIn('system_prompt', configs['assistant-companion']['agent'])
+                self.assertFalse(companion.configure_profile_preferences('assistant-companion', apply=True), 'already applied')
 
     def test_a_cloned_teammate_loses_the_companions_old_name_and_others_gain_no_chat_guidance(self):
         old = '<!-- assistant-chat-surface-v1 -->deliver="bot-chat:assistant-teto"<!-- /assistant-chat-surface-v1 -->'
