@@ -1,14 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import ts from 'typescript';
 import * as THREE from 'three';
+import { loadTs } from './load-ts.mjs';
 
-const file = new URL('./.pointing-' + process.pid + '.mjs', import.meta.url);
-fs.writeFileSync(file, ts.transpileModule(fs.readFileSync(new URL('../src/pointingPose.ts', import.meta.url), 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-}).outputText);
-const { createPointingRig } = await import(file.href); fs.unlinkSync(file);
+const { bodyVolumes, intrusion } = await loadTs('armSpace');
+const { createPointingRig } = await loadTs('pointingPose');
 
 function skeleton(scale = 1, recline = 0, missing = []) {
   const root = new THREE.Group(); root.scale.setScalar(scale); root.rotation.z = recline;
@@ -62,6 +58,19 @@ test('two-bone pointing preserves support and lengths, with bounded elbows at bo
   }
 });
 
+test('wherever it points, the arm bends round the head and trunk and the chest turns towards it', () => {
+  for (const [x, y] of [[-4, 1], [-1.5, 4], [-.4, 5], [.5, 4], [3, 1.5], [3, -2], [-3, -2], [0, -3], [.2, 1.2], [-.1, 1.75]]) {
+    const { nodes, rig } = skeleton(), get = name => nodes.get(name);
+    const across = position(get('leftUpperArm')).sub(position(get('rightUpperArm')));
+    const target = new THREE.Vector3(x, y, .1), { side } = settled(rig, target);
+    const { volumes, height } = bodyVolumes(get);
+    const e = position(get(side + 'LowerArm')), w = position(get(side + 'Hand')), tip = position(get(side + 'IndexDistal'));
+    for (const [a, b, part] of [[e, w, 'forearm'], [w, tip, 'hand']]) assert.ok(intrusion(a, b, volumes, 0) < .006 * height, `${part} is clear of the body pointing at ${x},${y}: ${intrusion(a, b, volumes, 0) / height}`);
+    const turned = position(get('leftUpperArm')).sub(position(get('rightUpperArm')));
+    if (Math.abs(x) >= 3) assert.ok(turned.z * Math.sign(x) < -.05 && turned.length() - across.length() < 1e-6, `chest turns to ${x}: ${turned.z}`);
+  }
+});
+
 test('pointing blends away to the latest animation pose, including pause, invalid targets and model reset', () => {
   const { root, nodes, rig } = skeleton();
   const mixer = new THREE.AnimationMixer(root);
@@ -84,10 +93,12 @@ test('pointing blends away to the latest animation pose, including pause, invali
 test('hysteresis and attached-pose selection keep the supporting arm stable; missing fingers still point', () => {
   const { nodes, rig } = skeleton(1, 0, ['rightIndexProximal', 'leftIndexProximal']);
   const target = new THREE.Vector3(3, 2, 1);
-  assert.equal(settled(rig, target, 'unity-PET_SIT_05-sitting').side, 'right');
+  const near = new THREE.Vector3(.3, 2, 1);
+  assert.equal(settled(rig, near, 'unity-PET_SIT_05-sitting').side, 'right');
   const supporting = nodes.get('leftUpperArm').quaternion.clone();
-  for (let i = 0; i < 60; i++) { rig.restore(); rig.update(new THREE.Vector3(i % 2 ? 3 : -3, 2, 1), 1 / 60, { pose: 'unity-PET_SIT_05-sitting' }); }
+  for (let i = 0; i < 60; i++) { rig.restore(); rig.update(new THREE.Vector3(i % 2 ? .3 : -3, 2, 1), 1 / 60, { pose: 'unity-PET_SIT_05-sitting' }); }
   assert(nodes.get('leftUpperArm').quaternion.angleTo(supporting) < 1e-8);
+  assert.equal(settled(rig, target, 'unity-PET_SIT_05-sitting').side, 'left', 'lets go sooner than reach across itself');
   assert.equal(settled(rig, target, 'unity-PET_SIT_06-lying-alt').side, 'left');
   rig.reset();
   const incomplete = skeleton(1, 0, ['leftLowerArm', 'rightHand']);
@@ -95,4 +106,72 @@ test('hysteresis and attached-pose selection keep the supporting arm stable; mis
   incomplete.rig.reset();
   const withoutArms = skeleton(1, 0, ['leftUpperArm', 'rightUpperArm']);
   assert.equal(settled(withoutArms.rig, target).supported, false);
+});
+
+test('brace follows a moving reachable contact without curling the pointing finger', () => {
+  const {rig,nodes}=skeleton();
+  const hand=nodes.get('rightHand');
+  const base=nodes.get('rightIndexProximal').quaternion.clone();
+  for (let i=0;i<90;i++) {
+    const target=new THREE.Vector3(-.32-i*.0005,1.01,.08);
+    rig.restore();
+    rig.update(target,1/60,{contact:true});
+    if(i>70) assert.ok(position(hand).distanceTo(target)<.001);
+  }
+  assert.ok(nodes.get('rightIndexProximal').quaternion.equals(base));
+  rig.restore();
+  assert.equal(rig.update(null,1/60,{reducedMotion:true}).supported,false);
+});
+
+test('independent grips track moving pins, release one hand, then restore both chains',()=>{
+  const {rig,nodes,root}=skeleton();
+  const left=new THREE.Vector3(.26,1.72,.24), right=new THREE.Vector3(-.28,1.68,.21);
+  const start=position(nodes.get('rightHand'));
+  for(let i=0;i<60;i++){rig.restore();assert.equal(rig.grip({left,right},1/60),2);}
+  assert.ok(position(nodes.get('leftHand')).distanceTo(left)<.015);
+  assert.ok(position(nodes.get('rightHand')).distanceTo(right)<.015);
+  // The nearest valid distance follows from the 125 degree elbow limit.
+  left.y-=.26;
+  for(let i=0;i<40;i++){rig.restore();rig.grip({left,right},1/60);}
+  const minimum=Math.sqrt(.3**2+.27**2+2*.3*.27*Math.cos(125*Math.PI/180));
+  assert.ok(Math.abs(position(nodes.get('leftHand')).distanceTo(position(nodes.get('leftUpperArm')))-minimum)<.001);
+  left.z=.34;
+  for(let i=0;i<80;i++){rig.restore();rig.grip({left},1/60);}
+  assert.ok(position(nodes.get('leftHand')).distanceTo(left)<.015);
+  assert.ok(position(nodes.get('rightHand')).distanceTo(start)<.015);
+  rig.reset();root.updateMatrixWorld(true);
+  assert.ok(position(nodes.get('rightHand')).distanceTo(start)<1e-5);
+});
+
+test('grip contact measures each solved hand against its pin and clears on missing hand, unreachable pin or release', () => {
+  const { rig, nodes } = skeleton();
+  const armLength = 0.3 + 0.27;
+  const left = new THREE.Vector3(.26, 1.72, .24), right = new THREE.Vector3(-.28, 1.68, .21);
+  for (let i = 0; i < 60; i++) { rig.restore(); rig.grip({ left, right }, 1 / 60); }
+  const settled = rig.contacts();
+  assert.equal(settled.left?.inContact, true);
+  assert.equal(settled.right?.inContact, true);
+  assert.ok(settled.left.ratio < 0.05 && Math.abs(settled.left.armLength - armLength) < 1e-6);
+  assert.ok(settled.right.ratio < 0.05 && Math.abs(settled.right.armLength - armLength) < 1e-6);
+  // An unreachable pin clamps the elbow and fails the 5% arm-length contact gate.
+  const farRight = new THREE.Vector3(-2.5, 1.68, .21);
+  for (let i = 0; i < 60; i++) { rig.restore(); rig.grip({ left, right: farRight }, 1 / 60); }
+  const clamped = rig.contacts();
+  assert.equal(clamped.left?.inContact, true);
+  assert.equal(clamped.right?.inContact, false);
+  assert.ok(clamped.right.ratio > 0.05);
+  assert.equal(rig.canReach('right', farRight), false);
+  assert.equal(rig.canReach('left', left), true);
+  // Releasing one hand clears its contact immediately on that frame.
+  rig.restore(); rig.grip({ left }, 1 / 60);
+  assert.equal(rig.contacts().right, undefined);
+  assert.equal(rig.contacts().left?.inContact, true);
+  // Cancellation / reset clears both hands.
+  rig.reset();
+  assert.deepEqual(rig.contacts(), {});
+  // A missing hand bone cannot prove contact even if upper arm poses.
+  const missingHand = skeleton(1, 0, ['leftHand']);
+  for (let i = 0; i < 60; i++) { missingHand.rig.restore(); missingHand.rig.grip({ left, right }, 1 / 60); }
+  assert.equal(missingHand.rig.contacts().left, undefined);
+  assert.equal(missingHand.rig.contacts().right?.inContact, true);
 });

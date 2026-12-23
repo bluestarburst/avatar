@@ -6,6 +6,9 @@ mod agent_ctl;
 mod avatar_motion;
 mod avatar_mind;
 mod avatar_activity;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub mod character_bench;
 mod launch_at_login;
 mod ctl_ui;
 mod openrtc_installation;
@@ -41,6 +44,7 @@ mod developer_api;
 mod t3_hermes;
 mod managed_ollama;
 mod fast_llama;
+mod strata_engine;
 mod managed_opencode;
 mod inference_hosting;
 mod inference_client;
@@ -364,6 +368,21 @@ async fn assistant_desktop_fast_llama(app: tauri::AppHandle, operation: String, 
         ("stop", None, None, None) => Ok(fast_llama::stop(&app).await),
         ("remove", None, None, Some(model)) => fast_llama::remove(&app, &model).await,
         _ => Err("Unknown Avatar llama.cpp request.".into()),
+    }
+}
+
+/// Strata run by Avatar: `status`, `install`, `prepare` (download a catalog build), `serve`, `stop` or `remove`.
+#[tauri::command]
+async fn assistant_desktop_strata(app: tauri::AppHandle, operation: String, request: Option<strata_engine::Request>,
+    model: Option<String>) -> Result<serde_json::Value, String> {
+    match (operation.as_str(), request, model) {
+        ("status", None, None) => strata_engine::status(&app).await,
+        ("install", None, None) => { strata_engine::install(&app).await?; strata_engine::status(&app).await }
+        ("prepare", Some(request), None) => strata_engine::prepare(&app, request).await,
+        ("serve", Some(request), None) => strata_engine::serve(&app, request).await,
+        ("stop", None, None) => Ok(strata_engine::stop(&app).await),
+        ("remove", None, Some(model)) => strata_engine::remove(&app, &model).await,
+        _ => Err("Unknown Strata request.".into()),
     }
 }
 
@@ -1129,7 +1148,11 @@ pub fn run_with_native_composition(
                 }
                 if !deterministic_e2e {
                     let llama_app = app.handle().clone();
-                    tauri::async_runtime::spawn(async move { fast_llama::resume(&llama_app).await });
+                    // Only the engine that served last has a request saved.
+                    tauri::async_runtime::spawn(async move {
+                        strata_engine::resume(&llama_app).await;
+                        fast_llama::resume(&llama_app).await;
+                    });
                 }
             }
             if !deterministic_e2e || hermes_backend::e2e_real_hermes_root().is_some() {
@@ -1237,6 +1260,7 @@ pub fn run_with_native_composition(
             assistant_desktop_ollama_residency,
             assistant_desktop_vram_budget,
             assistant_desktop_fast_llama,
+            assistant_desktop_strata,
             assistant_desktop_ollama_vram_capped_model,
             assistant_desktop_ollama_status,
             assistant_desktop_ollama_install,

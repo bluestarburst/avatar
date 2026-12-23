@@ -18,12 +18,14 @@ test('all ten registered overlay commands retain the fixed caller guard',()=>{
   assert.match(lib,/use window_target::caller_label;/);
 });
 
-test('all native tray lookups/events target avatar; wrong/main/global targets are absent',()=>{
+test('only the explicit app-open action targets main and only known preference/error notifications broadcast',()=>{
   const lookups=[...tray.matchAll(/\.get_webview_window\(([^)]+)\)/g)].map(match=>match[1]);
-  assert.equal(lookups.length,3);assert.ok(lookups.every(target=>target==='AVATAR_WINDOW_LABEL'));
+  assert.deepEqual(lookups,['AVATAR_WINDOW_LABEL','AVATAR_WINDOW_LABEL','"main"','AVATAR_WINDOW_LABEL']);
+  assert.match(tray,/"assistant-open" => \{\s*if let Some\(window\)=current.get_webview_window\("main"\)/);
   const emissions=[...tray.matchAll(/\.emit_to\(([^,]+),/g)].map(match=>match[1]);
   assert.equal(emissions.length,4);assert.ok(emissions.every(target=>target==='AVATAR_WINDOW_LABEL'));
-  assert.doesNotMatch(tray,/\.emit\(/);assert.doesNotMatch(tray,/get_webview_window\("main"\)/);
+  assert.deepEqual([...tray.matchAll(/\.emit\(([^,]+),/g)].map(match=>match[1]),
+    ['"assistant-overlay-preferences"','"assistant-tts-error"','"avatar-preferences-error"','"avatar-preferences-error"']);
   assert.match(body(tray,'set_visible'),/return Err\("Avatar window unavailable\."\.into\(\)\)/);
 });
 
@@ -32,6 +34,6 @@ test('closing avatar releases its borrowed content and closes only avatar, never
   const close=tray.slice(start,end);
   assert.match(close,/get_webview_window\(AVATAR_WINDOW_LABEL\)/);
   assert.ok(close.indexOf('super::release(')<close.indexOf('window.close()'));
-  assert.doesNotMatch(close,/\.exit\(/);assert.doesNotMatch(tray,/\.exit\(/);
+  assert.doesNotMatch(close,/\.exit\(/);assert.doesNotMatch(tray.replace('"assistant-quit" => { current.exit(0); },',''),/\.exit\(/);
   assert.match(tray,/"avatar-quit","Close avatar"/);
 });

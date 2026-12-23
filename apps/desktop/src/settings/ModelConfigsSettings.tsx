@@ -108,6 +108,7 @@ export function ModelConfigsSettings({ replica, subscribeReplica, replicaChanged
   inventoryKey?: string;
 }) {
   const [rows, setRows] = useState<Row[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [pendingConfigs, setPendingConfigs] = useState<ModelConfig[]>([]);
   const [selected, setSelected] = useState("default");
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -121,7 +122,9 @@ export function ModelConfigsSettings({ replica, subscribeReplica, replicaChanged
   const storedConfigs: ModelConfig[] = rows.flatMap(row => row.kind === "model_config_put"
     ? [{ configId: row.configId, name: row.name, entries: row.entries, ...(row.dynamic ? { dynamic: row.dynamic } : {}) }] : []);
   const storedIds = new Set(storedConfigs.map(config => config.configId));
-  const configs = [...storedConfigs, ...pendingConfigs.filter(config => !storedIds.has(config.configId))];
+  // Shown before it is saved: an empty Default is never written, since it would replace the account's own on every device.
+  const unsavedDefault = !loaded || storedIds.has("default") ? [] : [defaultModelConfig()];
+  const configs = [...unsavedDefault, ...storedConfigs, ...pendingConfigs.filter(config => !storedIds.has(config.configId))];
   const current = configs.find(config => config.configId === selected) ?? configs[0];
   const latest = useRef({ cloudModels, deviceViews, prepareDevices, replicaChanged });
   latest.current = { cloudModels, deviceViews, prepareDevices, replicaChanged };
@@ -158,6 +161,7 @@ export function ModelConfigsSettings({ replica, subscribeReplica, replicaChanged
       void replica.modelConfigs().then(async next => {
         if (!active) return;
         setRows(next);
+        setLoaded(true);
         const storedIds = new Set(next.flatMap(row => row.kind === "model_config_put" ? [row.configId] : []));
         const stillPending = pendingRef.current.filter(config => !storedIds.has(config.configId));
         if (stillPending.length !== pendingRef.current.length) {
@@ -171,7 +175,7 @@ export function ModelConfigsSettings({ replica, subscribeReplica, replicaChanged
           const inventory = prepare ? await prepare().catch(() => new Map<string, DeviceView>()) : latest.current.deviceViews();
           const ids = DEFAULT_PROFILE_TEMPLATES.map(template => template.templateId);
           const locals = [...inventory].flatMap(([deviceId, view]) => autoLocalModel(deviceId, view, ids) ?? []);
-          if (!active || (seeded && !locals.length)) return;
+          if (!active || !locals.length) return;
           await replica.putModelConfig(defaultModelConfig({ locals }));
           await latest.current.replicaChanged();
         }

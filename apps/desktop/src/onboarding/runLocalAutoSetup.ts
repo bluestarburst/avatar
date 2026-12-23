@@ -5,15 +5,14 @@ import { type NativeReplicationStore } from "@assistant/core/conversation";
 import {
   describeQwenAutoSetup,
   loadOptionsFromRecommendation,
-  planQwenAutoSetup,
   resolveLocalModelDefault,
   type EngineJob,
+  type LocalHardware,
   type QwenAutoSetupPlan,
 } from "@assistant/core/harness-fleet";
 import type { DeviceRuntimeClient } from "../settings/deviceRuntimeClient.js";
-import {
-  canRunAvatarLlama, downloadAvatarLlama, loadAvatarLlama,
-} from "../settings/avatarLlamaSetup.js";
+import { downloadAvatarLlama, loadAvatarLlama } from "../settings/avatarLlamaSetup.js";
+import { managedStrataStatus, planLocalSetup, startStrataPrimary } from "../settings/strataSetup.js";
 import { readAvatarLlamaDefault } from "../settings/avatarLlamaDefaults.js";
 
 const JOB_PROGRESS_MS = 1_500;
@@ -43,22 +42,20 @@ export async function runLocalAutoSetup(input: {
 }): Promise<{ plan: QwenAutoSetupPlan; summary: string }> {
   const hardware = input.snapshot?.hardware;
   if (!hardware) throw new Error("This computer’s hardware details are still loading.");
-  const plan = planQwenAutoSetup({
+  const memory: LocalHardware = {
     memoryKind: (hardware.memoryKind === "dedicated" || hardware.memoryKind === "unified" ? hardware.memoryKind : "host"),
     gpuMemoryBytes: hardware.vramBytes ?? 0,
     totalMemoryBytes: hardware.ramBytes ?? 0,
-  }, { avatarLlama: canRunAvatarLlama(input.client) });
-  if (!plan) throw new Error("No local model fits this computer yet. Connect a cloud provider instead.");
+  };
+  const planned = planLocalSetup(memory, input.client, input.client.local ? await managedStrataStatus() : undefined);
+  if (!planned) throw new Error("No local model fits this computer yet. Connect a cloud provider instead.");
 
   const adapter = new LlamacppEngineAdapter(command => input.client.manageModels(command));
-  input.onProgress?.(`Setting up ${describeQwenAutoSetup(plan)}…`);
+  input.onProgress?.(`Setting up ${describeQwenAutoSetup(planned)}…`);
+  const { plan, strataError } = await startStrataPrimary({ plan: planned, hardware: memory, client: input.client, onProgress: input.onProgress });
+  if (strataError) input.onProgress?.(`${strataError} Using Avatar llama.cpp instead…`);
   const needsHermes = plan.steps.some(step => step.engine === "llamacpp");
-  const launch = resolveLocalModelDefault({
-    memoryKind: (input.snapshot!.hardware!.memoryKind === "dedicated" || input.snapshot!.hardware!.memoryKind === "unified"
-      ? input.snapshot!.hardware!.memoryKind : "host"),
-    gpuMemoryBytes: input.snapshot!.hardware!.vramBytes ?? 0,
-    totalMemoryBytes: input.snapshot!.hardware!.ramBytes ?? 0,
-  }, readAvatarLlamaDefault(plan.recommendation.tier)) ?? plan.recommendation;
+  const launch = resolveLocalModelDefault(memory, readAvatarLlamaDefault(plan.recommendation.tier)) ?? plan.recommendation;
 
   let engine = needsHermes ? await adapter.read() : { snapshot: undefined };
   if (needsHermes) {
@@ -76,6 +73,7 @@ export async function runLocalAutoSetup(input: {
   }
 
   for (const step of plan.steps) {
+    if (step.engine === "strata") continue;
     input.onProgress?.(`Downloading ${step.label}…`);
     if (step.engine === "avatar-llama") {
       await downloadAvatarLlama(step.model, input.onProgress);

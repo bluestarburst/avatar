@@ -18,8 +18,35 @@ const carry=(x,y,shape='grip')=>({
 });
 const wave=(x,tilt)=>({right:hand('shoulder',[x,.059,.088],'open',[tilt,1,.1],'front')});
 const release={left:null,right:null};
+/** Parts that move to their own time are written apart and put in order here. */
+const timed=keys=>keys.sort((a,b)=>a.t-b.t);
+/** Anime faces held for part of a motion: name, from, to, how strongly. */
+const FELT={
+  wave:[['wink',.46,.76,1]],shrug:[['deadpan',.2,.78,1]],present:[['smug',.26,.8,1]],phone:[['smile',.48,.7,1]],
+  story:[['gasp',.16,.27,.9],['star',.32,.42,.9],['smug',.72,.88,.9]],investigate:[['deadpan',.5,.74,.7]],
+  wiggle:[['love',.14,.86,1]],cheer:[['star',.3,.74,1]],peer:[['star',.3,.58,.8],['smug',.64,.9,-1]],swoop:[['wink',.4,.6,-1]],
+  'drive-oops':[['gasp',.16,.46,1],['shy',.6,.88,.8]],
+};
+const felt=motion=>FELT[motion.name]?{...motion,keys:timed([...motion.keys,...FELT[motion.name].flatMap(([face,from,to,by])=>
+  [[from,0],[from+.02,by],[to,by],[to+.02,0]].map(([t,value])=>({t,face:{[face]:value}})))])}:motion;
+// Legs in the air: each side as [thigh, knee], thigh up and knee back in degrees.
+const legs=(left,right,feet=25)=>({
+  leftUpperLeg:[-left[0],0,0],leftLowerLeg:[left[1],0,0],leftFoot:[feet,0,0],
+  rightUpperLeg:[-right[0],0,0],rightLowerLeg:[right[1],0,0],rightFoot:[feet,0,0],
+});
+const onGround={...legs([0,0],[0,0],0),spine:[0,0,0]};
+const still={x:0,y:0,z:0,yaw:0,pitch:0,roll:0};
+const pillow=()=>both('top',[.075,-.045,-.055],'relaxed',[-1,.1,-.2],'front');
+const wings=y=>both('out',[-.03,y,.04],'open',[1,.1,.15],'down');
+const sweep=()=>both('side',[.1,0,-.1],'open',[.3,-1,-.2],'back');
+const star=()=>both('up',[.2,-.12,.03],'open',[.75,1,.1],'front');
+const spread=y=>both('out',[-.06,y,.06],'relaxed',[1,.35,.25],'down');
+const low=()=>both('out',[-.17,-.17,.05],'relaxed',[.8,-.5,.3],'down');
+const cupped=()=>both('chin',[.04,-.05,.022],'relaxed',[-.15,1,.1],'back');
+const embrace=()=>({left:hand('chest',[-.035,.012,.0],'relaxed',[-1,.35,-.45],'back'),right:hand('chest',[-.03,-.04,.012],'relaxed',[-1,.3,-.45],'back')});
+const curl=()=>both('front',[.07,-.12,-.06],'fist',[-.3,-.2,.6],'in');
 
-export const MOTION_LIBRARY=[
+const MOTIONS=[
   {name:'think',label:'Thinking',duration:7.2,loop:true,stance:'any',gaze:'own',keys:[
     {t:0,hands:{right:ponder(-.057),left:hand('chest',[-.042,-.069,.006],'relaxed',[-1,.22,.1],'up')},bones:{head:[6,-8,6],spine:[4,0,2]},face:{relaxed:.18}},
     {t:.18,bones:{head:[8,-12,7]}},
@@ -207,6 +234,246 @@ export const MOTION_LIBRARY=[
     {t:.79,hands:wave(.095,-.15)},
     {t:1,hands:release,bones:{head:[0,0,0],spine:[0,0,0]},face:{happy:.22}},
   ]},
+
+  // Off the ground, after Ene: lying back on nothing, lying on her front, hugging
+  // herself, flying with her arms out. Each arrives easily and is never quite still;
+  // the springs in motionSprings.mjs add the trailing, the bobbing and the settling.
+  {name:'cloud',label:'Lounging on nothing',duration:9,stance:'stand',hold:true,gaze:'viewer',keys:[
+    {t:0,root:still,hands:release,bones:onGround,face:{relaxed:.1,happy:0}},
+    {t:.06,root:{y:-.015,pitch:5},bones:{...legs([14,26],[8,18]),spine:[5,0,0]}},
+    {t:.2,ease:'settle',root:{y:.15,z:.46,yaw:-50,pitch:-46,roll:5},hands:pillow(),bones:{...legs([72,96],[94,38]),spine:[11,0,3]},face:{relaxed:.45,happy:.35}},
+    {t:.4,root:{y:.18,z:.5,pitch:-53,roll:-3},bones:{spine:[8,0,-2]}},
+    {t:.42,bones:legs([72,96],[94,38])},
+    {t:.53,bones:legs([94,42],[70,94])},
+    {t:.62,root:{y:.14,pitch:-45,roll:4},bones:{spine:[12,0,3]}},
+    {t:.72,bones:legs([94,42],[70,94])},
+    {t:.82,root:{y:.17,z:.48,yaw:-50,pitch:-50,roll:-1},hands:pillow(),bones:{...legs([76,88],[92,50]),spine:[9,0,0]},face:{relaxed:.4,happy:.4}},
+    {t:.9,hands:low()},
+    {t:.97,root:still,hands:release,bones:{...legs([10,18],[14,24]),spine:[4,0,0]},face:{relaxed:.1,happy:.3}},
+    {t:1,bones:onGround},
+  ]},
+
+  {name:'cloud-laugh',label:'Rolling about laughing',duration:5.6,stance:'stand',hold:true,gaze:'viewer',keys:[
+    {t:0,root:still,hands:release,bones:onGround,face:{happy:.4,aa:0}},
+    {t:.08,root:{y:-.01,pitch:9},bones:{...legs([16,28],[10,20]),spine:[12,0,0]},face:{happy:.7,aa:.3}},
+    {t:.24,ease:'settle',root:{y:.14,z:.42,yaw:-46,pitch:-44,roll:3},hands:both('belly',[.03,0,.02],'open',[-1,.1,.2],'back'),bones:{...legs([72,84],[50,58]),spine:[11,0,0]},face:{happy:1,aa:.7}},
+    {t:.32,root:{y:.17,pitch:-56,roll:-3},bones:{...legs([56,54],[76,90]),spine:[4,0,3]},face:{aa:.35}},
+    {t:.41,root:{y:.14,pitch:-42,roll:4},bones:{...legs([78,96],[54,60]),spine:[13,0,-2]},face:{aa:.8}},
+    {t:.5,root:{y:.17,pitch:-55,roll:-3},bones:{...legs([54,56],[78,92]),spine:[4,0,3]},face:{aa:.35}},
+    {t:.59,root:{y:.14,pitch:-44,roll:3},bones:{...legs([74,92],[56,62]),spine:[12,0,-1]},face:{aa:.7}},
+    {t:.7,root:{y:.16,pitch:-51,roll:0},bones:{...legs([60,70],[70,78]),spine:[7,0,0]},face:{aa:.2}},
+    {t:.78,root:{z:.42,yaw:-46},hands:both('belly',[.03,0,.02],'open',[-1,.1,.2],'back'),face:{happy:1}},
+    {t:.97,root:still,hands:release,bones:{...legs([10,18],[14,24]),spine:[4,0,0]},face:{happy:.6,aa:0}},
+    {t:1,bones:onGround,face:{happy:.4}},
+  ]},
+
+  {name:'belly',label:'Lying on her front',duration:10,stance:'stand',hold:true,gaze:'viewer',keys:timed([
+    {t:0,root:still,hands:release,bones:onGround,face:{relaxed:.1,happy:.1}},
+    {t:.05,root:{y:-.01,pitch:-5},bones:{...legs([10,20],[6,14]),spine:[-3,0,0]}},
+    {t:.18,ease:'settle',root:{y:.02,z:.42,yaw:-52,pitch:74,roll:4},hands:cupped(),bones:{...legs([-6,96],[-6,48],34),spine:[-15,0,3],chest:[-12,0,0]},face:{relaxed:.25,happy:.45}},
+    ...[0,1,2,3,4,5].map(i=>({t:.275+i*.095,bones:i%2?legs([-6,98],[-4,44],34):legs([-4,42],[-6,100],34)})),
+    {t:.4,root:{y:.045,pitch:70,roll:-3},bones:{spine:[-18,0,-3]}},
+    {t:.62,root:{y:.015,pitch:75,roll:4},bones:{spine:[-14,0,3]},face:{happy:.6}},
+    {t:.82,root:{y:.04,z:.44,yaw:-50,pitch:71,roll:-1},hands:cupped(),bones:{...legs([-6,80],[-4,62],34),spine:[-17,0,0],chest:[-12,0,0]},face:{relaxed:.3,happy:.45}},
+    {t:.97,root:still,hands:release,bones:{...legs([10,22],[14,28]),spine:[2,0,0],chest:[0,0,0]},face:{relaxed:.1,happy:.3}},
+    {t:1,bones:onGround},
+  ])},
+
+  {name:'wiggle',label:'Hugging herself',duration:6.4,stance:'stand',hold:true,gaze:'viewer',keys:[
+    {t:0,root:still,hands:release,bones:{...onGround,hips:[0,0,0],head:[0,0,0]},face:{happy:.3,blink:0}},
+    {t:.13,ease:'settle',root:{y:.05,z:.24,yaw:12,pitch:5,roll:4},hands:embrace(),bones:{...legs([18,34],[8,26],30),spine:[6,0,5],hips:[0,0,-8],head:[4,0,10]},face:{happy:.8}},
+    ...[0,1,2,3,4,5].map(i=>{const s=i%2?1:-1,big=i<4?1:.6;return {t:.22+i*.09,root:{y:i%2?.05:.065,yaw:12*s*big,roll:4*s*big},bones:{...(i%2?legs([18,36],[8,24],30):legs([8,24],[18,36],30)),spine:[6,0,6*s*big],hips:[0,0,-9*s*big],head:[4,0,11*s*big]},face:{blink:i>0&&i<4?1:0}};}),
+    {t:.8,root:{y:.05,z:.24,yaw:0,roll:0},hands:embrace(),bones:{...legs([12,28],[14,30],30),spine:[4,0,0],hips:[0,0,0],head:[2,0,5]},face:{happy:.8}},
+    {t:.97,root:still,hands:release,bones:{...legs([6,12],[8,14]),head:[0,0,0]},face:{happy:.4}},
+    {t:1,bones:onGround},
+  ]},
+
+  {name:'drift',label:'Drifting about',duration:9,stance:'stand',hold:true,gaze:'viewer',keys:[
+    {t:0,root:still,hands:release,bones:{...onGround,head:[0,0,0]},face:{relaxed:.1,happy:.1}},
+    {t:.06,root:{y:-.015,pitch:4},bones:{...legs([16,30],[12,24]),spine:[5,0,0]},hands:low()},
+    {t:.2,ease:'settle',root:{y:.17,z:.28,yaw:-22,pitch:-7,roll:7},hands:spread(.1),bones:{...legs([24,50],[4,30],36),spine:[-6,0,4],head:[-4,0,6]},face:{happy:.5}},
+    {t:.4,root:{y:.13,yaw:16,pitch:5,roll:-6},hands:low(),bones:{...legs([6,34],[30,58],36),spine:[4,0,-4],head:[3,0,-6]}},
+    // Round to one side, looking back over her shoulder.
+    {t:.58,root:{y:.17,z:.34,yaw:64,pitch:7,roll:-9},hands:{left:hand('back',[.0,.02,0],'relaxed'),right:hand('back',[.0,.0,0],'relaxed')},bones:{...legs([4,22],[10,62],40),spine:[-5,-10,0],head:[0,0,-8]},face:{happy:.65}},
+    {t:.72,root:{y:.15,yaw:60,pitch:4,roll:-6},hands:{left:hand('back',[.0,.02,0],'relaxed'),right:hand('back',[.0,.0,0],'relaxed')}},
+    {t:.84,root:{y:.1,z:.2,yaw:6,pitch:2,roll:3},hands:low(),bones:{...legs([18,36],[8,24],30),spine:[2,0,0],head:[0,0,3]}},
+    {t:.97,root:still,hands:release,bones:{...legs([6,12],[8,14]),head:[0,0,0]},face:{happy:.3}},
+    {t:1,bones:onGround},
+  ]},
+
+  {name:'swim',label:'Flying up to the screen',duration:8,stance:'stand',hold:true,gaze:'viewer',keys:[
+    {t:0,root:still,hands:release,bones:onGround,face:{happy:.2,surprised:0}},
+    {t:.13,ease:'settle',root:{y:.16,z:-.75,yaw:-14,pitch:10,roll:5},hands:low(),bones:{...legs([26,50],[14,34],30),spine:[4,0,0]}},
+    // Arms out like a paper plane, down in a long easy curve.
+    {t:.3,root:{y:.12,z:-.1,yaw:-20,pitch:56,roll:12},hands:wings(.05),bones:{...legs([-6,16],[-8,30],45),spine:[-9,0,0]},face:{happy:.55}},
+    {t:.42,root:{z:.42,yaw:6,roll:-9},hands:wings(-.07),bones:legs([-8,34],[-5,14],45)},
+    {t:.55,root:{y:-.02,z:.86,yaw:4,pitch:40,roll:3},hands:both('up',[.12,-.22,.12],'open',[.25,1,.2],'front'),bones:{...legs([-6,20],[-8,52],42),spine:[-11,0,0]},face:{happy:.75,surprised:.15}},
+    {t:.68,root:{y:.01,z:.92,pitch:44,roll:-4},bones:legs([-8,54],[-6,22],42)},
+    {t:.8,root:{y:-.01,z:.88,yaw:-3,pitch:41,roll:3},hands:both('up',[.12,-.22,.12],'open',[.25,1,.2],'front'),bones:{...legs([-6,24],[-8,50],42),spine:[-10,0,0]}},
+    {t:.97,root:still,hands:release,bones:{...legs([12,24],[16,28]),spine:[3,0,0]},face:{happy:.5,surprised:0}},
+    {t:1,bones:onGround},
+  ]},
+
+  {name:'cheer',label:'Cheering',duration:4.4,stance:'stand',hold:true,gaze:'viewer',keys:[
+    {t:0,root:still,hands:release,bones:onGround,face:{happy:.5,aa:0}},
+    {t:.12,root:{y:-.045,pitch:7},hands:curl(),bones:{...legs([26,50],[26,50]),spine:[12,0,0]},face:{happy:.8}},
+    {t:.32,ease:'settle',root:{y:.19,z:.42,yaw:-8,pitch:-6,roll:6},hands:star(),bones:{...legs([10,16],[-10,62],38),spine:[-9,0,3]},face:{happy:1,aa:.4}},
+    {t:.48,root:{y:.13,roll:-5,yaw:6},hands:both('up',[.13,-.17,.04],'open',[.6,1,.1],'front'),bones:{...legs([-8,56],[12,20],38),spine:[-3,0,-3]},face:{aa:.15}},
+    {t:.63,root:{y:.18,z:.44,yaw:-6,roll:5},hands:star(),bones:{...legs([10,18],[-10,58],38),spine:[-9,0,3]},face:{happy:1,aa:.35}},
+    {t:.76,root:{y:.15,pitch:-4,roll:0},hands:star(),bones:{...legs([4,20],[0,40],34),spine:[-5,0,0]},face:{aa:0}},
+    {t:.97,root:still,hands:release,bones:{...legs([12,24],[12,24]),spine:[5,0,0]},face:{happy:.6}},
+    {t:1,bones:onGround},
+  ]},
+
+  {name:'swoop',label:'Popping up close',duration:5,stance:'stand',hold:true,gaze:'viewer',keys:[
+    {t:0,root:still,hands:release,bones:onGround,face:{happy:.3}},
+    {t:.08,root:{y:.01,z:-.12,pitch:-5},bones:{...legs([14,26],[10,20]),spine:[4,0,0]}},
+    {t:.27,ease:'settle',root:{x:0,y:-.24,z:.92,pitch:15,roll:11},hands:{left:hand('back',[.02,0,0],'relaxed'),right:hand('forward',[.12,.1,-.09],'open',[.3,1,.2],'front')},bones:{...legs([-4,20],[-8,58],35),spine:[3,0,-4]},face:{happy:.9}},
+    {t:.35,hands:{right:hand('forward',[.04,.1,-.09],'open',[-.3,1,.2],'front')}},
+    {t:.43,hands:{right:hand('forward',[.13,.1,-.09],'open',[.42,1,.2],'front')}},
+    {t:.51,hands:{right:hand('forward',[.04,.1,-.09],'open',[-.3,1,.2],'front')}},
+    {t:.6,hands:{right:hand('forward',[.12,.1,-.09],'open',[.35,1,.2],'front')}},
+    {t:.76,root:{y:-.22,z:.95,pitch:13,roll:6},hands:{left:hand('back',[.02,0,0],'relaxed'),right:hand('forward',[.12,.09,-.09],'open',[.3,1,.2],'front')},bones:{...legs([-6,40],[-6,36],35),spine:[2,0,-1]},face:{happy:.9}},
+    {t:.97,root:still,hands:release,bones:{...onGround,...legs([6,12],[8,14],0)},face:{happy:.4}},
+    {t:1,bones:onGround},
+  ]},
+
+  {name:'peer',label:'Leaning in to look',duration:5.4,stance:'stand',hold:true,gaze:'viewer',keys:[
+    {t:0,root:still,hands:release,bones:{...onGround,head:[0,0,0]},face:{surprised:0,happy:.1}},
+    {t:.08,root:{y:.02,pitch:-5},bones:{...legs([12,22],[8,16]),spine:[-3,0,0]}},
+    {t:.28,ease:'settle',root:{y:-.13,z:.74,yaw:16,pitch:19,roll:-13},hands:both('back',[.0,.02,0],'relaxed'),bones:{...legs([-6,24],[-10,54],38),spine:[7,0,-3],head:[0,0,-9]},face:{surprised:.35,happy:.2}},
+    {t:.46,root:{pitch:21,roll:-15},bones:{head:[2,0,-13]}},
+    {t:.62,root:{y:-.11,z:.78,yaw:-15,pitch:18,roll:12},bones:{...legs([-10,56],[-6,26],38),spine:[7,0,3],head:[0,0,12]},face:{surprised:.2}},
+    {t:.79,root:{y:-.12,z:.76,yaw:-13,pitch:19,roll:10},hands:both('back',[.0,.02,0],'relaxed'),face:{happy:.45,surprised:.1}},
+    {t:.97,root:still,hands:release,bones:{...legs([6,12],[8,14]),spine:[2,0,0],head:[0,0,0]},face:{surprised:0,happy:.3}},
+    {t:1,bones:onGround},
+  ]},
+
+  {name:'perch-lean',label:'Leaning out over the edge',duration:8,stance:'any',gaze:'viewer',keys:timed([
+    {t:0,hands:release,bones:{spine:[0,0,0],chest:[0,0,0],leftLowerLeg:[0,0,0],rightLowerLeg:[0,0,0]},face:{happy:.1}},
+    {t:.16,ease:'settle',hands:both('ledge',[.02,0,0],'grip'),bones:{spine:[14,0,2],chest:[9,0,0],leftLowerLeg:[-32,0,0],rightLowerLeg:[8,0,0]},face:{happy:.55}},
+    ...[0,1,2,3,4,5].map(i=>({t:.26+i*.1,bones:i%2?{leftLowerLeg:[-32,0,0],rightLowerLeg:[9,0,0]}:{leftLowerLeg:[9,0,0],rightLowerLeg:[-32,0,0]}})),
+    {t:.44,bones:{spine:[16,0,-3]}},
+    {t:.7,bones:{spine:[13,0,3]}},
+    {t:.8,hands:both('ledge',[.02,0,0],'grip'),bones:{chest:[9,0,0]},face:{happy:.55}},
+    {t:1,hands:release,bones:{spine:[0,0,0],chest:[0,0,0],leftLowerLeg:[0,0,0],rightLowerLeg:[0,0,0]},face:{happy:.2}},
+  ])},
 ];
 
+// How she crosses the desktop, timed to native movement (placement/locomotion.rs):
+// one long arc that gathers way until about the middle and takes its time arriving.
+// Authored travelling to the viewer's right.
+const start={t:0,root:still,hands:release,bones:onGround,face:{happy:.1,relaxed:0,surprised:0}};
+const land=[
+  {t:.9,root:{y:0,z:.03,yaw:4,pitch:0,roll:0},hands:low(),bones:{...legs([14,26],[20,36],20),spine:[4,0,0]}},
+  {t:1,root:still,hands:release,bones:onGround,face:{happy:.3,relaxed:0,surprised:0}},
+];
+export const TRAVEL_LIBRARY=[
+  // On her front with her arms out, legs trailing.
+  {name:'travel-glide',duration:1,gaze:'viewer',keys:[start,
+    {t:.12,root:{pitch:-5,yaw:14},bones:{...legs([18,34],[10,22]),spine:[5,0,0]},hands:low()},
+    {t:.38,root:{z:.36,yaw:44,pitch:54,roll:-7},hands:wings(.05),bones:{...legs([-6,14],[-8,32],45),spine:[-9,0,0]},face:{happy:.55}},
+    {t:.6,root:{z:.42,yaw:36,pitch:48,roll:4},hands:wings(-.05),bones:{...legs([-8,34],[-5,14],45),spine:[-8,0,0]}},
+    ...land]},
+  // On her back as if carried by the current, hands behind her head.
+  {name:'travel-recline',duration:1,gaze:'viewer',keys:[start,
+    {t:.12,root:{pitch:4,yaw:-8},bones:{...legs([16,30],[10,20]),spine:[4,0,0]}},
+    {t:.4,root:{z:.34,yaw:-48,pitch:-46,roll:4},hands:pillow(),bones:{...legs([72,94],[92,40]),spine:[11,0,0]},face:{relaxed:.4,happy:.4}},
+    {t:.64,root:{z:.36,yaw:-42,pitch:-42,roll:-3},hands:pillow(),bones:{...legs([88,48],[74,88]),spine:[10,0,0]}},
+    ...land]},
+  // Upright, arms low and wide, legs hanging behind.
+  {name:'travel-float',duration:1,gaze:'viewer',keys:[start,
+    {t:.14,root:{pitch:-3,yaw:10},bones:{...legs([14,28],[8,18]),spine:[4,0,0]}},
+    {t:.42,root:{z:.2,yaw:26,pitch:15,roll:-5},hands:spread(-.02),bones:{...legs([2,30],[-6,54],38),spine:[-5,0,0]},face:{happy:.45}},
+    {t:.66,root:{z:.2,yaw:18,pitch:8,roll:3},hands:low(),bones:{...legs([14,44],[2,30],34),spine:[0,0,0]}},
+    ...land]},
+  // To the work: leaning into it, arms back.
+  {name:'travel-dash',duration:1,gaze:'own',keys:[start,
+    {t:.16,root:{y:-.01,yaw:14,pitch:-5},hands:low(),bones:{...legs([22,42],[14,30],20),spine:[6,0,0]}},
+    {t:.48,root:{y:.01,z:.32,yaw:42,pitch:36,roll:-6},hands:sweep(),bones:{...legs([-4,16],[-8,38],45),spine:[-5,0,0],head:[-14,0,0]},face:{happy:.55}},
+    {t:.85,root:{y:0,z:.14,yaw:10,pitch:6,roll:-2},hands:low(),bones:{...legs([18,40],[6,48],34),spine:[3,0,0],head:[0,0,0]}},
+    {t:1,root:{y:-.03,z:.2,yaw:2,pitch:-14,roll:-3},hands:release,bones:{...legs([40,68],[56,42]),spine:[8,0,0],head:[4,10,0]},face:{happy:.35}}]},
+];
+
+/** Carried by the pointer: she hangs loose under it, legs folded back. */
+export const CARRIED={name:'carried',duration:5.2,loop:true,gaze:'viewer',keys:[
+  {t:0,root:{y:0,yaw:-20,pitch:24,roll:3},hands:low(),bones:{...legs([4,70],[-8,96],38),spine:[-7,0,2],head:[0,0,4]},face:{happy:.35,surprised:.1}},
+  {t:.27,bones:legs([-6,94],[4,68],38)},
+  {t:.5,root:{y:0,yaw:-14,pitch:19,roll:-4},hands:spread(-.06),bones:{...legs([2,78],[-4,88],38),spine:[-4,0,-3],head:[0,0,-5]}},
+  {t:.76,bones:legs([6,66],[-10,98],38)},
+]};
+/** Falling is more like sinking: arms and hair up, knees loose. */
+export const SINKING={name:'sinking',duration:2.6,loop:true,gaze:'viewer',keys:[
+  {t:0,root:{y:0,pitch:-9,roll:4},hands:both('up',[.17,-.13,.02],'relaxed',[.6,1,.1],'front'),bones:{...legs([40,58],[22,70],20),spine:[7,0,2]},face:{surprised:.45,happy:0}},
+  {t:.5,root:{y:0,pitch:-4,roll:-4},hands:both('up',[.21,-.19,.04],'relaxed',[.75,1,.1],'front'),bones:{...legs([24,72],[42,54],20),spine:[4,0,-2]}},
+]};
+
+/** Left in the air with nothing to stand on: she treads it gently until she goes somewhere. */
+export const FLOATING={name:'floating',duration:7.4,loop:true,gaze:'viewer',keys:[
+  {t:0,root:{y:.012,yaw:-12,pitch:7,roll:3},hands:low(),bones:{...legs([16,40],[-4,58],38),spine:[2,0,2],head:[0,0,3]},face:{happy:.2,relaxed:.15}},
+  {t:.27,root:{y:-.012,yaw:-8,pitch:2,roll:0},bones:{...legs([10,52],[4,46],38),spine:[4,0,0]}},
+  {t:.52,root:{y:.012,yaw:-4,pitch:6,roll:-3},hands:spread(-.1),bones:{...legs([-2,60],[16,38],38),spine:[1,0,-2],head:[0,0,-3]}},
+  {t:.77,root:{y:-.012,yaw:-8,pitch:3,roll:0},bones:{...legs([6,48],[8,50],38),spine:[4,0,0]}},
+]};
+
+/**
+ * Working on another window while Hermes operates it. She hovers with the thing
+ * on the viewer's right; other sides are mirrored. The hand is there at .4, where
+ * the clock waits, and acts just after (`DRIVE_POISED`).
+ */
+const at=(offset,shape='point')=>hand('target',offset,shape,[.5,.35,.8],'down');
+const hipped=hand('hip',[.02,.02,.05],'relaxed',[-.3,-1,.1]);
+// The free arm swings out behind a pull.
+const balance=hand('out',[-.18,-.16,.04],'relaxed',[.8,-.5,.3],'down');
+const float=[[20,46],[4,66]];
+const lean={y:.01,z:.26,yaw:10,pitch:9,roll:-6};
+// Between steps she lies back on nothing, so every act starts from there and ends there.
+const lounge={root:{x:0,y:-.04,z:.2,yaw:2,pitch:-22,roll:-3},hands:{right:hand('top',[.075,-.045,-.055],'relaxed',[-1,.1,-.2],'front'),left:hand('belly',[.02,.02,.03],'relaxed',[-1,.1,.2],'down')},bones:{...legs([52,84],[74,40]),spine:[12,0,0],head:[6,16,0]},face:{relaxed:.25,happy:.3,surprised:0}};
+const go={t:0,...lounge},rest={t:1,...lounge};
+const poised=(left,right=hipped,more={})=>[
+  {t:.32,root:lean,hands:{left,right},bones:{...legs(...float),spine:[5,0,0],head:[4,14,-4],...more},face:{happy:.35}},
+  {t:.4,root:lean,hands:{left,right}}];
+const typing={root:{x:0,y:-.03,z:.28,yaw:-12,pitch:3,roll:2},bones:{...legs([74,82],[88,50]),spine:[8,0,0],head:[12,12,0]}};
+const scroll=(name,from,to)=>({name,duration:2.2,gaze:'own',keys:[go,...poised(at([.03,from,.06],'open')),
+  {t:.54,hands:{left:at([.03,to,.02],'open')},root:{...lean,pitch:12}},
+  {t:.65,hands:{left:at([.05,from,.09],'open')},root:{...lean,pitch:9}},
+  {t:.79,hands:{left:at([.03,to,.02],'open')},root:{...lean,pitch:12}},rest]});
+const DRIVES=[
+  {name:'drive-look',duration:3,gaze:'own',keys:[go,
+    {t:.3,root:{y:.02,z:.3,yaw:24,pitch:15,roll:-9},hands:{left:hand('forehead',[.03,.0,.03],'open',[-1,.1,.25],'down'),right:hand('back',[0,.02,0],'relaxed')},bones:{...legs([-4,20],[-8,58],42),spine:[4,8,0],head:[2,16,-6]},face:{surprised:.3,happy:.15}},
+    {t:.48,bones:{head:[-6,22,-8]}},
+    {t:.7,root:{y:-.01,z:.36,yaw:28,pitch:23,roll:-12},bones:{...legs([-8,54],[-4,22],42),head:[12,18,0]}},
+    {t:.82,root:{y:-.01,z:.35,yaw:28,pitch:22,roll:-12},bones:{head:[14,14,3]}},rest]},
+  {name:'drive-tap',duration:2,gaze:'own',keys:[go,...poised(at([.02,.05,.09])),
+    {t:.47,root:{...lean,z:.22},hands:{left:at([.035,.075,.125])}},
+    {t:.54,root:{...lean,z:.32,pitch:13},hands:{left:at([0,0,0])},face:{happy:.6}},
+    {t:.61,hands:{left:at([0,0,0])}},
+    {t:.76,root:{...lean,z:.24,pitch:2,roll:-2},hands:{left:at([.09,.13,.1],'open')},bones:{...legs([34,70],[0,36]),spine:[-2,0,0],head:[-2,4,5]}},rest]},
+  {name:'drive-type',duration:3.2,gaze:'own',props:[{kind:'keyboard',hand:'both',from:.2,to:.94}],keys:timed([go,
+    {t:.32,root:typing.root,hands:{left:keys(.05,-.03),right:keys(.05,-.03)},bones:typing.bones,face:{happy:.3}},
+    ...Array.from({length:11},(_,i)=>({t:.4+i*.043,hands:{left:keys(.045+.012*(i%3),i%2?-.046:-.024),right:keys(.055-.012*(i%3),i%2?-.024:-.046)}})),
+    {t:.6,root:{...typing.root,roll:-2,pitch:5},bones:{head:[14,8,-3]}},
+    {t:.87,root:typing.root,hands:{left:keys(.06,-.02),right:keys(.03,-.05)},bones:{...typing.bones,head:[4,16,4]},face:{happy:.6}},rest])},
+  scroll('drive-scroll',.13,-.13),
+  scroll('drive-scroll-up',-.13,.13),
+  {name:'drive-drag',duration:2.2,gaze:'own',keys:[go,...poised(at([0,.02,.05],'grip'),balance,{head:[8,10,0]}),
+    {t:.56,root:{...lean,z:.2,pitch:-6,roll:5},hands:{left:at([0,0,.02],'grip'),right:hand('out',[-.12,-.04,.04],'relaxed',[1,-.1,.2],'down')},bones:legs([36,50],[48,34])},
+    {t:.72,hands:{left:at([0,0,.02],'grip')}},
+    {t:.85,hands:{left:at([.06,.12,.1],'open'),right:hipped},face:{happy:.6}},rest]},
+  {name:'drive-oops',duration:2.6,gaze:'viewer',keys:[go,
+    {t:.2,root:{y:.04,z:.2,pitch:-8,roll:4},hands:both('out',[-.1,.04,.06],'open',[.7,.8,.2],'front'),bones:legs([46,76],[22,58]),face:{surprised:.7,happy:0}},
+    {t:.42,root:{y:.03,z:.2,pitch:-7,roll:3}},
+    {t:.64,root:{y:0,z:.26,pitch:5,roll:-8},hands:{left:hand('top',[.03,-.03,.02],'relaxed',[-.8,.3,-.3],'down'),right:hipped},face:{surprised:.1,relaxed:.4}},
+    {t:.84,root:{y:0,z:.26,pitch:4,roll:-7}},rest]},
+  // Keeps an eye on it from there.
+  {name:'drive-wait',duration:9,loop:true,gaze:'own',keys:[
+    {t:0,...lounge},
+    {t:.32,root:{y:-.025,z:.22,pitch:-25,roll:2},bones:legs([52,84],[74,40])},
+    {t:.44,bones:legs([74,42],[52,84])},
+    {t:.58,bones:{head:[2,22,-6]}},
+    {t:.82,root:lounge.root,bones:{...legs([74,42],[52,84]),head:[6,16,0]}},
+    {t:.94,bones:legs([52,84],[74,40])}]},
+];
+
+export const MOTION_LIBRARY=MOTIONS.map(felt),DRIVE_LIBRARY=DRIVES.map(felt);
 export const BUILTIN_MOTION_NAMES=MOTION_LIBRARY.map(motion=>motion.name);

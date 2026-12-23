@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { ModelConfig, NativeReplicationStore } from "@assistant/core/conversation";
-import { saveComputerModels, seedBuiltinModelConfigs } from "../src/settings/builtinModelConfigs.js";
+import { refillEmptyDefault, saveComputerModels, seedBuiltinModelConfigs } from "../src/settings/builtinModelConfigs.js";
 import { ModelRouteUnavailableError, resolveModelRoute } from "../src/settings/applyModelRoute.js";
 
 const local = (deviceId: string, model = "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS") =>
@@ -17,11 +17,11 @@ function replica(initial: ModelConfig[] = []) {
   return { configs, store, putModelConfig };
 }
 
-it("creates both configs once before settings open, then records installed Qwen4 on each desktop", async () => {
+it("writes nothing on a computer that has not synced, then records installed Qwen4 on each desktop", async () => {
   const { configs, store, putModelConfig } = replica();
-  expect(await seedBuiltinModelConfigs(store)).toBe(true);
+  // The newest write wins, so an empty config here would erase the account's own.
   expect(await seedBuiltinModelConfigs(store)).toBe(false);
-  expect(putModelConfig).toHaveBeenCalledTimes(2);
+  expect(putModelConfig).not.toHaveBeenCalled();
   await saveComputerModels(store, "a", [local("a"), local("a", "small")]);
   await saveComputerModels(store, "b", [local("b", "hf.co/unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS")]);
   await saveComputerModels(store, "b", [local("b", "hf.co/unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS")]);
@@ -62,11 +62,28 @@ it("never runs a specialist on Default when Performance is absent or unreachable
   expect((await resolveModelRoute(input))?.entry).toEqual(local("pc"));
 });
 
-it("gives a fresh account both configs before any Settings screen opens", async () => {
-  const { configs, store } = replica();
-  await seedBuiltinModelConfigs(store);
-  expect([...configs.keys()].sort()).toEqual(["default", "performance"]);
-  expect(configs.get("performance")).toMatchObject({ name: "Performance" });
+it("fills a Default saved without entries, and nothing else", async () => {
+  const dynamic = { firstTokenMs: 1000, minContextTokens: 65536, minTokensPerSecond: 20 };
+  const { configs, store } = replica([
+    { configId: "default", name: "Mine", entries: [], dynamic }, { configId: "performance", name: "Performance", entries: [] },
+  ]);
+  expect(await refillEmptyDefault(store, async () => null)).toBe(false);
+  expect(await refillEmptyDefault(store, async () => local("a"))).toBe(true);
+  expect(configs.get("default")).toEqual({ configId: "default", name: "Mine", entries: [local("a")], dynamic });
+  expect(configs.get("performance")?.entries).toEqual([]);
+  expect(await refillEmptyDefault(store, async () => local("b"))).toBe(false);
+});
+
+it("leaves a missing Default, and one another device filled meanwhile", async () => {
+  const missing = replica();
+  expect(await refillEmptyDefault(missing.store, async () => local("a"))).toBe(false);
+  expect(missing.putModelConfig).not.toHaveBeenCalled();
+  const { configs, store } = replica([{ configId: "default", name: "Default", entries: [] }]);
+  expect(await refillEmptyDefault(store, async () => {
+    configs.set("default", { configId: "default", name: "Default", entries: [cloud] });
+    return local("a");
+  })).toBe(false);
+  expect(configs.get("default")?.entries).toEqual([cloud]);
 });
 
 it("gives a specialist with no template no route, and never Avatar's Default", async () => {

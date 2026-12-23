@@ -36,6 +36,7 @@ body:not([data-avatar-overlay="true"]) .avatar-minimal .assistant-avatar-host { 
   transition:opacity 180ms ease,visibility 0s linear 180ms;
 }
 .avatar-minimal .avatar-composer[data-expanded="true"] {height:var(--composer-height,56px);padding:6px;opacity:1;visibility:visible;pointer-events:auto;transition-delay:0s;}
+.avatar-minimal .avatar-composer[data-expanded="true"][data-aloft="true"]:has(textarea:placeholder-shown) {opacity:0;pointer-events:none;}
 .avatar-minimal .composer-expanded {display:flex;align-items:flex-end;gap:8px;width:100%;height:100%;}
 .avatar-minimal .avatar-composer button {
   width:40px;height:40px;min-height:40px;flex:0 0 40px;padding:9px;border:0;border-radius:50%;
@@ -96,9 +97,9 @@ body:not([data-avatar-overlay="true"]) .avatar-minimal .assistant-avatar-host { 
 
 .avatar-minimal .avatar-settings {
   position:fixed;z-index:20;box-sizing:border-box;width:236px;max-width:100%;padding:5px;
-  overflow:auto;overscroll-behavior:contain;border:1px solid #ffffff2b;border-radius:12px;
-  color:#f5f5f5;background:#242424f5;box-shadow:0 8px 24px #0005;
-  backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);font:13px system-ui,sans-serif;
+  overflow:auto;overscroll-behavior:contain;border:1px solid #ffffff24;border-radius:12px;
+  color:#f5f5f5;background:#242424eb;box-shadow:0 10px 28px #00000048;
+  backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);font:13px/1.35 system-ui,sans-serif;
 }
 .avatar-minimal .avatar-settings[hidden] {display:none;}
 .avatar-minimal .avatar-settings button {
@@ -106,11 +107,16 @@ body:not([data-avatar-overlay="true"]) .avatar-minimal .assistant-avatar-host { 
   width:100%;min-height:31px;padding:6px 10px;border:0;border-radius:7px;color:inherit;
   background:transparent;text-align:left;font:inherit;cursor:default;white-space:normal;
 }
-.avatar-minimal .avatar-settings button:hover,.avatar-minimal .avatar-settings button:focus-visible {background:#756094;outline:none;}
+.avatar-minimal .avatar-settings button:enabled:hover,.avatar-minimal .avatar-settings button:focus-visible {background:#ffffff18;outline:none;}
 .avatar-minimal .avatar-settings button:disabled {opacity:.4;}
 .avatar-minimal .avatar-settings button span:first-child {overflow-wrap:anywhere;}
-.avatar-minimal .avatar-settings .settings-back {border-bottom:1px solid #ffffff1b;border-radius:7px 7px 0 0;margin-bottom:4px;font-weight:600;}
+.avatar-minimal .avatar-settings .settings-back {border-bottom:1px solid #ffffff1a;border-radius:7px 7px 0 0;margin-bottom:4px;font-weight:600;}
+.avatar-minimal .avatar-settings button[aria-haspopup] span:last-child {font:500 17px/1 system-ui,sans-serif;opacity:.65;}
+.avatar-minimal .avatar-settings button[data-settings-id=stage-quiet] {margin-bottom:4px;border-bottom:1px solid #ffffff1a;}
 
+
+.avatar-minimal .avatar-speech {transition:opacity .2s;}
+.avatar-minimal .avatar-speech[data-aloft="true"] {opacity:0;pointer-events:none;}
 /* Only the narrow clipping edges fade. Long bubbles keep a fully sharp centre. */
 .avatar-minimal .avatar-speech,.avatar-minimal .avatar-speech-overflow {--history-edge:min(18px,10%);}
 .avatar-minimal .avatar-speech {
@@ -162,4 +168,74 @@ body[data-avatar-overlay="true"] [data-overlay-region]:not([data-overlay-region]
 /* Focused chat owns history and the composer while the VRM is in the app. */
 html[data-avatar-stage] .avatar-minimal :is([data-speech], [data-speech-overflow], [data-prompt]) {
   display: none !important;
+}
+
+/* Skydive-style borderless screen canvas: no card frame, no border, no backdrop box.
+   The entire overlay stays click-through; only the tiny bottom pill claims hit testing. */
+.avatar-performance {
+  position:fixed; pointer-events:none; isolation:isolate; z-index:2;
+  font:500 18px/1.38 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  color:rgba(255,255,255,0.96);
+}
+.avatar-performance[hidden] {display:none;}
+.avatar-performance .performance-canvas {
+  position:absolute; inset:0; width:100%; height:100%; pointer-events:none; display:block;
+}
+.avatar-performance .performance-layer {
+  position:absolute; transform:translateY(-50%); box-sizing:border-box;
+  display:flex; flex-direction:column; padding:8px 4px;
+  background:none; border:0; box-shadow:none;
+}
+.avatar-performance .performance-layer[hidden] {display:none;}
+.avatar-performance .performance-page {
+  white-space:pre-wrap; overflow-wrap:anywhere; overflow:hidden; min-width:0;
+  font-weight:500; letter-spacing:-.02em; text-wrap:pretty;
+  text-shadow:0 1px 2px rgba(0,0,0,.62), 0 4px 18px rgba(0,0,0,.42), 0 0 1px rgba(0,0,0,.7);
+}
+.avatar-performance .performance-page[data-code=true] {
+  font:500 16px/1.5 "Cascadia Code",Consolas,ui-monospace,monospace; letter-spacing:0;
+  color:rgba(241,245,249,0.97);
+  tab-size:2;
+}
+.avatar-performance .performance-page[data-diagram=true] {
+  display:flex; align-items:center; justify-content:space-between; gap:54px;
+  font:600 28px/1.15 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  letter-spacing:-.025em; padding:12px 4px 18px;
+}
+.avatar-performance [data-diagram=true] span[data-step] {
+  flex:none; white-space:nowrap; position:relative;
+}
+.avatar-performance [data-diagram=true] span[data-step]:last-child {
+  color:#7dd3fc;
+}
+.avatar-performance .performance-hud[data-overlay-region] {
+  position:absolute; left:50%; bottom:22px; transform:translateX(-50%);
+  display:flex; align-items:center; gap:2px; padding:4px 6px;
+  filter:drop-shadow(0 1px 2px #000b) drop-shadow(0 0 4px #0008);
+  pointer-events:auto; zoom:1!important;
+}
+.avatar-performance .performance-folio {
+  display:flex; align-items:baseline; gap:4px; padding:0 8px 0 10px;
+  font:500 12px/1 ui-monospace,Consolas,monospace; color:rgba(255,255,255,0.62);
+}
+.avatar-performance .performance-folio b {
+  font-weight:600; color:rgba(255,255,255,0.94);
+}
+.avatar-performance .performance-sep {opacity:.45;}
+.avatar-performance[data-single=true] :is(.performance-folio,[data-back],[data-next]) {display:none;}
+.avatar-performance[data-freeform=true] [data-pause] {display:none;}
+.avatar-performance .performance-hud button {
+  display:grid; place-items:center; padding:0; width:30px; height:30px; border:0;
+  color:rgba(255,255,255,0.88); border-radius:999px; cursor:pointer; background:transparent;
+  transition:background 120ms ease, color 120ms ease;
+}
+.avatar-performance .performance-hud button svg {
+  width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.9;
+  stroke-linecap:round; stroke-linejoin:round;
+}
+.avatar-performance .performance-hud button[title=Play] svg {fill:currentColor;}
+.avatar-performance .performance-hud button:disabled {opacity:.28; cursor:default;}
+.avatar-performance .performance-hud button:not(:disabled):hover,
+.avatar-performance .performance-hud button:focus-visible {
+  color:#fff; background:rgba(255,255,255,0.14); outline:none;
 }

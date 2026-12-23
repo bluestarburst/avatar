@@ -19,6 +19,14 @@ test("live messages only, including incremental text and conversation switches",
   assert.equal(d.replay(14), 0);
   assert.equal(d.observe("b", {messageId:"first", role:"user", text:"hello"}, 15).motion, "wave");
 });
+test("a feeling worth leaving the ground for names its move, and an apology never does", () => {
+  assert.equal(reaction("haha that joke was so funny").air, "cloud-laugh");
+  assert.equal(reaction("It worked! Amazing").air, "cheer");
+  assert.equal(reaction("hey there").air, "swoop");
+  assert.equal(reaction("come closer").air, "swim");
+  assert.equal(reaction("hmm, that is weird").air, "peer");
+  for (const text of ["sorry, it failed haha", "thanks!", "What time is it?"]) assert.equal(reaction(text).air, undefined);
+});
 test("bounded replay, interrupted by a fresh turn", () => {
   const d = conversationDirector();
   for (let i=0;i<30;i++) d.observe("a",{messageId:String(i),role:"user",text:"thanks"},i*3);

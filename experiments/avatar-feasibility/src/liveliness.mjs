@@ -69,6 +69,17 @@ export function createSaccades(random=Math.random){
 
 export const EXPRESSIONS=Object.freeze(['happy','angry','sad','relaxed','surprised']);
 
+/** VRM 0 has no preset for surprise, so exporters save it as a custom face such as VRoid's `Surprised`.
+ * Give it the VRM 1 name everything here asks for. A face the model already has is left alone.
+ * @template {{expressionName:string}} E
+ * @param {{expressions:E[],getExpression(name:string):E|null,unregisterExpression(expression:E):void,registerExpression(expression:E):void}|undefined} manager */
+export function adoptSurprise(manager){
+  if(!manager||manager.getExpression('surprised'))return;
+  const custom=manager.expressions.find(expression=>/^(surprised?|びっくり)$/i.test(expression.expressionName));
+  if(!custom)return;
+  manager.unregisterExpression(custom);custom.expressionName='surprised';manager.registerExpression(custom);
+}
+
 /** Resting facial mood for each canonical phase.
  * @param {string} phase @returns {Record<string,number>} */
 export function phaseMood(phase){
@@ -205,6 +216,8 @@ export function createPanelInertia(){
       vx=approach(vx,0,delta,6);vy=approach(vy,0,delta,6);
       return push;
     },
+    /** How fast it is being carried, in CSS pixels a second. */
+    velocity:()=>({x:vx,y:vy}),
     reset(){last=null;vx=vy=0;push={x:0,y:0};},
   };
 }

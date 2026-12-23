@@ -10,17 +10,27 @@
 //   the midline), y up, z forward.
 //   Optional direction points from wrist to fingertips in the same axes,
 //   with palm indicating which way the palm should face.
-// - root: y in body heights, yaw in degrees.
+// - root: x, y, z in body heights on screen axes (x to the viewer's right, y up,
+//   z towards the viewer) and yaw, pitch, roll in degrees about its middle.
+//   Pitch 90 lies face down with the head towards the viewer, -60 lies back.
+//   Pitch and roll do not wrap: she never turns right over.
+//
+// These are poses to head for, not the finished movement: the motion layer
+// follows them with springs, so limbs trail the body and settle on their own.
 
 export const MOTION_BONES=['hips','spine','chest','upperChest','neck','head','leftShoulder','rightShoulder','leftUpperArm','rightUpperArm','leftLowerArm','rightLowerArm','leftHand','rightHand','leftUpperLeg','rightUpperLeg','leftLowerLeg','rightLowerLeg','leftFoot','rightFoot'];
-export const HAND_ANCHORS=['hips','belly','chest','front','lap','chin','mouth','eyes','forehead','top','ear','shoulder','hip','side','out','up','forward','floor','back'];
+export const HAND_ANCHORS=['hips','belly','chest','front','lap','chin','mouth','eyes','forehead','top','ear','shoulder','hip','side','out','up','forward','floor','back','ledge','cursor','target'];
 export const HAND_SHAPES={
   relaxed:[.3,.35,.4,.45,.2],open:[0,0,0,0,0],fist:[1,1,1,1,.8],point:[0,1,1,1,.7],
   peace:[0,0,1,1,.7],thumbsUp:[1,1,1,1,-.4],pinch:[.55,.3,.3,.3,.6],grip:[.75,.8,.85,.9,.55],
 };
-export const PROP_KINDS=['book','notepad','pen','mug','magnifier','phone','laptop','dumbbell','wand','lightbulb','sparkles','symbol','parcel'];
-export const FACE_NAMES=['happy','angry','sad','relaxed','surprised','blink','aa','oh'];
-export const EASES=['inOut','linear','in','out'];
+export const PROP_KINDS=['book','notepad','pen','mug','magnifier','phone','laptop','keyboard','dumbbell','wand','lightbulb','sparkles','symbol','parcel'];
+/** Whole anime faces, for any model. `smug` and `wink` are one-sided: below zero mirrors them. */
+export const FACES=['smile','laugh','smug','shy','love','crying','star','hollow','shout','pout','deadpan','gasp','wink'];
+export const FACE_NAMES=['happy','angry','sad','relaxed','surprised','blink','aa','oh',...FACES];
+export const EASES=['inOut','linear','in','out','settle'];
+export const ROOT_LIMITS={x:[-1.5,1.5],y:[-.9,1.5],z:[-2.5,1.1],yaw:[-180,180],pitch:[-180,180],roll:[-180,180]};
+const ROOT_AXES=Object.keys(ROOT_LIMITS);
 const NAME=/^[a-z0-9][a-z0-9-]{0,39}$/;
 const LIMIT={hips:[90,180,60],spine:[60,45,40],chest:[45,40,35],upperChest:[40,35,30],neck:[45,60,40],head:[60,80,45]};
 
@@ -60,7 +70,7 @@ export function normalizeMotion(input){
     name,label:typeof input.label==='string'?input.label.slice(0,60):name,
     duration:clamp(input.duration,.3,30),loop:Boolean(input.loop),
     stance:choice(input.stance,['stand','any'],'stance','any'),
-    hold:Boolean(input.hold),gaze:choice(input.gaze,['own','follow'],'gaze','follow'),
+    hold:Boolean(input.hold),gaze:choice(input.gaze,['own','follow','viewer'],'gaze','follow'),
     keys:[],props:[],
   };
   let previous=-1;
@@ -107,17 +117,19 @@ export function normalizeMotion(input){
       }
     }
     if(key.root!==undefined){
-      fields(key.root,label+'.root',['y','yaw']);
+      fields(key.root,label+'.root',ROOT_AXES);
       out.root={};
-      if(key.root.y!==undefined){if(!finite(key.root.y))throw new Error(`${label}.root.y must be a number.`);out.root.y=clamp(key.root.y,-.9,1.5);}
-      if(key.root.yaw!==undefined){if(!finite(key.root.yaw))throw new Error(`${label}.root.yaw must be a number.`);out.root.yaw=clamp(key.root.yaw,-180,180);}
+      for(const [axis,value] of Object.entries(key.root)){
+        if(!finite(value))throw new Error(`${label}.root.${axis} must be a number.`);
+        out.root[axis]=clamp(value,...ROOT_LIMITS[axis]);
+      }
     }
     if(key.face!==undefined){
       fields(key.face,label+'.face',FACE_NAMES);
       out.face={};
       for(const [face,value] of Object.entries(key.face)){
         if(!finite(value))throw new Error(`${label}.face.${face} must be a number.`);
-        out.face[face]=clamp(value,0,1);
+        out.face[face]=clamp(value,face==='smug'||face==='wink'?-1:0,1);
       }
     }
     motion.keys.push(out);
@@ -149,28 +161,30 @@ export function ease(kind,f){
   if(kind==='linear')return f;
   if(kind==='in')return f*f;
   if(kind==='out')return 1-(1-f)*(1-f);
+  // Gets going gently, then takes most of its time arriving.
+  if(kind==='settle')return ease('inOut',1-(1-f)**1.6);
   return f*f*(3-2*f);
 }
 
 /** Channel keys: the keyframes that set `read(key)`, in order. */
 function channel(motion,read){return motion.keys.filter(key=>read(key)!==undefined).map(key=>({t:key.t,ease:key.ease,value:read(key)}));}
 
-/** Bracketing keys and blend for `u` (0..1 through the motion). Loops wrap. */
+/** Bracketing keys, blend and length of the span for `u` (0..1 through the motion). Loops wrap. */
 function bracket(keys,u,loop){
-  if(keys.length===1)return {a:keys[0],b:keys[0],f:0};
+  if(keys.length===1)return {a:keys[0],b:keys[0],f:0,span:1};
   let i=keys.findIndex(key=>key.t>u);
   if(i===-1){
-    if(!loop)return {a:keys.at(-1),b:keys.at(-1),f:0};
+    if(!loop)return {a:keys.at(-1),b:keys.at(-1),f:0,span:1};
     const a=keys.at(-1),b=keys[0],span=1-a.t+b.t;
-    return {a,b,f:span>0?ease(b.ease,(u-a.t)/span):0};
+    return {a,b,f:span>0?ease(b.ease,(u-a.t)/span):0,span};
   }
   if(i===0){
-    if(!loop)return {a:keys[0],b:keys[0],f:0};
+    if(!loop)return {a:keys[0],b:keys[0],f:0,span:1};
     const a=keys.at(-1),b=keys[0],span=1-a.t+b.t;
-    return {a,b,f:span>0?ease(b.ease,(u+1-a.t)/span):0};
+    return {a,b,f:span>0?ease(b.ease,(u+1-a.t)/span):0,span};
   }
   const a=keys[i-1],b=keys[i],span=b.t-a.t;
-  return {a,b,f:span>0?ease(b.ease,(u-a.t)/span):1};
+  return {a,b,f:span>0?ease(b.ease,(u-a.t)/span):1,span};
 }
 
 const mix=(a,b,f)=>a+(b-a)*f;
@@ -189,25 +203,28 @@ export function motionProgress(motion,time){
 
 /**
  * Sample at `time` seconds. Hand targets are returned as bracketing targets and
- * a blend, because anchors resolve against the live skeleton.
+ * a blend, because anchors resolve against the live skeleton. `spans` is how long
+ * each channel has for the stretch it is in, in seconds: quick work is followed closely.
  */
 export function sampleMotionScript(motion,time){
   const {u,done}=motionProgress(motion,time);
-  const bones={};
+  const bones={},spans={};
+  const seconds=span=>span*motion.duration;
   const names=new Set(motion.keys.flatMap(key=>Object.keys(key.bones??{})));
-  for(const name of names){const {a,b,f}=bracket(channel(motion,key=>key.bones?.[name]),u,motion.loop);bones[name]=mixAngles(a.value,b.value,f);}
+  for(const name of names){const {a,b,f,span}=bracket(channel(motion,key=>key.bones?.[name]),u,motion.loop);bones[name]=mixAngles(a.value,b.value,f);spans[name]=seconds(span);}
   const hands={};
   for(const side of ['left','right']){
     const keys=channel(motion,key=>key.hands?.[side]===undefined?undefined:key.hands[side]);
     if(!keys.length)continue;
-    const {a,b,f}=bracket(keys,u,motion.loop);
+    const {a,b,f,span}=bracket(keys,u,motion.loop);
     if(!a.value&&!b.value)continue;
+    spans[side]=seconds(span);
     // A null target releases the hand: blend weight falls to the clip's pose.
     const from=a.value??b.value,to=b.value??a.value,weight=mix(a.value?1:0,b.value?1:0,f);
     hands[side]={from,to,f,weight,curls:shapeCurls(from.shape).map((c,i)=>mix(c,shapeCurls(to.shape)[i],f)),shaped:Boolean(from.shape||to.shape),elbowOut:mix(from.elbow==='out'?1:0,to.elbow==='out'?1:0,f)};
   }
   const root={};
-  for(const axis of ['y','yaw']){const keys=channel(motion,key=>key.root?.[axis]);if(keys.length){const {a,b,f}=bracket(keys,u,motion.loop);root[axis]=(axis==='yaw'?mixYaw:mix)(a.value,b.value,f);}}
+  for(const axis of ROOT_AXES){const keys=channel(motion,key=>key.root?.[axis]);if(keys.length){const {a,b,f,span}=bracket(keys,u,motion.loop);root[axis]=(axis==='yaw'?mixYaw:mix)(a.value,b.value,f);spans[axis]=seconds(span);}}
   const face={};
   for(const name of FACE_NAMES){const keys=channel(motion,key=>key.face?.[name]);if(keys.length){const {a,b,f}=bracket(keys,u,motion.loop);face[name]=mix(a.value,b.value,f);}}
   const props=motion.props.map(prop=>{
@@ -215,7 +232,26 @@ export function sampleMotionScript(motion,time){
     const pop=prop.from<=0&&prop.to>=1?1:visible?Math.min(1,(u-prop.from)/edge,(prop.to-u)/edge):0;
     return {...prop,scale:Math.max(0,Math.min(1,pop))};
   });
-  return {u,done,bones,hands,root,face,props};
+  return {u,done,bones,hands,root,face,props,spans};
+}
+
+/** Whether a motion leaves the ground: it travels in depth or sideways, or leans on nothing. */
+export function airborne(motion){
+  return motion.keys.some(key=>key.root&&['x','z','pitch','roll'].some(axis=>key.root[axis]));
+}
+
+/** The same motion for travel the other way: left and right trade places. */
+export function mirrorMotion(motion){
+  const other=name=>name.startsWith('left')?'right'+name.slice(4):name.startsWith('right')?'left'+name.slice(5):name;
+  const flip=(name,value)=>['x','yaw','roll'].includes(name)?-value:value;
+  return {...motion,
+    keys:motion.keys.map(key=>({...key,
+      ...(key.bones&&{bones:Object.fromEntries(Object.entries(key.bones).map(([name,[x,y,z]])=>[other(name),[x,-y,-z]]))}),
+      ...(key.hands&&{hands:Object.fromEntries(Object.entries(key.hands).map(([side,hand])=>[other(side),hand]))}),
+      ...(key.root&&{root:Object.fromEntries(Object.entries(key.root).map(([axis,value])=>[axis,flip(axis,value)]))}),
+    })),
+    props:motion.props.map(prop=>({...prop,hand:other(prop.hand)})),
+  };
 }
 
 // --- Choosing what to play -------------------------------------------------
@@ -240,36 +276,46 @@ export function toolMotion(toolId){
  * The motion its current activity calls for, or null for the plain clip.
  * `background` is Hermes work it is doing on its own (a scheduled job).
  */
-export function activityMotion({phase,toolId,speaking,seated,lying,sleeping,background}){
+export function activityMotion({phase,toolId,speaking,spoken=0,seated,lying,sleeping,background}){
   if(lying||sleeping)return null;
   if(phase==='thinking')return 'think';
   if(phase==='working')return toolMotion(toolId);
   if(phase==='approval'||phase==='error')return null;
-  if(speaking)return 'talk';
+  // A long answer gets bigger gestures now and then.
+  if(speaking)return spoken%20>11?'story':'talk';
   if(background)return background==='research'?'investigate':'read';
   return null;
 }
 
 /** Idle flourishes, chosen now and then while it has nothing to do. */
-export const STANDING_FLOURISHES=[['stretch',3],['hum',3],['sip',2],['phone',2],['levitate',2],['pushups',1],['clap',1],['yawn',1]];
-export const SEATED_FLOURISHES=[['read',3],['sip',3],['phone',2],['think',1]];
+export const STANDING_FLOURISHES=[['cloud',3],['belly',3],['wiggle',2],['drift',2],['swim',1],['stretch',3],['hum',3],['sip',2],['phone',2],['levitate',2],['pushups',1],['clap',1],['yawn',1]];
+export const SEATED_FLOURISHES=[['perch-lean',3],['cloud',2],['belly',2],['drift',1],['swim',1],['read',3],['sip',3],['phone',2],['think',1]];
+
+/** Moves off the ground, for a personality with some energy to spare. */
+export const AIR_FLOURISHES=['cloud','belly','wiggle','drift','swim'];
 
 export function createFlourishes(random=Math.random){
-  let next=null,last='';
+  let next=null,unanswered=0;
+  /** @type {string[]} */
+  let recent=[];
+  const chose=name=>{recent=[name,...recent].slice(0,3);return name;};
   return {
-    reset(){next=null;},
+    reset(){next=null;unanswered=0;},
+    dismiss(elapsed){next=elapsed+600;unanswered=4;},
     /** A flourish name when one is due; `energy` 0..1 scales how often. */
-    pick(elapsed,{seated,energy,sleepy}){
-      if(energy<=0){next=null;return null;}
+    pick(elapsed,{seated,energy,sleepy,expressive=false,lively=false}){
+      if(energy<=0)return null;
       if(next===null){next=elapsed+(25+30*random())/Math.max(.25,energy);return null;}
       if(elapsed<next)return null;
-      next=elapsed+(35+50*random())/Math.max(.25,energy);
-      if(sleepy&&!seated){last='yawn';return 'yawn';}
-      const table=(seated?SEATED_FLOURISHES:STANDING_FLOURISHES).filter(([name])=>name!==last);
+      // Quiet idle play becomes rarer when the person leaves Avatar alone.
+      if(!expressive)unanswered=Math.min(4,unanswered+1);
+      next=elapsed+(35+50*random())*(expressive?1:1+unanswered)/Math.max(.25,energy);
+      if(sleepy&&!seated)return chose('yawn');
+      const table=(seated?SEATED_FLOURISHES:STANDING_FLOURISHES).filter(([name])=>!recent.includes(name)&&(lively||!AIR_FLOURISHES.includes(name))&&(expressive||!['levitate','pushups','clap','hum'].includes(name)));
       const total=table.reduce((sum,[,w])=>sum+w,0);
       let roll=random()*total;
-      for(const [name,w] of table){roll-=w;if(roll<=0){last=name;return name;}}
-      last=table.at(-1)[0];return last;
+      for(const [name,w] of table){roll-=w;if(roll<=0)return chose(name);}
+      return table.length?chose(table.at(-1)[0]):null;
     },
   };
 }

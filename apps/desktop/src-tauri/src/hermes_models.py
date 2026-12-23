@@ -39,12 +39,67 @@ CONNECTIONS = {
 # Custom endpoints Avatar itself registers. Anything else (SSH tunnels to a
 # peer desktop, agent-written Edge0 entries, …) is pruned on reconcile.
 MANAGED_CUSTOM_ENDPOINT_IDS = frozenset({'ollama', 'strata', 'avatar-llama', 'assistant-cloudflare'})
+# Built-in provider/connection IDs that a user-added plug-and-play local engine cannot overwrite.
+RESERVED_LOCAL_ENGINE_IDS = frozenset({
+    *MANAGED_CUSTOM_ENDPOINT_IDS,
+    *CONNECTIONS.keys(),
+    *(spec[0] for spec in CONNECTIONS.values()),
+    'llamacpp', 'custom', 'local', 'openai', 'openrouter',
+})
+LOCAL_ENGINE_PRESETS = frozenset({'ollama', 'strata', 'qwengine', 'lmstudio', 'vllm', 'sglang', 'llamacpp', 'mlx', 'custom'})
+
+
+def local_engines_path():
+    return root_home() / 'runtime' / 'assistant-local-engines.json'
+
+
+def read_local_engines():
+    """Read nonsecret user-registered plug-and-play local OpenAI-compatible engines."""
+    path = local_engines_path()
+    if not path.exists():
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    entries = raw.get('engines') if isinstance(raw, dict) else None
+    if not isinstance(entries, list):
+        return []
+    cleaned = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        engine_id = item.get('id')
+        base_url = item.get('baseUrl')
+        name = item.get('name')
+        if (isinstance(engine_id, str) and re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,47}', engine_id)
+                and isinstance(base_url, str) and base_url and isinstance(name, str) and name.strip()):
+            cleaned.append(dict(item))
+    return cleaned[:32]
+
+
+def write_local_engines(entries):
+    from utils import atomic_json_write
+    path = local_engines_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_json_write(path, {'version': 1, 'engines': entries[:32]}, mode=0o600, fsync_dir=True)
+
+
+def registered_local_engine_ids():
+    return frozenset(entry['id'] for entry in read_local_engines())
+
+
+def is_local_provider(provider):
+    if not isinstance(provider, str) or not provider:
+        return False
+    slug = provider.removeprefix('custom:')
+    return slug in LOCAL_PROVIDERS or slug in registered_local_engine_ids()
 
 
 def managed_custom_endpoint(endpoint_id):
     if not isinstance(endpoint_id, str) or not endpoint_id:
         return False
-    if endpoint_id in MANAGED_CUSTOM_ENDPOINT_IDS or endpoint_id in CONNECTIONS:
+    if endpoint_id in MANAGED_CUSTOM_ENDPOINT_IDS or endpoint_id in CONNECTIONS or endpoint_id in registered_local_engine_ids():
         return True
     return endpoint_id.startswith('assistant-paired-')
 
@@ -546,7 +601,7 @@ def bind_model_settings(profile, provider):
 
     with _config_profile_scope(profile):
         compression = (read_user_config_raw().get('auxiliary') or {}).get('compression') or {}
-        if provider in LOCAL_PROVIDERS and 'reasoning_effort' not in compression:
+        if is_local_provider(provider) and 'reasoning_effort' not in compression:
             save_config({'auxiliary': {'compression': {'reasoning_effort': 'none'}}}, merge_existing=True)
         if provider == 'ollama':
             save_config({'model': {'context_length': OLLAMA_CONTEXT, 'ollama_num_ctx': OLLAMA_CONTEXT}},
@@ -555,10 +610,12 @@ def bind_model_settings(profile, provider):
         # Hermes keeps ``ollama_num_ctx`` across a switch and would compact any model to it.
         raw = require_readable_config_before_write(get_config_path())
         model = raw.get('model')
-        stale = ('ollama_num_ctx', 'context_length') if provider == AVATAR_LLAMA_ID else ('ollama_num_ctx',)
+        # Local OpenAI-compatible engines (Avatar llama.cpp, Strata, and user-registered
+        # BYOE engines) register their real served window on their provider entry; a stale
+        # profile-wide ``context_length`` would override it when the server reloads larger/smaller.
+        endpoint_governed = provider in {AVATAR_LLAMA_ID, 'strata'} or provider in registered_local_engine_ids()
+        stale = ('ollama_num_ctx', 'context_length') if endpoint_governed else ('ollama_num_ctx',)
         if isinstance(model, dict) and any(key in model for key in stale):
-            # Avatar's engine registers the window it serves on its endpoint, and
-            # re-registers when it scales; a profile-wide window would override it.
             for key in stale:
                 model.pop(key, None)
             save_config(raw, strip_defaults=False)
@@ -671,36 +728,156 @@ def ensure_local_connection():
                 model='qwen3.5:4b', api_key='no-key-required', api_mode='chat_completions', discover_models=True, make_default=False), profile=profile)
 
 
-# Strata (github.com/Niko1221/Strata) is an optional engine the user installs
-# and runs; Avatar never installs or starts it. Its server's default address.
+# Strata (github.com/Niko1221/Strata) is an optional external engine the user
+# installs and runs; Avatar never installs or starts it. Its server's default address.
 STRATA_ENDPOINT = 'http://127.0.0.1:8080'
 STRATA_INSTALL_URL = 'https://github.com/Niko1221/Strata#install'
-# The family Strata's /health reports, as Strata's own `--family` name. No
-# family is its original Qwen3.8-Flash-Next form.
-STRATA_FAMILIES = {'qwen4': 'qwen4-35b-a3b', 'inkling2': 'inkling-2-mini', 'ling32': 'ling-3.2-air', None: 'qwen'}
+# The family Strata's /health reports, mapped to Avatar's curated family/model keys.
+# None is Strata's original Qwen3.8-Flash-Next form.
+STRATA_FAMILIES = {
+    'qwen4': 'qwen4-35b-a3b',
+    'qwen4-35b-a3b': 'qwen4-35b-a3b',
+    'inkling2': 'inkling-2-mini',
+    'inkling-2-mini': 'inkling-2-mini',
+    'ling32': 'ling-3.2-air',
+    'ling-3.2-air': 'ling-3.2-air',
+    'muse': 'muse-glimmer-1.5-30b',
+    'glimmer': 'muse-glimmer-1.5-30b',
+    'muse-glimmer': 'muse-glimmer-1.5-30b',
+    'dsv41': 'deepseek-v4.1-flash',
+    'nemochonk': 'nemochonk-nano-95b',
+    'hy4': 'hy4-flash',
+    'hy4-flash': 'hy4-flash',
+    None: 'qwen',
+}
+# Families qualified on Strata v0.2.40 for multi-profile concurrent Hermes serving.
+STRATA_QUALIFIED_FAMILIES = frozenset({'qwen4-35b-a3b'})
+
+
+def _http_get_json(url, *, api_key=None, timeout=1.5):
+    from urllib.request import ProxyHandler, Request, build_opener
+    headers = {'Accept': 'application/json'}
+    if api_key and api_key != 'no-key-required':
+        headers['Authorization'] = f'Bearer {api_key}'
+    try:
+        with build_opener(ProxyHandler({})).open(Request(url, headers=headers), timeout=timeout) as response:
+            return json.load(response)
+    except (OSError, ValueError):
+        return None
 
 
 def _strata_health(base):
-    from urllib.request import ProxyHandler, Request, build_opener
-    try:
-        with build_opener(ProxyHandler({})).open(Request(base + '/health'), timeout=1.5) as response:
-            health = json.load(response)
-    except (OSError, ValueError):
-        return None
+    health = _http_get_json(base + '/health', timeout=1.5)
     return health if isinstance(health, dict) and health.get('service') == 'strata' else None
 
 
-def strata_status():
+def _strata_status_meta(base):
+    """Best-effort read of Strata's /status for engine version and concurrency slots."""
+    data = _http_get_json(base + '/status', timeout=1.5)
+    return data if isinstance(data, dict) and data.get('service') == 'strata' else None
+
+
+def _extract_model_context(entry):
+    if not isinstance(entry, dict):
+        return None
+    for key in ('max_model_len', 'context_length', 'max_context_length'):
+        val = entry.get(key)
+        if type(val) is int and 1024 <= val <= 4194304:
+            return val
+    limit = entry.get('limit')
+    if isinstance(limit, dict) and type(limit.get('context')) is int and 1024 <= limit['context'] <= 4194304:
+        return limit['context']
+    meta = entry.get('meta')
+    if isinstance(meta, dict):
+        for key in ('n_ctx', 'n_ctx_train'):
+            val = meta.get(key)
+            if type(val) is int and 1024 <= val <= 4194304:
+                return val
+    return None
+
+
+def _extract_model_vision(entry):
+    if not isinstance(entry, dict):
+        return None
+    arch = entry.get('architecture')
+    if isinstance(arch, dict):
+        mods = arch.get('input_modalities')
+        if isinstance(mods, list):
+            return any(isinstance(m, str) and m.lower() in {'image', 'vision'} for m in mods)
+    caps = entry.get('capabilities')
+    if isinstance(caps, list):
+        return any(isinstance(c, str) and c.lower() in {'vision', 'image', 'images'} for c in caps)
+    return None
+
+
+def _sync_endpoint_profiles(endpoint_id, name, base_url, model, *, context_tokens=None, vision=None,
+                            api_key='no-key-required', key_env=None, models_meta=None):
+    """Register/update a local OpenAI-compatible custom endpoint across all Hermes profiles."""
+    from hermes_cli.web_server_profiles import _config_profile_scope
+    from hermes_cli.config import load_config, save_config
+    from hermes_cli.web_models import CustomEndpointUpdate
+    from hermes_cli.web_routers.config_env import upsert_custom_endpoint
+
+    profiles = all_existing_profiles()
+    for profile in profiles:
+        with _config_profile_scope(profile):
+            entry = (load_config().get('providers') or {}).get(endpoint_id) or {}
+            cur_url = (entry.get('base_url') or entry.get('url') or entry.get('api') or '').rstrip('/')
+            cur_model = entry.get('model') or entry.get('default')
+            cur_ctx = entry.get('context_length')
+            cur_name = entry.get('name')
+        desired_model = model or cur_model or endpoint_id
+        needs_upsert = (
+            cur_url != base_url.rstrip('/')
+            or cur_model != desired_model
+            or cur_name != name
+            or (context_tokens is not None and cur_ctx != context_tokens)
+        )
+        if needs_upsert:
+            kwargs = dict(
+                id=endpoint_id,
+                name=name,
+                base_url=base_url,
+                model=desired_model,
+                api_mode='chat_completions',
+                discover_models=True,
+                make_default=False,
+            )
+            if key_env is None:
+                kwargs['api_key'] = api_key
+            if type(context_tokens) is int and 4096 <= context_tokens <= 4194304:
+                kwargs['context_length'] = context_tokens
+            upsert_custom_endpoint(CustomEndpointUpdate(**kwargs), profile=profile)
+        with _config_profile_scope(profile):
+            patch = {}
+            if key_env:
+                patch['key_env'] = key_env
+            model_overrides = {}
+            if isinstance(models_meta, dict):
+                for m_id, meta in models_meta.items():
+                    if isinstance(m_id, str) and m_id and isinstance(meta, dict) and 'supports_vision' in meta:
+                        model_overrides[m_id] = {'supports_vision': bool(meta['supports_vision'])}
+            elif vision is not None and desired_model:
+                model_overrides[desired_model] = {'supports_vision': bool(vision)}
+            if model_overrides:
+                patch['models'] = model_overrides
+            if patch:
+                save_config({'providers': {endpoint_id: patch}}, merge_existing=True)
+            bound = load_config().get('model') or {}
+            if bound.get('provider') in {endpoint_id, f'custom:{endpoint_id}'} and (bound.get('base_url') or '').rstrip('/') != base_url.rstrip('/'):
+                save_config({'model': {'base_url': base_url}}, merge_existing=True)
+
+
+def strata_status(endpoint=None):
     """Reads a running Strata server and registers it with Hermes as a custom endpoint.
 
     Registration goes through Hermes' custom-endpoint route for every profile
-    that does not name this server yet. A stopped server leaves its entry, so a
-    profile bound to it keeps its route for the next time Strata runs.
+    so all teammates (Avatar, Builder, Research, Orchestrator, etc.) can bind to it
+    with accurate context length and vision capability. A stopped server keeps its
+    entry so a profile bound to it keeps its route for the next time Strata runs.
     """
     from hermes_cli.web_server_profiles import _config_profile_scope
     from hermes_cli.config import load_config
-    from hermes_cli.web_models import CustomEndpointUpdate
-    from hermes_cli.web_routers.config_env import upsert_custom_endpoint
 
     def saved(profile):
         with _config_profile_scope(profile):
@@ -709,31 +886,399 @@ def strata_status():
 
     bases = [STRATA_ENDPOINT]
     known = saved('default')
-    if isinstance(known, str) and re.fullmatch(r'http://(127\.0\.0\.1|localhost):\d{1,5}(/v1)?/?', known):
+    if isinstance(known, str) and re.fullmatch(r'http://(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}(/v1)?/?', known):
         bases.insert(0, re.sub(r'(/v1)?/?$', '', known))
+    if isinstance(endpoint, str) and endpoint.strip():
+        candidate = _normalize_local_engine_origin(endpoint.strip())
+        bases.insert(0, candidate)
     for base in dict.fromkeys(bases):
         health = _strata_health(base)
         if health is not None:
             break
     else:
         return {'status': 'ok', 'strata': {'state': 'not-installed', 'installUrl': STRATA_INSTALL_URL}}
-    family = health.get('family')
+    family_raw = health.get('family')
+    family = STRATA_FAMILIES.get(family_raw, family_raw if isinstance(family_raw, str) else None)
     model = health.get('model') if isinstance(health.get('model'), str) else None
-    result = {'state': 'ready' if health.get('loaded') else 'starting', 'endpoint': base,
-              'installUrl': STRATA_INSTALL_URL, 'family': STRATA_FAMILIES.get(family, family if isinstance(family, str) else None),
-              **({'model': model} if model else {}),
-              **({'contextTokens': health['max_context']} if type(health.get('max_context')) is int and health['max_context'] > 0 else {})}
+    max_ctx = health.get('max_context') if type(health.get('max_context')) is int and health['max_context'] > 0 else None
+    vision = health.get('images') if isinstance(health.get('images'), bool) else None
+    meta = _strata_status_meta(base) if not health.get('api_key') else None
+    engine_version = meta.get('engine') if isinstance(meta, dict) and isinstance(meta.get('engine'), str) else None
+    concurrency = meta.get('concurrency') if isinstance(meta, dict) and isinstance(meta.get('concurrency'), dict) else {}
+    parallel = concurrency.get('serving') if type(concurrency.get('serving')) is int and concurrency['serving'] > 0 else None
+    qualified_family = bool(family in STRATA_QUALIFIED_FAMILIES)
+    result = {
+        'state': 'ready' if health.get('loaded') else 'starting',
+        'endpoint': base,
+        'installUrl': STRATA_INSTALL_URL,
+        'family': family,
+        'qualified': qualified_family,
+        **({'model': model} if model else {}),
+        **({'contextTokens': max_ctx} if max_ctx else {}),
+        **({'vision': vision} if vision is not None else {}),
+        **({'engineVersion': engine_version} if engine_version else {}),
+        **({'parallel': parallel} if parallel else {}),
+    }
     if health.get('api_key'):
         # Avatar has no key for a server the user protected; Hermes cannot reach it either.
         return {'status': 'ok', 'strata': {**result, 'registered': False,
-                                           'reason': 'This Strata server asks for an API key. Add it in Hermes as a custom endpoint.'}}
+                                           'reason': 'This Strata server asks for an API key. Add it as a custom local engine with your key.'}}
     with _LOCK:
-        for profile in scoped_profiles():
-            if (saved(profile) or '').rstrip('/') != base + '/v1':
-                upsert_custom_endpoint(CustomEndpointUpdate(id='strata', name='Strata', base_url=base + '/v1',
-                    model=model or 'strata', api_key='no-key-required', api_mode='chat_completions',
-                    discover_models=True, make_default=False), profile=profile)
+        _sync_endpoint_profiles(
+            'strata', 'Strata', base + '/v1', model or 'strata',
+            context_tokens=max_ctx, vision=vision,
+        )
     return {'status': 'ok', 'strata': {**result, 'registered': True}}
+
+
+def _normalize_local_engine_origin(raw_url):
+    """Validate and normalize a local/LAN OpenAI-compatible engine base URL."""
+    from urllib.parse import urlsplit
+    import ipaddress
+    if not isinstance(raw_url, str) or not 1 <= len(raw_url.strip()) <= 512:
+        raise AdapterValidationError('Enter a valid local engine URL (for example http://127.0.0.1:8000)')
+    text = raw_url.strip()
+    if not re.match(r'^https?://', text, re.I):
+        text = 'http://' + text
+    try:
+        parsed = urlsplit(text)
+    except ValueError:
+        raise AdapterValidationError('Enter a valid local engine URL') from None
+    if parsed.scheme not in {'http', 'https'} or not parsed.hostname:
+        raise AdapterValidationError('Local engine URL must use http:// or https://')
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise AdapterValidationError('Do not embed credentials or query parameters in the engine URL')
+    host = parsed.hostname.lower()
+    if host in {'169.254.169.254', 'metadata.google.internal', 'metadata.goog'}:
+        raise AdapterValidationError('Metadata addresses are not allowed as local engines')
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_link_local or ip.is_multicast:
+            raise AdapterValidationError('Link-local and multicast addresses are not allowed')
+    except ValueError:
+        pass
+    try:
+        port = parsed.port
+    except ValueError:
+        raise AdapterValidationError('Enter a valid port number') from None
+    path = re.sub(r'/v1/?$', '', parsed.path.rstrip('/'))
+    netloc = f'[{host}]' if ':' in host else host
+    if port is not None:
+        netloc = f'{netloc}:{port}'
+    return f'{parsed.scheme}://{netloc}{path}'
+
+
+def _slugify_engine_id(value):
+    if not isinstance(value, str):
+        return ''
+    slug = re.sub(r'[^a-z0-9]+', '-', value.strip().lower()).strip('-')
+    return slug[:40]
+
+
+def _engine_env_var(engine_id):
+    return 'ASSISTANT_LOCAL_' + re.sub(r'[^A-Z0-9]+', '_', engine_id.upper()).strip('_') + '_API_KEY'
+
+
+def _probe_local_engine(origin, *, api_key=None, preset=None):
+    """One-shot live probe of any OpenAI-compatible local engine (/health, /v1/models, /props, /api/tags)."""
+    health = _http_get_json(origin + '/health', api_key=api_key, timeout=2.0)
+    models_resp = _http_get_json(origin + '/v1/models', api_key=api_key, timeout=2.5)
+    props = _http_get_json(origin + '/props', api_key=api_key, timeout=1.5)
+    ollama_tags = None
+    if models_resp is None:
+        ollama_tags = _http_get_json(origin + '/api/tags', api_key=api_key, timeout=1.5)
+
+    models = []
+    models_meta = {}
+    detected_ctx = None
+    detected_vision = None
+    detected_kind = preset if preset in LOCAL_ENGINE_PRESETS else 'custom'
+    engine_version = None
+    state = 'stopped'
+
+    if isinstance(health, dict):
+        if health.get('service') == 'strata':
+            detected_kind = 'strata'
+            if type(health.get('max_context')) is int and health['max_context'] > 0:
+                detected_ctx = health['max_context']
+            if isinstance(health.get('images'), bool):
+                detected_vision = health['images']
+            if health.get('loaded') is True:
+                state = 'ready'
+            elif health.get('status') == 'ok':
+                state = 'starting'
+            status_meta = _strata_status_meta(origin)
+            if isinstance(status_meta, dict) and isinstance(status_meta.get('engine'), str):
+                engine_version = status_meta['engine']
+        elif health.get('status') in {'ok', 'healthy', 'ready'}:
+            state = 'ready'
+
+    if isinstance(models_resp, dict) and isinstance(models_resp.get('data'), list):
+        state = 'ready'
+        for item in models_resp['data']:
+            if not isinstance(item, dict):
+                continue
+            mid = item.get('id')
+            if not isinstance(mid, str) or not mid.strip() or len(mid) > 160:
+                continue
+            mid = mid.strip()
+            if mid not in models:
+                models.append(mid)
+            m_ctx = _extract_model_context(item)
+            if m_ctx and (detected_ctx is None or m_ctx > detected_ctx):
+                detected_ctx = m_ctx
+            m_vis = _extract_model_vision(item)
+            if m_vis is not None:
+                models_meta[mid] = {'supports_vision': m_vis}
+                if m_vis:
+                    detected_vision = True
+            owner = str(item.get('owned_by') or '').lower()
+            if detected_kind == 'custom':
+                if owner == 'strata':
+                    detected_kind = 'strata'
+                elif owner in {'llamacpp', 'llama.cpp'}:
+                    detected_kind = 'llamacpp'
+                elif owner == 'vllm':
+                    detected_kind = 'vllm'
+                elif owner == 'sglang':
+                    detected_kind = 'sglang'
+                elif owner == 'qwengine':
+                    detected_kind = 'qwengine'
+                elif owner == 'lmstudio':
+                    detected_kind = 'lmstudio'
+                elif owner == 'library':
+                    detected_kind = 'ollama'
+
+    if isinstance(props, dict):
+        dgs = props.get('default_generation_settings')
+        n_ctx = dgs.get('n_ctx') if isinstance(dgs, dict) else props.get('n_ctx')
+        if type(n_ctx) is int and 1024 <= n_ctx <= 4194304:
+            detected_ctx = n_ctx
+        if detected_kind == 'custom' and 'default_generation_settings' in props:
+            detected_kind = 'llamacpp'
+        if state == 'stopped':
+            state = 'ready'
+
+    if isinstance(ollama_tags, dict) and isinstance(ollama_tags.get('models'), list):
+        state = 'ready'
+        if detected_kind == 'custom':
+            detected_kind = 'ollama'
+        for item in ollama_tags['models']:
+            if isinstance(item, dict):
+                mid = item.get('model') or item.get('name')
+                if isinstance(mid, str) and mid.strip() and mid.strip() not in models:
+                    models.append(mid.strip())
+
+    return {
+        'state': state,
+        'kind': detected_kind,
+        'endpoint': origin,
+        'baseUrl': origin + '/v1',
+        'models': models[:64],
+        'modelsMeta': models_meta,
+        **({'contextTokens': detected_ctx} if detected_ctx else {}),
+        **({'supportsVision': detected_vision} if detected_vision is not None else {}),
+        **({'engineVersion': engine_version} if engine_version else {}),
+        'meetsHermes64k': (detected_ctx >= 65536) if detected_ctx is not None else None,
+    }
+
+
+def local_engine_probe(params):
+    """Read-only probe of a user-provided local OpenAI-compatible engine URL."""
+    origin = _normalize_local_engine_origin(params.get('baseUrl'))
+    api_key = params.get('apiKey') if isinstance(params.get('apiKey'), str) and params['apiKey'].strip() else None
+    preset = params.get('preset') if isinstance(params.get('preset'), str) else None
+    probe = _probe_local_engine(origin, api_key=api_key, preset=preset)
+    probe.pop('modelsMeta', None)
+    return {'status': 'ok', 'probe': probe}
+
+
+def local_engines_list():
+    """Return every user-registered plug-and-play local engine with its live probe status."""
+    from hermes_cli.config import load_env
+    from hermes_cli.web_server_profiles import _config_profile_scope
+    with _config_profile_scope('default'):
+        env = load_env()
+    engines = []
+    for item in read_local_engines():
+        origin = re.sub(r'/v1/?$', '', str(item['baseUrl']).rstrip('/'))
+        key_env = item.get('keyEnv')
+        api_key = env.get(key_env) if key_env else None
+        probe = _probe_local_engine(origin, api_key=api_key, preset=item.get('kind'))
+        live_models = probe['models']
+        saved_models = [m for m in (item.get('models') or []) if isinstance(m, str) and m]
+        models = live_models or saved_models
+        ctx = probe.get('contextTokens') or item.get('contextTokens')
+        vision = probe.get('supportsVision') if 'supportsVision' in probe else item.get('supportsVision')
+        engines.append({
+            'id': item['id'],
+            'name': item['name'],
+            'kind': probe.get('kind') or item.get('kind') or 'custom',
+            'endpoint': origin,
+            'baseUrl': origin + '/v1',
+            'state': probe['state'],
+            'models': models,
+            'hasApiKey': bool(key_env),
+            **({'contextTokens': ctx} if ctx else {}),
+            **({'supportsVision': vision} if vision is not None else {}),
+            **({'engineVersion': probe['engineVersion']} if probe.get('engineVersion') else {}),
+            'meetsHermes64k': (ctx >= 65536) if type(ctx) is int else None,
+        })
+    return {'status': 'ok', 'engines': engines}
+
+
+def local_engine_register(params):
+    """Register or update a user-brought local OpenAI-compatible engine with Hermes."""
+    from hermes_cli.credential_lifecycle import save_provider_env_credential, remove_provider_env_credential
+    from hermes_cli.web_server_profiles import _config_profile_scope
+
+    name = params.get('name')
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
+        raise AdapterValidationError('Enter a name for this local engine')
+    name = name.strip()
+    origin = _normalize_local_engine_origin(params.get('baseUrl'))
+    base_url = origin + '/v1'
+    raw_id = params.get('id')
+    if raw_id is not None:
+        if not isinstance(raw_id, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,47}', raw_id):
+            raise AdapterValidationError('Engine ID must use lowercase letters, digits, hyphens or underscores')
+        engine_id = raw_id
+    else:
+        slug = _slugify_engine_id(name) or 'custom'
+        engine_id = f'local-{slug}' if slug in RESERVED_LOCAL_ENGINE_IDS else slug
+    if engine_id in RESERVED_LOCAL_ENGINE_IDS:
+        raise AdapterValidationError(f'"{engine_id}" is a built-in provider ID; choose a different engine name or ID')
+
+    preset = params.get('kind') if isinstance(params.get('kind'), str) and params['kind'] in LOCAL_ENGINE_PRESETS else 'custom'
+    api_key = params.get('apiKey') if isinstance(params.get('apiKey'), str) and params['apiKey'].strip() else None
+    if api_key is not None and len(api_key) > 4096:
+        raise AdapterValidationError('API key is too long')
+    explicit_ctx = params.get('contextTokens')
+    if explicit_ctx is not None and (type(explicit_ctx) is not int or not 4096 <= explicit_ctx <= 4194304):
+        raise AdapterValidationError('Context window must be between 4096 and 4194304 tokens')
+    explicit_vision = params.get('supportsVision')
+    if explicit_vision is not None and type(explicit_vision) is not bool:
+        raise AdapterValidationError('Invalid vision flag')
+    explicit_model = params.get('defaultModel')
+    if explicit_model is not None and (not isinstance(explicit_model, str) or not 1 <= len(explicit_model.strip()) <= 160):
+        raise AdapterValidationError('Invalid default model ID')
+
+    probe = _probe_local_engine(origin, api_key=api_key, preset=preset)
+    models = list(probe['models'])
+    if explicit_model and explicit_model.strip() not in models:
+        models.insert(0, explicit_model.strip())
+    default_model = (explicit_model.strip() if explicit_model else None) or (models[0] if models else engine_id)
+    context_tokens = explicit_ctx or probe.get('contextTokens')
+    supports_vision = explicit_vision if explicit_vision is not None else probe.get('supportsVision')
+    kind = preset if preset != 'custom' else probe.get('kind', 'custom')
+
+    with _LOCK:
+        existing = read_local_engines()
+        prev = next((item for item in existing if item['id'] == engine_id), None)
+        key_env = prev.get('keyEnv') if prev else None
+        if api_key is not None:
+            key_env = _engine_env_var(engine_id)
+            for profile in all_existing_profiles():
+                with _config_profile_scope(profile):
+                    save_provider_env_credential(key_env, api_key)
+                    path = (root_home() if profile == 'default' else root_home() / 'profiles' / profile) / '.env'
+                    if path.exists():
+                        path.chmod(0o600)
+        elif params.get('clearApiKey') is True and key_env:
+            for profile in all_existing_profiles():
+                with _config_profile_scope(profile):
+                    remove_provider_env_credential(key_env)
+            key_env = None
+
+        _sync_endpoint_profiles(
+            engine_id, name, base_url, default_model,
+            context_tokens=context_tokens,
+            vision=supports_vision,
+            api_key='no-key-required',
+            key_env=key_env,
+            models_meta=probe.get('modelsMeta') or None,
+        )
+        record = {
+            'id': engine_id,
+            'name': name,
+            'kind': kind,
+            'baseUrl': base_url,
+            'models': models[:64],
+            **({'contextTokens': context_tokens} if context_tokens else {}),
+            **({'supportsVision': supports_vision} if supports_vision is not None else {}),
+            **({'keyEnv': key_env} if key_env else {}),
+        }
+        updated = [item for item in existing if item['id'] != engine_id]
+        updated.append(record)
+        write_local_engines(updated)
+    return {
+        'status': 'ok',
+        'engine': {
+            **{k: v for k, v in record.items() if k != 'keyEnv'},
+            'endpoint': origin,
+            'state': probe['state'],
+            'hasApiKey': bool(key_env),
+            'meetsHermes64k': (context_tokens >= 65536) if type(context_tokens) is int else None,
+        },
+        'engines': local_engines_list()['engines'],
+    }
+
+
+def local_engine_remove(engine_id):
+    """Unregister a user-added plug-and-play local engine and remove its Hermes custom endpoint."""
+    from hermes_cli.credential_lifecycle import remove_provider_env_credential
+    from hermes_cli.web_server_profiles import _config_profile_scope
+    from hermes_cli.web_routers.config_env import delete_custom_endpoint
+
+    if not isinstance(engine_id, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,47}', engine_id):
+        raise AdapterValidationError('Choose a local engine to remove')
+    if engine_id in RESERVED_LOCAL_ENGINE_IDS:
+        raise AdapterValidationError('Built-in engines cannot be removed here')
+    configured_refs = [
+        ref
+        for entry in configured_profiles().values()
+        for ref in (
+            entry.get('model'),
+            *entry.get('fallbacks', []),
+            (entry.get('planning') or {}).get('override'),
+            *(entry.get('planning') or {}).get('fallbacks', []),
+            (entry.get('vision') or {}).get('override'),
+            *(entry.get('vision') or {}).get('fallbacks', []),
+        )
+        if isinstance(ref, dict)
+    ]
+    if any(ref.get('connectionId') == engine_id or ref.get('provider') == engine_id for ref in configured_refs) \
+            or hermes_profiles_using_custom_endpoint(engine_id):
+        raise AdapterValidationError('A profile still uses this local engine. Switch its model first.')
+    with _LOCK:
+        existing = read_local_engines()
+        target = next((item for item in existing if item['id'] == engine_id), None)
+        if target is None:
+            raise AdapterValidationError('That local engine is not registered')
+        key_env = target.get('keyEnv')
+        for profile in all_existing_profiles():
+            with _config_profile_scope(profile):
+                with contextlib.suppress(Exception):
+                    delete_custom_endpoint(engine_id, profile=profile)
+                if key_env:
+                    with contextlib.suppress(Exception):
+                        remove_provider_env_credential(key_env)
+        write_local_engines([item for item in existing if item['id'] != engine_id])
+    return {'status': 'ok', 'engines': local_engines_list()['engines']}
+
+
+def local_engine_test(params):
+    """Smoke-test a registered local engine (or Strata) through Hermes' real LLM client."""
+    engine_id = params.get('engineId')
+    model = params.get('model')
+    if not isinstance(engine_id, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,47}', engine_id):
+        raise AdapterValidationError('Choose a local engine to test')
+    if engine_id != 'strata' and engine_id not in registered_local_engine_ids():
+        raise AdapterValidationError('Register this local engine before testing it')
+    if not isinstance(model, str) or not 1 <= len(model.strip()) <= 160:
+        raise AdapterValidationError('Choose a model served by this local engine')
+    result = probe_model_inference('default', engine_id, model.strip(), 'workers')
+    return {'status': 'ok', 'engineId': engine_id, 'model': model.strip(), **result}
 
 
 AVATAR_LLAMA_ID = 'avatar-llama'
@@ -1018,15 +1563,45 @@ def connection_status(refresh=False):
                 entry['nextAction'] = next_action
             results.append(entry)
         known_providers = {spec[0] for spec in CONNECTIONS.values()}
+        local_custom_ids = {'strata', *registered_local_engine_ids()}
+        emitted = {item['id'] for item in results}
         for row in rows:
             slug = row.get('slug')
             if (not isinstance(slug, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}', slug)
                     or slug in known_providers or slug in CONNECTIONS or row.get('authenticated') is not True):
                 continue
             models = [item if isinstance(item, str) else item.get('id', item.get('model', '')) for item in row.get('models', [])]
+            is_local = row.get('auth_type') == 'local' or slug in local_custom_ids
             results.append({'id': slug, 'provider': slug, 'name': row.get('name') or row.get('label') or slug,
-                            'authentication': 'local' if row.get('auth_type') == 'local' else 'native',
+                            'authentication': 'local' if is_local else 'native',
                             'configured': True, 'health': 'configured', 'models': [model for model in models if model]})
+            emitted.add(slug)
+        # Ensure registered plug-and-play local engines and Strata remain visible as
+        # local connections even if Hermes' discovery cache has not polled them yet.
+        from hermes_cli.config import load_config
+        providers_cfg = load_config().get('providers') or {}
+        if 'strata' not in emitted and isinstance(providers_cfg.get('strata'), dict):
+            s_entry = providers_cfg['strata']
+            s_models = [m for m in ([s_entry.get('model') or s_entry.get('default'), *(s_entry.get('models') or {}).keys()]
+                                    if isinstance(s_entry.get('models'), dict) else [s_entry.get('model') or s_entry.get('default')])
+                        if isinstance(m, str) and m]
+            if s_models:
+                results.append({'id': 'strata', 'provider': 'strata', 'name': s_entry.get('name') or 'Strata',
+                                'authentication': 'local', 'configured': True, 'health': 'configured',
+                                'models': list(dict.fromkeys(s_models))})
+                emitted.add('strata')
+        for item in read_local_engines():
+            eid = item['id']
+            if eid in emitted:
+                continue
+            p_entry = providers_cfg.get(eid) if isinstance(providers_cfg.get(eid), dict) else {}
+            models = [m for m in (item.get('models') or []) if isinstance(m, str) and m]
+            fallback = p_entry.get('model') or p_entry.get('default')
+            if isinstance(fallback, str) and fallback and fallback not in models:
+                models.append(fallback)
+            results.append({'id': eid, 'provider': eid, 'name': item['name'],
+                            'authentication': 'local', 'configured': True, 'health': 'configured',
+                            'models': list(dict.fromkeys(models))})
         return results
 
 
@@ -1956,9 +2531,30 @@ class ModelsBridge:
                 return await asyncio.to_thread(avatar_llama_register, params['baseUrl'], params['model'], params['contextTokens'],
                                                params['vision'])
             if operation == 'strata_status':
-                if set(params) != {'operation'}:
+                if set(params) - {'operation', 'endpoint'}:
                     raise AdapterValidationError('Invalid Strata status request')
-                return await asyncio.to_thread(strata_status)
+                return await asyncio.to_thread(strata_status, params.get('endpoint'))
+            if operation == 'local_engines_list':
+                if set(params) != {'operation'}:
+                    raise AdapterValidationError('Invalid local engines list request')
+                return await asyncio.to_thread(local_engines_list)
+            if operation == 'local_engine_probe':
+                if set(params) - {'operation', 'baseUrl', 'apiKey', 'preset'} or 'baseUrl' not in params:
+                    raise AdapterValidationError('Invalid local engine probe request')
+                return await asyncio.to_thread(local_engine_probe, params)
+            if operation == 'local_engine_register':
+                allowed = {'operation', 'id', 'name', 'kind', 'baseUrl', 'apiKey', 'clearApiKey', 'contextTokens', 'supportsVision', 'defaultModel'}
+                if set(params) - allowed or not {'name', 'baseUrl'} <= set(params):
+                    raise AdapterValidationError('Invalid local engine registration request')
+                return await asyncio.to_thread(local_engine_register, params)
+            if operation == 'local_engine_remove':
+                if set(params) != {'operation', 'engineId'}:
+                    raise AdapterValidationError('Invalid local engine removal request')
+                return await asyncio.to_thread(local_engine_remove, params.get('engineId'))
+            if operation == 'local_engine_test':
+                if set(params) != {'operation', 'engineId', 'model'}:
+                    raise AdapterValidationError('Invalid local engine test request')
+                return await asyncio.to_thread(local_engine_test, params)
             if operation in {'status', 'refresh'}:
                 return await asyncio.to_thread(self.status, operation == 'refresh')
             if operation in {'connect', 'disconnect'}:

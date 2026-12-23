@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { VRMUtils, type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm';
 /** Clip slots the tray fills; movement and celebration slots are optional. */
-export const TRAY_SLOTS=['idle','idle-alt','thinking','sitting','wave','walk','jump','fall','celebrate'] as const;
+export const TRAY_SLOTS=['idle','idle-alt','thinking','sitting','wave','fall','celebrate'] as const;
 export type TraySlot=typeof TRAY_SLOTS[number];
 export type AnimationKind=TraySlot|'sitting-alt'|'lying'|'lying-alt';
 /** VRM Animation files are binary glTF. */

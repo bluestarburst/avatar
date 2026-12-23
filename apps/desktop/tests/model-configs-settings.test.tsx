@@ -239,7 +239,7 @@ it("creates an empty config when the remote device read fails", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("gives each new config its own name and shows a failed create when none is selected", async () => {
+it("gives each new config its own name and returns to Default after a failed create", async () => {
   const hanging = new Map<string, () => void>();
   const { puts } = renderModelConfigs({
     initial: [
@@ -269,7 +269,7 @@ it("gives each new config its own name and shows a failed create when none is se
   await user.click(await screen.findByRole("button", { name: "New config" }));
   await waitFor(() => {
     expect(screen.getByRole("alert").textContent).toContain("The model config could not be saved.");
-    expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull();
+    expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Default");
     expect(screen.queryByText("Creating config…")).toBeNull();
   });
 });

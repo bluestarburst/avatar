@@ -96,7 +96,7 @@ test('avatar click toggles only text input/send, preserves draft and refuses dis
     assert.equal(input.value,'Hello');assert.equal([...host.querySelectorAll('button')].filter(visible).length,0);
     assert.equal(host.querySelector('[data-compose],[data-collapse],[data-voice]'),null);
     const normalWheel=new window.WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:120});host.querySelector("[data-stage]").dispatchEvent(normalWheel);assert.equal(normalWheel.defaultPrevented,false);assert.deepEqual(scales,[]);
-    const shiftWheel=new window.WheelEvent('wheel',{bubbles:true,cancelable:true,shiftKey:true,deltaX:-100,deltaY:0});Object.defineProperty(shiftWheel,'shiftKey',{value:true});host.querySelector("[data-stage]").dispatchEvent(shiftWheel);assert.equal(shiftWheel.defaultPrevented,true);assert.deepEqual(scales,[-100]);
+    const shiftWheel=new window.WheelEvent('wheel',{bubbles:true,cancelable:true,shiftKey:true,deltaX:-100,deltaY:0});Object.defineProperty(shiftWheel,'shiftKey',{value:true});host.querySelector("[data-stage]").dispatchEvent(shiftWheel);assert.equal(shiftWheel.defaultPrevented,true);await new Promise(resolve=>window.requestAnimationFrame(resolve));assert.deepEqual(scales,[-100]);
     await act(async()=>root.unmount());
   }finally{for(const[key,descriptor]of saved){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}await window.happyDOM.close();}
 });
@@ -126,14 +126,17 @@ test('shift wheel separates model and all overlay UI scales, and restores both a
     await mount();
     const ui=host.querySelector('.assistant-avatar-host');const stage=host.querySelector('[data-stage]');
     assert.equal(ui.style.getPropertyValue('--avatar-ui-scale'),'1');
-    wheel(stage);const modelSize=stage.dataset.modelScale;
+    wheel(stage);await new Promise(resolve=>window.requestAnimationFrame(resolve));const modelSize=stage.dataset.modelScale;
     assert.equal(modelWheels.length,1);assert.notEqual(modelSize,'0.3');
     assert.equal(ui.style.getPropertyValue('--avatar-ui-scale'),'1','Resizing the avatar must not resize text');
     assert.equal(wheel(host.querySelector('#avatar-prompt')).defaultPrevented,true);
+    // UI scale previews commit after the wheel burst finishes.
+    await new Promise(resolve=>window.setTimeout(resolve,220));
     const textSize=ui.style.getPropertyValue('--avatar-ui-scale');assert.ok(Number(textSize)>1);
     assert.equal(stage.dataset.modelScale,modelSize);assert.equal(modelWheels.length,1,'Resizing text must not resize the avatar');
     for(const selector of ['[data-speech]','[data-send]'])wheel(host.querySelector(selector));
     wheel(sibling,true,-2,1);
+    await new Promise(resolve=>window.setTimeout(resolve,220));
     const finalTextSize=ui.style.getPropertyValue('--avatar-ui-scale');assert.ok(Number(finalTextSize)>Number(textSize));
     assert.equal(window.document.body.style.getPropertyValue('--avatar-ui-scale'),finalTextSize);
     assert.equal(modelWheels.length,1,'Sibling controls and message children share only the UI scale');
@@ -233,10 +236,11 @@ test('avatar right-click opens live tray settings, pages submenus and dismisses 
   try{
     const host=window.document.createElement('div');window.document.body.append(host);const root=createRoot(host);const actions=[];let reads=0,releases=0;
     const presentation={getSnapshot:()=>({contractVersion:1,activity:{phase:'idle',conversationId:null,runId:null},capabilities:{cancelRun:false},workspace:{}}),subscribe:()=>()=>{},async dispatch(){throw new Error('Settings must never dispatch an agent command');}};
+    let verified=false, acknowledgements=0, resolveMove, pose=null, ready=false;
     const menu=[{id:'position',label:'Position',enabled:true,items:[{id:'avatar-place-bottom',label:'Sit at display bottom',enabled:true}]},{id:'avatar-debug',label:'Show window outlines',enabled:true}];
-    const overlay={async acquire(){return {supported:true,async resize(){},nonactivating:true,async setRegions(){},async placement(){return 0;},async settingsMenu(){reads++;return menu;},async settingsAction(id){actions.push(id);},async release(){releases++;}};}};
+    const overlay={async acquire(){return {supported:true,async resize(){},nonactivating:true,async setRegions(){},async placement(){return 0;},async settingsMenu(){reads++;return menu;},async settingsAction(id){actions.push(id);return id.startsWith('finish-layout-')?true:verified;},async release(){releases++;}};}};
     const geometry={seatX:100,seatY:150,feetY:300,hit:{x:50,y:50,width:150,height:250}};
-    const renderer=node=>{node.innerHTML='<canvas></canvas>';return {update(){},wave(){},geometry:()=>geometry,setSeated(){},async loadModel(){return true;},dispose(){}};};
+    const renderer=node=>{node.innerHTML='<canvas></canvas>';return {update(){},wave(){},sceneAction(action){pose=action;return true;},sceneActive(){return Boolean(pose);},pullReady(){return ready;},acknowledgeLayout(){acknowledgements++;},geometry:()=>geometry,setSeated(){},async loadModel(){return true;},dispose(){}};};
     await act(async()=>root.render(React.createElement(NativeAvatarPresentation,{presentation,overlay,createRenderer:renderer})));
     const extension=host.querySelector('.avatar-extension');extension.getBoundingClientRect=()=>({left:0,top:0,right:420,bottom:660});
     const canvas=host.querySelector('canvas'),popup=host.querySelector('.avatar-settings');
@@ -251,6 +255,46 @@ test('avatar right-click opens live tray settings, pages submenus and dismisses 
     await act(async()=>rightClick(100,100));popup.getBoundingClientRect=()=>({x:8,y:100,width:236,height:258});
     window.dispatchEvent(new window.PointerEvent('pointermove',{bubbles:true,clientX:120,clientY:160}));assert.equal(popup.hidden,false);
     window.dispatchEvent(new window.PointerEvent('pointermove',{bubbles:true,clientX:900,clientY:700}));assert.equal(popup.hidden,true);
+    const snapshot=presentation.getSnapshot();
+    const message={role:'assistant',conversationId:'c',status:'final',messageId:'m',text:'First → Second'};
+    snapshot.workspace={activeConversationId:'c',projections:{c:{messages:[message]}}};
+    presentation.getSnapshot=()=>snapshot;
+    await act(async()=>rightClick(100,100));
+    popup.querySelector('[data-settings-id="stage"]').click();
+    await act(async()=>popup.querySelector('[data-settings-id="stage-wide"]').click());
+    assert.equal(host.querySelector('.avatar-performance').hidden,false);
+    assert.equal(host.querySelectorAll('[data-diagram=true] span').length,2);
+    await act(async()=>host.querySelector('[data-end]').click());
+    assert.equal(host.querySelector('.avatar-performance').hidden,true);
+    assert.ok(actions.every(id=>!id.startsWith('stage')));
+    menu.push({id:'layout-confirm-7',label:'Center',enabled:true});
+    for(const result of [false,true]){
+      verified=result;
+      await act(async()=>rightClick(100,100));
+      await act(async()=>popup.querySelector('[data-settings-id="layout-confirm-7"]').click());
+      assert.equal(acknowledgements,result?1:0);
+    }
+    verified='armed';
+    const selectMove=async()=>{
+      await act(async()=>rightClick(100,100));
+      await act(async()=>popup.querySelector('[data-settings-id="layout-confirm-7"]').click());
+      assert.equal(pose,'pull');
+    };
+    await selectMove();
+    window.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape'}));
+    await new Promise(resolve=>setTimeout(resolve,85));
+    assert.equal(actions.includes('finish-layout-layout-confirm-7'),false);
+    await selectMove();
+    ready=true;
+    await new Promise(resolve=>setTimeout(resolve,85));
+    assert.equal(actions.filter(id=>id==='finish-layout-layout-confirm-7').length,1);
+    assert.equal(acknowledgements,2);
+    verified=new Promise(resolve=>{resolveMove=resolve;});
+    await act(async()=>rightClick(100,100));
+    await act(async()=>popup.querySelector('[data-settings-id="layout-confirm-7"]').click());
+    snapshot.workspace.activeConversationId='other';
+    await act(async()=>resolveMove(true));
+    assert.equal(acknowledgements,2,'late result must not animate another conversation');
     await act(async()=>root.unmount());assert.equal(releases,1);assert.equal(host.querySelector('.avatar-settings'),null);
   }finally{for(const[key,descriptor]of saved){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}await window.happyDOM.close();}
 });
@@ -311,7 +355,7 @@ test('native replies retire across surface replacement and project only current 
   const reply=records.find(r=>r.event==='placement.reply');assert.equal(reply.fields.sameSurface,false);assert.notEqual(reply.fields.surface,reply.fields.currentSurface);
   assert.equal(records.find(r=>r.event==='native.counters'),undefined);
   window.dispatchEvent(new window.Event('resize'));await new Promise(resolve=>setTimeout(resolve,40));assert.ok(replies.length>1);
-  replies.at(-1)({kind:0,cursor:null,guidance:{status:'active',point:{x:300,y:150}}});await Promise.resolve();
+  replies.at(-1)({kind:0,cursor:null,guidance:{schemaVersion:1,runID:'r',ownerEpoch:'local',status:'active',point:{x:300,y:150}}});await Promise.resolve();
   assert.deepEqual(pointing,[{x:300,y:150}], 'Current native logical points pass to the renderer without scaling');
   replies[0]({kind:0,cursor:null,guidance:{status:'active',point:{x:900,y:100}}});await Promise.resolve();
   assert.deepEqual(pointing,[{x:300,y:150}]);
@@ -479,6 +523,112 @@ test('desktop takeover ignores late reads and Hand back survives guidance retire
   await act(async()=>{button().click();await Promise.resolve();});
   assert.deepEqual(mutations.at(-1),{operation:'handback'});
   assert.equal(host.querySelector('.avatar-guidance-controls'),null,'A confirmed return retires idle controls');
+  await act(async()=>root.unmount());root=undefined;
+ }finally{if(root)await act(async()=>root.unmount());for(const[key,value]of saved){if(value)Object.defineProperty(globalThis,key,value);else delete globalThis[key];}await window.happyDOM.close();}
+});
+
+test('confirmed window pull requires observed two-hand contact on a current frame, fails closed on missing hand, unreachable pin, stale frame, Escape or timeout, and preserves quiet path',async()=>{
+ const {NativeAvatarPresentation}=await import('../dist-extension/desktopExtension.js');
+ const THREE=await import('three');
+ const {createPointingRig}=await (await import('./load-ts.mjs')).loadTs('pointingPose');
+ function makeRig(missing=[]){
+  const root=new THREE.Group(),nodes=new Map();
+  const bone=(name,parent,pos)=>{if(missing.includes(name))return null;const b=new THREE.Bone();b.name=name;b.position.set(...pos);parent.add(b);nodes.set(name,b);return b;};
+  const hips=bone('hips',root,[0,1,0]),chest=bone('chest',hips,[0,.4,0]);bone('head',chest,[0,.3,0]);
+  for(const [side,sign] of [['left',1],['right',-1]]){
+   const u=bone(side+'UpperArm',chest,[sign*.2,.05,0]),l=u&&bone(side+'LowerArm',u,[sign*.3,0,0]);
+   l&&bone(side+'Hand',l,[sign*.27,0,0]);
+  }
+  root.updateMatrixWorld(true);
+  return createPointingRig(n=>nodes.get(n)??null);
+ }
+ const window=new Window(),saved=new Map();
+ const keys=['window','document','HTMLElement','Element','AbortController','ResizeObserver','MutationObserver','requestAnimationFrame','cancelAnimationFrame','innerWidth','innerHeight','IS_REACT_ACT_ENVIRONMENT'];
+ for(const key of keys){saved.set(key,Object.getOwnPropertyDescriptor(globalThis,key));let value=key==='IS_REACT_ACT_ENVIRONMENT'?true:window[key];if(['requestAnimationFrame','cancelAnimationFrame'].includes(key))value=value.bind(window);Object.defineProperty(globalThis,key,{value,configurable:true,writable:true});}
+ let root;
+ try{
+  const host=window.document.createElement('div');window.document.body.append(host);root=createRoot(host);
+  const actions=[];let finishResult=true,acknowledgements=0,pose=null,sceneToken=0,frameId=0,contact=null,activeRig=makeRig();
+  let targetPins={left:new THREE.Vector3(.26,1.72,.24),right:new THREE.Vector3(-.28,1.68,.21)};
+  let staleOffsetMs=0,autoPose=true;
+  const poseFrame=()=>{
+   frameId++;
+   if(pose==='pull'){
+    activeRig.restore();
+    activeRig.grip(targetPins,1/60,1);
+    const c=activeRig.contacts();
+    contact={sceneToken,frameId,atMs:performance.now()-staleOffsetMs,left:c.left,right:c.right};
+   }else{contact=null;}
+  };
+  let timer=null;
+  const startPoseLoop=()=>{clearInterval(timer);timer=setInterval(()=>{if(autoPose&&pose==='pull')poseFrame();},10);};
+  const menu=[{id:'layout-confirm-1',label:'Center active window…',enabled:true}];
+  const presentation={getSnapshot:()=>({contractVersion:1,activity:{phase:'idle',conversationId:'c',runId:null},capabilities:{cancelRun:false},workspace:{activeConversationId:'c'}}),subscribe:()=>()=>{},async dispatch(){throw new Error('Unexpected dispatch');}};
+  const overlay={async acquire(){return{supported:true,async resize(){},nonactivating:true,async setRegions(){},async placement(){return 0;},async settingsMenu(){return menu;},async settingsAction(id){actions.push(id);if(id.startsWith('finish-layout-')){if(finishResult instanceof Error)throw finishResult;return finishResult;}return 'armed';},async release(){}};}};
+  const renderer=node=>{node.innerHTML='<canvas></canvas>';return{
+   update(){},wave(){},setQuiet(){},
+   sceneAction(action){sceneToken++;contact=null;activeRig.reset();pose=action;return true;},
+   sceneActive(){return pose!==null;},
+   pullReady(){
+    if(pose!=='pull'||!contact||contact.sceneToken!==sceneToken||contact.frameId!==frameId)return false;
+    if(performance.now()-contact.atMs>120)return false;
+    return Boolean(contact.left?.inContact&&contact.right?.inContact);
+   },
+   acknowledgeLayout(){acknowledgements++;},
+   geometry:()=>({seatX:100,seatY:150,feetY:300,hit:{x:50,y:50,width:150,height:250}}),
+   setSeated(){},async loadModel(){return true;},dispose(){clearInterval(timer);},
+  };};
+  await act(async()=>{root.render(React.createElement(NativeAvatarPresentation,{presentation,overlay,createRenderer:renderer}));});
+  const ext=host.querySelector('.avatar-extension');ext.getBoundingClientRect=()=>({left:0,top:0,right:420,bottom:660});
+  const canvas=host.querySelector('canvas'),popup=host.querySelector('.avatar-settings');
+  const triggerMove=async()=>{
+   await act(async()=>canvas.dispatchEvent(new window.MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:100,clientY:100,button:2})));
+   await act(async()=>popup.querySelector('[data-settings-id="layout-confirm-1"]').click());
+  };
+  startPoseLoop();
+  // 1. Missing hand -> times out with zero finish calls.
+  activeRig=makeRig(['leftHand']);
+  await triggerMove();await new Promise(r=>setTimeout(r,1550));
+  assert.equal(actions.filter(a=>a.startsWith('finish-layout-')).length,0,'missing hand must never call finish');
+  assert.equal(acknowledgements,0);
+  // 2. Unreachable pin -> times out with zero finish calls.
+  activeRig=makeRig();targetPins={left:new THREE.Vector3(.26,1.72,.24),right:new THREE.Vector3(-2.5,1.68,.21)};
+  await triggerMove();await new Promise(r=>setTimeout(r,1550));
+  assert.equal(actions.filter(a=>a.startsWith('finish-layout-')).length,0,'unreachable pin must never call finish');
+  // 3. Stale frame -> zero finish calls.
+  targetPins={left:new THREE.Vector3(.26,1.72,.24),right:new THREE.Vector3(-.28,1.68,.21)};staleOffsetMs=250;
+  await triggerMove();await new Promise(r=>setTimeout(r,1550));
+  assert.equal(actions.filter(a=>a.startsWith('finish-layout-')).length,0,'stale frame must never call finish');
+  staleOffsetMs=0;
+  // 4. Escape during reach -> zero finish calls.
+  autoPose=false;
+  await triggerMove();
+  window.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape'}));
+  await new Promise(r=>setTimeout(r,90));
+  assert.equal(actions.filter(a=>a.startsWith('finish-layout-')).length,0,'Escape must cancel before finish');
+  autoPose=true;
+  // 5. Confirmed reachable pull -> exactly one finish call and one nod.
+  await triggerMove();await new Promise(r=>setTimeout(r,450));
+  assert.equal(actions.filter(a=>a.startsWith('finish-layout-')).length,1,'confirmed reachable pull executes once');
+  assert.equal(acknowledgements,1);
+  // 6. Native failure -> no nod and scene cleared.
+  finishResult=new Error('Window changed.');
+  await triggerMove();await new Promise(r=>setTimeout(r,450));
+  assert.equal(acknowledgements,1,'native failure must not nod');
+  assert.equal(pose,null,'native failure clears the pull scene');
+  finishResult=false;
+  await triggerMove();await new Promise(r=>setTimeout(r,450));
+  assert.equal(acknowledgements,1,'unverified false result must not nod');
+  // 7. Quiet path -> confirmed move runs immediately without pull animation or nod.
+  finishResult=true;autoPose=false;
+  await act(async()=>canvas.dispatchEvent(new window.MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:100,clientY:100,button:2})));
+  await act(async()=>popup.querySelector('[data-settings-id="stage-quiet"]').click());
+  const beforeQuiet=actions.filter(a=>a.startsWith('finish-layout-')).length;
+  await triggerMove();await new Promise(r=>setTimeout(r,80));
+  assert.equal(actions.filter(a=>a.startsWith('finish-layout-')).length,beforeQuiet+1,'quiet path still runs confirmed move without animation');
+  assert.equal(pose,null,'quiet path starts no pull animation');
+  assert.equal(acknowledgements,1,'quiet path does not nod');
+  clearInterval(timer);
   await act(async()=>root.unmount());root=undefined;
  }finally{if(root)await act(async()=>root.unmount());for(const[key,value]of saved){if(value)Object.defineProperty(globalThis,key,value);else delete globalThis[key];}await window.happyDOM.close();}
 });

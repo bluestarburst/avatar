@@ -398,7 +398,7 @@ export function createDeviceRuntimeHost(options: {
     async manageModels(command) {
       try { return await options.manageModels(command); }
       finally {
-        if (!["status", "local_runtime_status", "strata_status"].includes(command.operation)) changed();
+        if (!["status", "local_runtime_status", "strata_status", "local_engines_list", "local_engine_probe"].includes(command.operation)) changed();
       }
     },
   };

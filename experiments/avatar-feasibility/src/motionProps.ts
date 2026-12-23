@@ -131,6 +131,27 @@ export function createMotionProp(kind:string,h:number,options:{color:string|null
       };
       break;
     }
+    // Made of light: she draws it in the air when she needs one.
+    case 'keyboard':{
+      const glow=tint(0x46dcff),pane=track(new THREE.MeshBasicMaterial({color:0x0b2a48,transparent:true,opacity:.55,depthWrite:false,side:THREE.DoubleSide}));
+      const key=track(new THREE.MeshBasicMaterial({color:glow,transparent:true,opacity:.92})),lit=track(new THREE.MeshBasicMaterial({color:0xffd84a}));
+      const plate=box(.29*h,.004*h,.115*h,pane);group.add(plate);track(plate.geometry);
+      const cap=track(new THREE.BoxGeometry(.0225*h,.006*h,.0225*h)),caps:THREE.Mesh[]=[];
+      for(let row=0;row<4;row++)for(let i=0;i<10;i++){
+        if(row===3&&i>2&&i<7)continue;
+        const mesh=new THREE.Mesh(cap,key);mesh.position.set((i-4.5)*.0272*h+(row%2?.004:-.004)*h,.004*h,(row-1.5)*.0265*h);caps.push(mesh);group.add(mesh);
+      }
+      const bar=box(.102*h,.006*h,.0225*h,key);bar.position.set(0,.004*h,.04*h);group.add(bar);track(bar.geometry);
+      for(const [x,z,wide,deep] of [[0,-.06,.3,.004],[0,.06,.3,.004],[-.148,0,.004,.12],[.148,0,.004,.12]]){const edge=box(wide*h,.005*h,deep*h,key);edge.position.set(x*h,0,z*h);group.add(edge);track(edge.geometry);}
+      place=frame=>{
+        const at=v.copy(frame.left).add(frame.right).multiplyScalar(.5).addScaledVector(frame.up,-.034*frame.height).addScaledVector(frame.forward,.05*frame.height);
+        // Tipped up so the keys read from the front.
+        face(group,at.clone(),w.copy(at).add(frame.forward).addScaledVector(frame.up,-1.15),frame.up);
+        const beat=Math.floor(frame.time*13);
+        caps.forEach((mesh,i)=>{const down=(i*7+beat*11)%37<2;mesh.material=down?lit:key;mesh.position.y=(down?.001:.004)*h;});
+      };
+      break;
+    }
     case 'parcel':{
       const kraft=track(toon(tint(0xe6a261))),tape=track(toon(0xfce3a9)),ink=track(toon(0x513523));
       const carton=box(.185*h,.126*h,.12*h,kraft);

@@ -9,6 +9,8 @@ mod guidance_goal;
 mod placement;
 #[cfg(windows)]
 mod win32;
+#[cfg(windows)]
+mod window_layout;
 pub use guidance_execution::GuidanceExecution;
 use window_target::caller_label;
 use serde::{Deserialize, Serialize};
@@ -441,7 +443,7 @@ async fn read_selected_model(window: WebviewWindow, state: tauri::State<'_, tray
     Ok(tauri::ipc::Response::new(bytes))
 }
 #[tauri::command]
-async fn placement(window:WebviewWindow,state:tauri::State<'_,OverlayState>,geometry:Option<serde_json::Value>)->Result<serde_json::Value,String>{
+async fn placement(window:WebviewWindow,state:tauri::State<'_,OverlayState>,geometry:Option<serde_json::Value>,presenting:Option<bool>)->Result<serde_json::Value,String>{
     caller(&window)?;let state=state.inner().clone();
     let json=geometry.map(|value|serde_json::to_string(&value)).transpose().map_err(|e|e.to_string())?;
     if json.as_ref().is_some_and(|v|v.len()>2048){return Err("Geometry payload exceeds 2 KiB.".into())}
@@ -474,11 +476,18 @@ async fn placement(window:WebviewWindow,state:tauri::State<'_,OverlayState>,geom
         }
         #[cfg(target_os="windows")] {
             let geometry=json.map(|text|serde_json::from_str::<placement::Geometry>(&text)).transpose().map_err(|_|"Native geometry validation failed.")?;
-            let (reply,kind)=win32::overlay(&state.1)?.placement(geometry)?;
+            use windows_sys::Win32::UI::{Shell::{QUNS_ACCEPTS_NOTIFICATIONS,QUNS_BUSY,SHQueryUserNotificationState},Input::KeyboardAndMouse::{GetAsyncKeyState,VK_ESCAPE}};
+            let mut notifications=0;
+            let overlay=win32::overlay(&state.1)?;
+            let quiet=unsafe { SHQueryUserNotificationState(&mut notifications) } != 0
+                || (notifications != QUNS_ACCEPTS_NOTIFICATIONS && (notifications != QUNS_BUSY || overlay.screen_covered()));
+            // The overlay is nonactivating. Check only Escape during an active performance.
+            let dismiss=presenting==Some(true) && unsafe { GetAsyncKeyState(VK_ESCAPE as i32) } < 0;
+            let (reply,kind)=overlay.placement(geometry)?;
             let rect=|r:&placement::Rect|serde_json::json!({"x":r.x,"y":r.y,"width":r.width,"height":r.height});
             Ok(serde_json::json!({
                 "supportSurface":reply.support_surface.map(|(r,radius)|serde_json::json!({"x":r.x,"y":r.y,"width":r.width,"height":r.height,"cornerRadius":radius})),
-                "kind":kind,"spaceTransitions":0,
+                "kind":kind,"spaceTransitions":0,"systemQuiet":quiet,"dismissPerformance":dismiss,"windowNotice":window_layout::notice(quiet||dismiss||reply.dragging),
                 "avatarClicks":reply.avatar_clicks,"avatarDoubleClicks":reply.avatar_double_clicks,"avatarSingleClicks":reply.avatar_single_clicks,
                 "panelPosition":{"x":reply.position.x,"y":reply.position.y,"dragging":reply.dragging},
                 "avatarContextClick":{"revision":reply.context_click.0,"x":reply.context_click.1.x,"y":reply.context_click.1.y},
@@ -487,6 +496,7 @@ async fn placement(window:WebviewWindow,state:tauri::State<'_,OverlayState>,geom
                 // Computer guidance targets use macOS accessibility; Windows reports it idle.
                 "guidance":{"schemaVersion":1,"ownerEpoch":"windows","status":"idle","markerDrawn":false},
                 "cursor":{"x":reply.cursor.x,"y":reply.cursor.y},
+                "errand":reply.errand.as_ref().map(|(part,window)|{let mut value=rect(part);value["window"]=window.as_ref().map(rect).into();value}),
             }))
         }
         #[cfg(not(any(target_os="macos",target_os="windows")))] {let _=(state,json);Err("macOS overlay unavailable.".into())}
@@ -494,7 +504,7 @@ async fn placement(window:WebviewWindow,state:tauri::State<'_,OverlayState>,geom
 }
 #[tauri::command]
 async fn read_selected_animation(window:WebviewWindow,state:tauri::State<'_,tray::TrayState>,kind:String)->Result<tauri::ipc::Response,String>{
-    caller(&window)?;if !matches!(kind.as_str(),"idle"|"idle-alt"|"thinking"|"sitting"|"wave"|"walk"|"jump"|"fall"|"celebrate"){return Err("Unknown animation slot.".into())}
+    caller(&window)?;if !matches!(kind.as_str(),"idle"|"idle-alt"|"thinking"|"sitting"|"wave"|"fall"|"celebrate"){return Err("Unknown animation slot.".into())}
     let path=state.animations.lock().map_err(|_|"Animation selection lock failed.")?.get(&kind).cloned().ok_or("Choose an FBX or VRMA animation from the tray.")?;
     let bytes=tauri::async_runtime::spawn_blocking(move || tray::read_animation(&path)).await.map_err(|e|e.to_string())??;
     Ok(tauri::ipc::Response::new(bytes))
@@ -502,12 +512,35 @@ async fn read_selected_animation(window:WebviewWindow,state:tauri::State<'_,tray
 #[tauri::command]
 async fn settings_menu(window:WebviewWindow)->Result<Vec<tray::SettingsMenuItem>,String>{
     caller(&window)?;
-    on_main(window,|window| tray::settings_menu(window.app_handle())).await
+    on_main(window,|window| {
+        let items = tray::settings_menu(window.app_handle())?;
+        #[cfg(windows)]
+        let items = tray::with_window_layout(items);
+        Ok(items)
+    }).await
 }
 #[tauri::command]
-async fn settings_action(window:WebviewWindow,id:String)->Result<(),String>{
+async fn settings_action(window:WebviewWindow,id:String)->Result<serde_json::Value,String>{
     caller(&window)?;
-    on_main(window,move |window| tray::settings_action(window.app_handle(),&id)).await
+    on_main(window,move |window| {
+        #[cfg(windows)]
+        if id.starts_with("layout-confirm-") {
+            return window_layout::confirm(&id).map(|yes|if yes {serde_json::json!("armed")}else{serde_json::json!(false)});
+        }
+        #[cfg(windows)]
+        if let Some(token)=id.strip_prefix("finish-layout-"){
+            return window_layout::finish(token).map(serde_json::Value::Bool);
+        }
+        #[cfg(windows)]
+        if id=="notice-start"||id=="notice-stop"{
+            return window_layout::watch(id=="notice-start").map(|_|serde_json::Value::Null);
+        }
+        #[cfg(windows)]
+        if id=="avatar-next-display"{
+            return win32::next_display(window.app_handle()).map(|_|serde_json::Value::Null);
+        }
+        tray::settings_action(window.app_handle(),&id).map(|_| serde_json::Value::Null)
+    }).await
 }
 #[tauri::command]
 async fn stop_guidance(window: WebviewWindow, run_id: String, owner_epoch: String) -> Result<serde_json::Value, String> {
@@ -648,6 +681,40 @@ pub struct SpeechSettingsHost {
     pub read: fn(&tauri::AppHandle<Wry>) -> Result<bool, String>,
     pub toggle: fn(&tauri::AppHandle<Wry>) -> Result<bool, String>,
 }
+/// Something Hermes is operating in another application, as its computer-use tool
+/// describes it.
+#[derive(Clone, Debug, Default)]
+pub struct ErrandTarget {
+    pub app: Option<String>,
+    pub title: Option<String>,
+    pub pid: Option<u32>,
+    pub window_id: Option<i64>,
+    pub at: Option<ErrandAt>,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum ErrandAt {
+    /// x, y, width, height in physical screen pixels.
+    Screen([f64; 4]),
+    /// A point on a screenshot of the window.
+    Image { point: [f64; 2], size: [f64; 2] },
+}
+
+/// Send her to work on `target`, or home with `None`. True when it was found.
+pub async fn set_errand(app: &tauri::AppHandle<Wry>, target: Option<ErrandTarget>) -> Result<bool, String> {
+    let window = app.get_webview_window(window_target::AVATAR_WINDOW_LABEL).ok_or("Avatar window unavailable.")?;
+    let app = app.clone();
+    on_main(window, move |_| {
+        #[cfg(target_os = "windows")]
+        return win32::set_errand(&app, target);
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (app, target);
+            Ok(false)
+        }
+    })
+    .await
+}
+
 pub fn init() -> tauri::plugin::TauriPlugin<Wry> { init_with_speech(None) }
 
 /// Host-owned Avatar mode on: show the settings tray. The host creates the

@@ -65,6 +65,7 @@
     "allow-assistant-desktop-ollama-residency",
     "allow-assistant-desktop-vram-budget",
     "allow-assistant-desktop-fast-llama",
+    "allow-assistant-desktop-strata",
     "allow-assistant-desktop-ollama-vram-capped-model",
     "allow-assistant-desktop-ollama-install",
     "allow-assistant-desktop-ollama-pull",

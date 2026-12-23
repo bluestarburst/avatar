@@ -144,7 +144,7 @@ async fn status_of(app: &tauri::AppHandle, owner: &mut Owner) -> Status {
     };
     let models = crate::llm_backend::status(app, None).await;
     let mut available_models = if models.provider == "ollama" { models.models } else { vec![] };
-    if let Some((id, _, _)) = crate::fast_llama::inference_target().await {
+    if let Some((id, _, _)) = crate::strata_engine::managed_inference_target().await {
         if !available_models.contains(&id) { available_models.push(id); }
     }
     Status {

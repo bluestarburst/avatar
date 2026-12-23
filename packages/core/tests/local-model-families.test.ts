@@ -6,6 +6,7 @@ import {
   avatarServeFromDefault,
   compareEngineVersions,
   curateEngineSnapshot,
+  customLocalEngineSnapshot,
   describeLocalModelDefault,
   describeQwenAutoSetup,
   loadOptionsFromRecommendation,
@@ -15,6 +16,7 @@ import {
   recommendedAvatarLlamaModel,
   recommendedLlamacppModel,
   resolveLocalModelDefault,
+  strataBuild,
   strataEngineSnapshot,
   type EngineSnapshot,
   type EngineSnapshotInput,
@@ -120,6 +122,24 @@ describe("planQwenAutoSetup", () => {
     expect(remote.steps[0]).toMatchObject({ familyId: "qwen4-35b-a3b", engine: "llamacpp" });
   });
 
+  it.each([
+    [24, "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS"],
+    [32, "Qwen4-35B-A3B-GSQ-RCO-Q4_K_S"],
+  ])("serves the best Strata build a %i GB card holds, with Avatar llama.cpp behind it", (gpuGb, model) => {
+    const plan = planQwenAutoSetup({ memoryKind: "dedicated", gpuMemoryBytes: gpuGb * GIB, totalMemoryBytes: 64 * GIB }, { avatarLlama: true, strata: true })!;
+    expect(plan.steps.map((step) => [step.role, step.engine])).toEqual([["primary", "strata"], ["backup", "avatar-llama"], ["backup", "avatar-llama"]]);
+    expect(plan.steps[0]).toMatchObject({ model, contextTokens: 262144 });
+    expect(plan.recommendation).toMatchObject({ familyId: "qwen4-35b-a3b", quantization: plan.steps[0]!.quantization, contextTokens: 262144 });
+  });
+
+  it("leaves Strata out where its builds do not fit or the GPU is not a separate card", () => {
+    const engines = (hardware: Parameters<typeof planQwenAutoSetup>[0]) =>
+      planQwenAutoSetup(hardware, { avatarLlama: true, strata: true })!.steps.map((step) => step.engine);
+    expect(engines({ memoryKind: "dedicated", gpuMemoryBytes: 12 * GIB, totalMemoryBytes: 64 * GIB })).not.toContain("strata");
+    expect(engines({ memoryKind: "dedicated", gpuMemoryBytes: 24 * GIB, totalMemoryBytes: 16 * GIB })).not.toContain("strata");
+    expect(engines({ memoryKind: "unified", totalMemoryBytes: 64 * GIB })).not.toContain("strata");
+  });
+
   it("uses Qwen3.8 as the primary on a 16 GB GPU with a 4B backup", () => {
     const plan = planQwenAutoSetup({ memoryKind: "dedicated", gpuMemoryBytes: 16 * GIB, totalMemoryBytes: 32 * GIB })!;
     expect(plan.steps.map((step) => step.familyId)).toEqual(["qwen3.8-27b", "qwen3.5-4b"]);
@@ -211,24 +231,100 @@ describe("strataEngineSnapshot", () => {
   const rows = (snapshot: EngineSnapshot) => Object.fromEntries(snapshot.families.map(family => [family.label, family.variants[0]!]));
 
   it("lists Strata's families with the served one installed under the id Hermes routes to", () => {
-    const snapshot = strataEngineSnapshot({ state: "ready", family: "inkling-2-mini", model: "inkling-2-mini", contextTokens: 65536 },
-      { memoryKind: "dedicated", gpuMemoryBytes: 24 * GIB, totalMemoryBytes: 64 * GIB });
+    const snapshot = strataEngineSnapshot(
+      { state: "ready", family: "qwen4-35b-a3b", model: "qwen4-35b-a3b-gsq-rco-iq3_xxs", contextTokens: 262144, engineVersion: "0.1.89", parallel: 4, qualified: true },
+      { memoryKind: "dedicated", gpuMemoryBytes: 24 * GIB, totalMemoryBytes: 64 * GIB },
+    );
     expect(parseEngineSnapshot(snapshot)).toEqual(snapshot);
-    expect(snapshot).toMatchObject({ engineId: "strata", connectionId: "strata", state: "ready" });
+    expect(snapshot).toMatchObject({ engineId: "strata", connectionId: "strata", state: "ready", engineVersion: "0.1.89" });
     const byLabel = rows(snapshot);
-    expect(Object.keys(byLabel)).toEqual(["Qwen4 35B-A3B", "Qwen3.8-Flash-Next", "Ling-3.2-Air", "Inkling 2 Mini"]);
-    expect(byLabel["Inkling 2 Mini"]).toMatchObject({ status: "installed", model: "inkling-2-mini", contextTokens: 65536 });
-    expect(Object.values(byLabel).filter(variant => variant.status === "available")).toHaveLength(3);
+    expect(Object.keys(byLabel)).toEqual([
+      "Qwen4 35B-A3B",
+      "Meta Muse-Glimmer 1.5 30B",
+      "DeepSeek-V4.1-Flash",
+      "Mistral 5 NemoChonk Nano",
+      "Qwen3.8-Flash-Next",
+      "Ling-3.2-Air",
+      "Inkling 2 Mini",
+    ]);
+    expect(byLabel["Qwen4 35B-A3B"]).toMatchObject({
+      status: "installed",
+      model: "qwen4-35b-a3b-gsq-rco-iq3_xxs",
+      contextTokens: 262144,
+      placement: { grantedContextTokens: 262144 },
+    });
+    expect(Object.values(byLabel).filter(variant => variant.status === "available")).toHaveLength(6);
   });
 
   it("marks families this device cannot run as unsupported and keeps an unlisted served model", () => {
     const small = rows(strataEngineSnapshot({ state: "ready", family: "hy4-flash", model: "hy4" },
       { memoryKind: "dedicated", gpuMemoryBytes: 8 * GIB, totalMemoryBytes: 16 * GIB }));
     expect(small["Qwen3.8-Flash-Next"]).toMatchObject({ status: "unsupported" });
+    expect(small["DeepSeek-V4.1-Flash"]).toMatchObject({ status: "unsupported" });
     expect(small["Qwen4 35B-A3B"]!.status).toBe("available");
     expect(small["hy4"]).toMatchObject({ status: "installed", model: "hy4" });
     const cpu = strataEngineSnapshot({ state: "not-installed" }, { memoryKind: "host", totalMemoryBytes: 64 * GIB });
     expect(cpu.families.every(family => family.variants[0]!.status === "unsupported")).toBe(true);
+  });
+});
+
+describe("strataEngineSnapshot for the Strata Avatar runs", () => {
+  const card = { memoryKind: "dedicated", gpuMemoryBytes: 24 * 1024 ** 3, totalMemoryBytes: 64 * 1024 ** 3 } as const;
+  const model = "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS";
+
+  it("lists prepared builds as installed whether or not one is loaded, and gates those the card cannot hold", () => {
+    const managed = { supported: true, installed: true, version: "0.2.40", server: { state: "stopped" as const }, models: [{ model, bytes: 55 }] };
+    const stopped = strataEngineSnapshot({ state: "not-installed" }, card, managed);
+    expect(parseEngineSnapshot(stopped)).toEqual(stopped);
+    expect(stopped).toMatchObject({ state: "stopped", engineVersion: "0.2.40" });
+    const builds = stopped.families.find((family) => family.familyId === "qwen4-35b-a3b")!.variants;
+    expect(builds.map((variant) => [variant.model, variant.status])).toEqual([
+      ["Qwen4-35B-A3B-GSQ-RCO-Q4_K_S", "unsupported"], [model, "installed"]]);
+    const ready = strataEngineSnapshot({ state: "ready", family: "qwen4-35b-a3b", model, contextTokens: 262144 }, card, managed);
+    expect(ready.families[0]!.variants[1]).toMatchObject({ status: "installed", installedBytes: 55, placement: { grantedContextTokens: 262144 } });
+    expect(ready.families[0]!.variants).toHaveLength(2);
+  });
+
+  it("gives a build the id Avatar llama.cpp serves the same files under, so saved selections survive a switch", () => {
+    expect(strataBuild(model)).toMatchObject({ family: "qwen4-35b-a3b", build: "GSQ-RCO-IQ3_XXS" });
+    expect(CURATED_MODEL_FAMILIES[0]!.variants.some((item) => item.engine === "avatar-llama" && item.model === model)).toBe(true);
+    expect(strataBuild("ling-3.2-air")).toBeUndefined();
+  });
+});
+
+describe("customLocalEngineSnapshot", () => {
+  it("projects a user-brought local engine's discovered models, context and capabilities", () => {
+    const snap = customLocalEngineSnapshot({
+      id: "qwengine",
+      name: "qwengine",
+      kind: "qwengine",
+      endpoint: "http://127.0.0.1:8000",
+      state: "ready",
+      models: ["Qwen4-35B-A3B-NVFP4"],
+      contextTokens: 262144,
+      supportsVision: true,
+      meetsHermes64k: true,
+    });
+    expect(parseEngineSnapshot(snap)).toEqual(snap);
+    expect(snap).toMatchObject({ engineId: "qwengine", connectionId: "qwengine", label: "qwengine", state: "ready" });
+    expect(snap.families[0]).toMatchObject({ label: "Qwen4-35B-A3B-NVFP4", capabilities: ["tools", "vision"] });
+    expect(snap.families[0]!.variants[0]).toMatchObject({
+      status: "installed",
+      contextTokens: 262144,
+      placement: { grantedContextTokens: 262144 },
+    });
+
+    const narrow = customLocalEngineSnapshot({
+      id: "custom-short",
+      name: "Short server",
+      kind: "custom",
+      endpoint: "http://127.0.0.1:9000",
+      state: "ready",
+      models: ["small-model"],
+      contextTokens: 32768,
+      meetsHermes64k: false,
+    });
+    expect(narrow.families[0]!.variants[0]!.reason).toContain("64K");
   });
 });
 

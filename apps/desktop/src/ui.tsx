@@ -21,13 +21,15 @@ import { AvatarModeSettings } from "./components/AvatarModeSettings.js";
 import { useSharedCloudProviders } from "./settings/sharedCloudProviders.js";
 import { ModelConfigsSettings } from "./settings/ModelConfigsSettings.js";
 import { applyModelRoute, ModelRouteUnavailableError, resolveModelRoute, saveProfileModel, type RouteMemory } from "./settings/applyModelRoute.js";
-import { avatarLlamaStatus, prepareAvatarLlamaRoute } from "./settings/avatarLlamaSetup.js";
+import { avatarLlamaStatus } from "./settings/avatarLlamaSetup.js";
+import { managedStrataStatus, prepareLocalRoute } from "./settings/strataSetup.js";
 import { DesktopProfilesSettings } from "./settings/DesktopProfilesSettings.js";
 import { materializeProfileTemplates } from "./settings/materializeProfileTemplates.js";
 import { migrateProfileTemplates } from "./settings/migrateProfileTemplates.js";
-import { seedBuiltinModelConfigs } from "./settings/builtinModelConfigs.js";
+import { refillEmptyDefault, seedBuiltinModelConfigs } from "./settings/builtinModelConfigs.js";
 import { backgroundProfileJobs } from "./settings/backgroundProfiles.js";
-import { seedDefaultProfiles } from "./settings/defaultProfileTemplates.js";
+import { autoLocalModel } from "./settings/deviceMemoryPlan.js";
+import { DEFAULT_PROFILE_TEMPLATES, seedDefaultProfiles } from "./settings/defaultProfileTemplates.js";
 import { followAvatarMode } from "./settings/avatarCharacter.js";
 import { createLocalDeviceRuntimeClient, createRemoteDeviceRuntimeClient } from "./settings/deviceRuntimeClient.js";
 import { createDeviceRuntimeHost } from "./settings/deviceRuntimeHost.js";
@@ -579,16 +581,19 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   });
   readLocalDeviceViewRef.current = async (voiceModel) => {
     const management = hermesManagementRef.current;
-    const [detected, catalog, budget, avatarLlama] = await Promise.all([
+    const [detected, catalog, budget, avatarLlama, strata] = await Promise.all([
       isTauriEnvironment() ? [] : detectLocalEngines().catch(() => []),
       management?.modelCatalog?.("default").catch(() => undefined),
       isTauriEnvironment() ? vramBudget().catch(() => null) : null,
       avatarLlamaStatus(),
+      managedStrataStatus(),
     ]);
-    // Avatar llama.cpp's installed models, served or not: a route to one loads it first.
-    const engines = avatarLlama?.models.length
-      ? [...detected, { kind: "avatar-llama" as const, name: "Avatar llama.cpp", endpoint: "", models: avatarLlama.models.map(item => item.model) }]
-      : detected;
+    // Installed models of the engines Avatar runs, served or not: a route to one loads it first.
+    const engines = [
+      ...detected,
+      ...(strata?.models.length ? [{ kind: "strata" as const, name: "Strata", endpoint: "", models: strata.models.map(item => item.model) }] : []),
+      ...(avatarLlama?.models.length ? [{ kind: "avatar-llama" as const, name: "Avatar llama.cpp", endpoint: "", models: avatarLlama.models.map(item => item.model) }] : []),
+    ];
     const runtime = catalog?.localRuntime;
     const caps = assistantCapabilitiesRef.current;
     const view = deviceSettingsSnapshot({
@@ -778,6 +783,18 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
       if (changed) void workspaceHostProtocolRef.current?.replicaLocalCommitted().catch(() => undefined);
     }, error => console.warn("[Assistant][Profiles] Default profiles could not be seeded:", error instanceof Error ? error.message : error));
   }, [historyReplication]);
+  // A Default without entries locks chat. A computer that uses another one's models never fills it with its own.
+  useEffect(() => {
+    if (!historyReplication || !localDeviceId || state.hermesStatus !== "ready" || !isTauriEnvironment()) return;
+    void (async () => {
+      if (await invoke<string | null>("assistant_desktop_inference_client", {})) return;
+      const changed = await refillEmptyDefault(historyReplication.store, async () =>
+        autoLocalModel(localDeviceId, await readLocalDeviceViewRef.current(), DEFAULT_PROFILE_TEMPLATES.map(template => template.templateId)));
+      if (!changed) return;
+      reconcileProfilesRef.current();
+      await workspaceHostProtocolRef.current?.replicaLocalCommitted();
+    })().catch(error => console.warn("[Assistant][Profiles] The empty Default could not be filled:", error instanceof Error ? error.message : error));
+  }, [historyReplication, localDeviceId, state.hermesStatus]);
   // Profile edits made here are local replica changes, which notify no subscriber.
   const reconcileProfilesRef = useRef<() => void>(() => undefined);
   // Hermes refuses some profile writes while it is working. A finished run is when to apply them.
@@ -838,7 +855,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                   ? resolveLocalModel(await (inventory ??= readLocalDeviceViewRef.current()), entry.engine, entry.model) : undefined,
                 memory: await (routeMemory ??= readRouteMemoryRef.current(inventory ??= readLocalDeviceViewRef.current())),
                 canUseCloud,
-                configure: async (profileId, entry) => { await prepareAvatarLlamaRoute(entry); await saveProfileModel(management, profileId, entry); },
+                configure: async (profileId, entry) => { await prepareLocalRoute(entry); await saveProfileModel(management, profileId, entry); },
                 capLocal: prepareVramCappedOllamaModel,
               });
             } catch (error) {
@@ -896,7 +913,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           if (!route || !now || now.key === routeKey(route.source)) continue;
           await applyModelRoute({
             ...input,
-            configure: async (profileId, entry) => { await prepareAvatarLlamaRoute(entry); await saveProfileModel(management, profileId, entry); },
+            configure: async (profileId, entry) => { await prepareLocalRoute(entry); await saveProfileModel(management, profileId, entry); },
             capLocal: prepareVramCappedOllamaModel,
           }).catch(error => console.warn("[Assistant][Profiles] GPU memory re-route deferred:", error instanceof Error ? error.message : error));
         }
@@ -1945,7 +1962,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                 configure: async (profileId, entry) => {
                   const management = hermesManagementRef.current;
                   if (!management?.modelStatus || !management.configureModel) throw new Error("Hermes is not ready.");
-                  await prepareAvatarLlamaRoute(entry);
+                  await prepareLocalRoute(entry);
                   await saveProfileModel(management, profileId, entry);
                 },
                 capLocal: prepareVramCappedOllamaModel,

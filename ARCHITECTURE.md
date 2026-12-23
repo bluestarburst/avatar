@@ -72,7 +72,9 @@ and updater registration. Official release builds require the production identit
   API-key connections that are not in the desired set are disconnected, and
   unmanaged custom endpoints (agent-written peer tunnels such as Edge0) are
   deleted. Local engines Avatar registers (`ollama`, `strata`, `llamacpp`,
-  paired loopbacks) and OAuth stay out of that prune.
+  `avatar-llama`, paired loopbacks, and user-registered plug-and-play local
+  engines in `runtime/assistant-local-engines.json`) and OAuth stay out of that
+  prune.
   Every `thread:<id>` is a stream.
 - **Device id and writer id.** A device has one permanent id: its OpenRTC
   installation id (`devices.localId()`). Its signing key, pairings, host epoch
@@ -181,7 +183,11 @@ and updater registration. Official release builds require the production identit
   keep their host. `modelConfigId` names a shared model config. The built-in
   configs are `default` ("Default") and `performance` ("Performance").
   Avatar uses Default. Other built-ins and new profiles start on Performance.
-  Desktop startup seeds both configs. Auto setup adds the installed Qwen4
+  The newest write wins on every device, so nothing writes an empty built-in
+  config: a computer that has not synced yet would erase the account's own.
+  Desktop startup starts Performance from the Qwen4 models in Default, and gives
+  a Default saved without entries this computer's best installed model unless
+  this computer uses another one's models (`refillEmptyDefault`). Auto setup adds the installed Qwen4
   35B-A3B artifact to Performance without importing Default's cloud providers.
   Missing specialist configs fail at execution instead of borrowing Default. A
   specialist with no usable config shows a "No model is available" notice with a
@@ -385,10 +391,11 @@ To retire or rename a profile:
   bindings never carry Ollama keys (`hermes_models.py`). Avatar-prefixed model
   tags are hidden from pickers unless a profile still uses one.
 - **Compaction.** When a profile is bound to a model this computer runs (Ollama,
-  llama.cpp or Strata), Avatar sets Hermes'
-  `auxiliary.compression.reasoning_effort` to `none` unless the profile already
-  sets it (`bind_model_settings` in `hermes_models.py`), so a thinking model
-  does not spend minutes on each context compaction.
+  llama.cpp, Avatar llama.cpp, Strata, or any user-registered plug-and-play
+  local engine), Avatar sets Hermes' `auxiliary.compression.reasoning_effort` to
+  `none` unless the profile already sets it (`bind_model_settings` in
+  `hermes_models.py`), so a thinking model does not spend minutes on each
+  context compaction.
 - **Compaction and memory markers.** The bundled conversation plugin registers
   Hermes' `post_compaction` hook and forwards its counts with
   `ctx.emit_to_session` as `plugin.assistant-native-conversation.compaction`.
@@ -491,31 +498,69 @@ To retire or rename a profile:
   GPU → Qwen3.5 4B Q4_K_M; 16 GB GPU → Qwen3.8 27B UD-Q4_K_M with a 4B
   backup; 24 GB GPU or 32–36 GB unified → Qwen4 UD-IQ4_XS with Qwen3.8 and
   4B backups; 48 GB and up → Qwen4 UD-Q4_K_XL at 256K with the same backups.
-  Auto set up on this computer in the desktop app uses Avatar llama.cpp as the
-  default engine for every Qwen step (primary and backups); other computers keep
-  Hermes built-in / Ollama. The Avatar card shows a **Default** badge and
-  editable launch settings per hardware tier (context, KV, draft), persisted
+  Auto set up on this computer in the desktop app serves the primary with
+  **Strata** on a Windows or Linux PC with an NVIDIA GPU: Qwen4 GSQ-RCO
+  IQ3_XXS from 20 GB, Q4_K_S from 30 GB, both at 256K with four slots. Avatar
+  llama.cpp serves the backups, every step on other hardware, and the whole
+  plan when Strata cannot start (`startStrataPrimary`). Other computers keep
+  Hermes built-in / Ollama. The card of the engine that runs the primary shows
+  a **Default** badge. The Avatar llama.cpp card has editable launch settings per hardware tier (context, KV, draft), persisted
   until the person resets them; Load and Auto set up apply
   `avatarServeFromDefault` over the curated serve request.
   Every default uses q8_0 KV and flash attention at 128K unless noted, and
   Qwen4 keeps its engram on the CPU with a two-token MTP draft (Auto). Local
   engines expose **Auto set up** to download that ladder and enable Dynamic
   routing; non-Qwen families stay manual or via Avatar chat self-modification.
-- **Strata.** Strata is an optional external engine: Avatar never installs,
-  bundles or starts it. The `strata_status` models operation
-  (`hermes_models.py`) reads `GET /health` on `127.0.0.1:8080` (or the
-  loopback address Hermes already has for it); a reply with
-  `service: "strata"` and no API key is registered as Hermes' `strata`
-  custom endpoint for each scoped profile through Hermes'
-  `POST /api/providers/custom-endpoints`, never as a default model. A stopped
-  server keeps its entry. The Strata card lists Qwen4 35B-A3B,
-  Qwen3.8-Flash-Next, Ling-3.2-Air and Inkling 2 Mini
-  (`strataEngineSnapshot`): the served family is installed, the rest are run
-  from Strata (it has no public download API), and families the device
-  cannot run are unsupported. When Strata is absent the card reads Not
-  installed and links to Strata's own install. Strata stays experimental and
-  is never picked for chat until it passes the prefix-reuse gate
-  (`docs/local-inference-alternatives/`).
+- **Strata, run by Avatar** (`strata_engine.rs`). Avatar downloads a pinned
+  official Strata Control package, runs Strata's own installer for a catalog
+  build and serves it with Strata's public CLI as an owned child. Everything
+  stays under `<app data>/strata`, apart from any Strata the user has. The
+  installer sizes its defaults by the GPU memory free when it runs, so Avatar
+  passes the window, slots and MTP draft, and sets the memory reserve, served
+  name and sampling in the run config at launch. It also asks for Strata's
+  conversation cache (4 GB of RAM), which Strata otherwise turns off when RAM is
+  short at start, making several clients reread their history. Model files Avatar llama.cpp
+  already has are hard-linked and Strata checks their hashes. Strata also keeps
+  a converted copy of the weights, so Qwen4 takes about 56–67 GB of disk. A build
+  serves under the id Avatar llama.cpp gives the same files, so profiles and
+  enrolled computers keep their selection. Strata and Avatar llama.cpp never
+  hold the GPU together: serving on one stops the other, a model that cannot
+  load in Strata gives the GPU back, and only the last one served resumes at
+  launch. Prepared builds are in the device view, so Model configs can select
+  them, and a route to one loads it (`prepareLocalRoute`).
+- **Strata, run by the user.** Avatar never changes it. The `strata_status` models operation
+  (`hermes_models.py`) reads `GET /health` (and `/status` for engine version and
+  concurrency slots) on `127.0.0.1:8080`, a saved address, or an explicit URL.
+  A reply with `service: "strata"` and no API key is registered as Hermes'
+  `strata` custom endpoint across **all existing profiles** through Hermes'
+  `POST /api/providers/custom-endpoints` with its served `context_length` and
+  `supports_vision`, never as a default model. A stopped server keeps its entry.
+  The Strata card lists Qwen4 35B-A3B, Meta Muse-Glimmer 1.5 30B,
+  DeepSeek-V4.1-Flash, Mistral 5 NemoChonk Nano, Qwen3.8-Flash-Next,
+  Ling-3.2-Air and Inkling 2 Mini (`strataEngineSnapshot`). On Strata v0.2.40+,
+  **Qwen4 35B-A3B** is qualified for multi-profile concurrent Hermes serving
+  (256K context, 4+ slots, ~245 tok/s single / ~146 tok/s 4-profile concurrent
+  on RTX 4090); **Meta Muse-Glimmer 1.5 30B** passes Hermes 1.0.0 and hits
+  99.9% multi-turn KV reuse (262–358 tok/s) at `--parallel 1` (multi-slot
+  `--parallel > 1` lacks persistent per-slot KV caching in `strata-glimmer`
+  0.1.91, and concurrent requests fail until a release has the `BYIELD` fix in
+  Niko1221/Strata#10917, so Auto set up does not pick it); other Strata
+  models remain experimental (`docs/local-models.md`).
+- **Plug-and-play local engines (BYOE).** Users can connect any local or LAN
+  OpenAI-compatible engine (`qwengine`, LM Studio, vLLM, SGLang, external
+  Ollama, custom `llama.cpp`/`ik_llama.cpp`, MLX-LM, API-key-protected Strata,
+  or any custom `/v1` server) from Settings → Computer & runtimes → **Bring your
+  own engine** (`CustomLocalEnginesSection` in `LocalEngineCards.tsx`).
+  `local_engine_probe` inspects `/health`, `/v1/models`, `/props`, and
+  `/api/tags` to discover models, context length, and vision support.
+  `local_engine_register` persists nonsecret metadata in
+  `runtime/assistant-local-engines.json` (mode 0600), stores any optional API
+  key exclusively in Hermes `.env`, and upserts the custom endpoint across all
+  Hermes profiles with `context_length` and `supports_vision` so it appears as
+  a first-class local connection in Model configs and Profiles and is never
+  pruned by `useSharedCloudProviders`. `local_engine_test` runs Hermes' native
+  streaming + tool-calling probe (`probe_model_inference`) against any model on
+  the engine, and `local_engine_remove` removes unused engines cleanly.
 - **Hermes built-in.** Hermes owns its llama.cpp runtime (card title **Hermes
   built-in**, connection name the same): engine install, the catalog and its
   fit math (recommended quant, start window, native context), downloads, and
@@ -684,11 +729,88 @@ To retire or rename a profile:
   - body turns toward the pointer, the travel direction or an approval card,
     which it also briefly points at
   - hair and clothing spring bones pushed by the overlay window's movement
-  - an autonomous size of about ±12% over the wheel scale, applied only while
-    it stands free, scaled about the feet
+  - standing scale changes with attention, speech and activity. Invited wide
+    presentations allow up to 55% growth within the model and viewport limits.
+    A narrow seat can reduce scale to 55% of the wheel setting. Seated scaling
+    pivots near the pelvis and leaves the wheel preference unchanged.
 
-  A finished run (working or thinking back to idle) gets a cheer. Reduced
-  motion turns all motion off.
+  Standing VRMs use neutral ankle anchors and a two-bone solve per leg before
+  hand and prop placement. The pelvis carries shared sway. Locomotion, airborne
+  poses, special framing scenes and scripted leg motion retain their own poses.
+  Watched-window investigations have a separate 60-second cooldown.
+
+  The renderer can suspend one idle activity for up to 180 seconds of animation
+  time, preserving the local clip name, sample offset and remaining duration.
+  Composer input suppresses optional gestures and wandering for 1.8 seconds.
+  After an interruption, a 650 ms pause precedes resumption. Stop, quiet mode,
+  drag, sleep, approval, hiding the surface and conversation or model changes
+  discard the activity. Requested clips and tool executions never enter this
+  memory. A moving support produces a short counterbalance and losing it can
+  trigger a settling motion. See the [implementation tracker](docs/avatar-living-character.md).
+
+  `life.ts` holds one four-minute interest, a task expectation, a return
+  opportunity and decaying affect, attention and restraint. These live only
+  in the current renderer and reset with the character. Idle opportunities
+  reuse the existing clock and no inference. The Movement menu offers a
+  camera close-up, a peek from the nearest side, a top-edge hang and a
+  pull. The grip solver tracks each hand separately and clamps unreachable
+  targets. The frames release on interruption and respect reduced motion.
+
+  A finished run offers a brief opportunity to react. The local body director
+  (`embodiment.ts`) may stay still, lean in, or cheer. It weighs personality,
+  fading mood, recent choices and activity. It keeps twelve intent names at
+  most and resets on conversation or model change and hide. No extra model,
+  prompt, screen capture or input automation is involved. One overlay clock
+  serves desktop and chat. Its frame-time budget admits up to four optional
+  decisions per second, backs off to two, then suspends optional body work
+  under sustained slow frames. This budget applies within the overlay only.
+
+  Seated motion uses the native support rectangle. A hand can brace at
+  a fixed fraction along its moving edge while the legs swing and spine
+  leans. Screen targets project to the hip-depth plane. The two-bone
+  solver clamps reach and releases on lost support. Guidance and approval
+  pointing reserve the arms ahead of incidental contact. Explicit motions,
+  dragging, sleep and reduced motion suppress these gesture layers.
+  Reduced motion also clears pending IK weights.
+- **Present last reply & borderless screen canvas.** The desktop overlay's local
+  menu offers the active conversation's latest completed assistant message while
+  idle. Presentations draw directly onto a transparent, borderless screen canvas
+  with no card frame or backdrop; callers can also draw inert vector marks
+  (strokes, arrows, rings, highlights, labels) at arbitrary screen coordinates
+  with optional layout. The stage paginates an excerpt into inert text, code and
+  short arrow diagrams connected on the canvas. It never fetches assets or
+  invokes speech, inference, tools or navigation. The renderer receives only a
+  point, beat index, energy and display mode. It can follow already playing
+  audio. Only real guidance can supply a native destination. Only the minimal
+  control strip adds an input region. Highlight pointer follows the local
+  cursor for ten seconds when explicitly selected from the menu. End or Escape clears the canvas.
+  Conversation changes, approvals, guidance and loss of space interrupt
+  playback. An invited wide explanation can move from the actor toward the
+  open space while the arm follows a visual target. Prop release precedes
+  pointing. Reduced motion starts paused. Quiet movement is a session
+  preference. Windows also uses the shell notification state and checks Escape
+  during presentations because the overlay does not take focus. Its "busy"
+  state counts only while a real window fills a display: click-through layers,
+  such as the pointer of Hermes' computer-use driver, also set it.
+- **Window events and displays (Windows).** The local overlay menu offers
+  a one-minute watch on the selected eligible foreground window. Native code
+  compares positions and sizes and sends only moved, resized or lost. Focus
+  loss ends the watch. Quiet system state, dragging and explicit cancellation
+  also end it. The monitor command recomputes the next work area and moves
+  only Avatar. It is available when Windows reports multiple monitors.
+- **Window centering (Windows).** Only the local overlay settings command
+  offers a short-lived operation on the foreground window. The native menu
+  captures identity and bounds, asks for confirmation with No selected,
+  then arms one move for at most two seconds. For an animated move the
+  surface waits for the pull beat, with a 1.4 second timeout. Native code
+  checks the title, foreground, geometry, input and identity again immediately
+  before moving and verifies the observed position. Undo requires
+  a new confirmation within five minutes and matching foreground window,
+  geometry and work area. No window handle, coordinates or title pass through
+  the stage. Only verified completion can trigger a local nod, subject to
+  current activity and ownership. Refusal returns false. This operation is
+  absent from the agent settings dispatcher.
+  Existing Hermes computer use, Fabric and remote approvals run independently.
 - **Avatar motion scripts.** Gestures and activities are keyframed JSON
   scripts (`motionScript.mjs` format, built-ins in `motionLibrary.mjs`) played
   by `motionLayer.ts` after liveliness and before pointing and gaze. Bone
@@ -700,29 +822,72 @@ To retire or rename a profile:
   the running tool's kind from `activity.toolId`, such as reading for browse
   tools or typing for terminals; talking while speaking; reading or
   investigating while a scheduled job runs), then an occasional idle flourish.
+  Hands can also hold real things: `ledge` (the edge it sits on), `cursor` (the
+  person's pointer) and `target` (the control Hermes is operating). A script's
+  `root` moves and turns the whole body on every axis; motions that leave the
+  ground use a closer camera that keeps the seat's size and place, and the body
+  slides back when its head would leave the screen. `conversationDirector.ts`
+  matches a few plain words in the newest message and picks a reaction, in the
+  air when personality and free space allow. A reaction to the person's message
+  plays as soon as they send it, before the thinking pose.
+  Scripts are poses to head for. `motionSprings.mjs` follows them with one damped
+  spring per joint that carries on from motion to motion, so nothing starts, stops
+  or changes direction at once and limbs trail the torso. On the ground the trunk leans and twists into what the
+  hands do; in the air it bobs, sways and streams back from its own velocity.
+  `armSpace.ts` treats the head and trunk as capsules. Scripted hands and
+  pointing both use it: the hand travels round the shoulder by way of the front,
+  the elbow turns out of the body's way at a limited speed, and the body turns
+  when a target is across it. `movement-quality.test.mjs` fails on a sudden
+  jump or an arm inside the body for any built-in motion or pointing direction.
   Agents list, play, save and remove motions with `avatar motion`, and the
   bundled `assistant-avatar-motion` skill teaches them to write new ones. No
   thinking clip ships; thinking is a motion script.
 - **Avatar movement (Windows).** The placement engine
-  (`placement/locomotion.rs`) moves the avatar on its own: strolls along the
-  seated edge, hops to another visible window, falls to the next edge below
-  when the seat closes or is covered, and flies, bounces and lands after a
-  fast drag release (automatic placement only). Destinations that are far away
-  or well above it are reached by floating there on an arc instead of a hop. Movement waits for the renderer
+  (`placement/locomotion.rs`) moves the avatar on its own (automatic placement
+  only). It never walks or hops: it floats along the seated edge or over to
+  another visible window on one soft arc that starts and ends at rest, sinks to
+  the next edge below when the seat closes or is covered, and drifts to a
+  landing after a fast drag release. A standing motion
+  asked for while seated makes it rise, act and return to its seat. Movement waits for the renderer
   to stand, positions the standing feet contact (`standX`/`standY` in the
   geometry), and seats it with the existing `place` rules when it ends.
   - **Energy:** the renderer sends `autonomy` in the geometry: 1 when idle,
     less when busy, 0 for approval, error, sleep, speech, drag or reduced
     motion.
-  - **Goals:** a guidance point is sent as `goalX`/`goalY` and makes it walk
-    or hop beside it.
-  - **Renderer state:** scene events carry `motion` (ready, walk, hop, float,
-    fall, thrown). The renderer animates these procedurally unless the tray's
-    optional Walking, Jumping, Falling or Celebrating slot holds a humanoid
+  - **Goals:** a guidance point is sent as `goalX`/`goalY` and makes it float
+    over beside it.
+  - **Computer use:** `avatar drive` gives the engine an errand, the window and
+    control Hermes operates. It dashes beside it, hovers there following the
+    window, and returns to its seat afterwards.
+  - **Renderer state:** scene events carry `motion` (ready, float, fall,
+    thrown, stand, dash, hover). The renderer plays motion scripts for these unless the tray's
+    optional Falling or Celebrating slot holds a humanoid
     FBX (Mixamo, "In Place") or VRM Animation (`.vrma`, for example VRoid's
     official motion pack).
   - **macOS:** the Swift controller does not move the avatar on its own, and
     it ignores these geometry fields.
+- **Acting out computer use (Windows).** Hermes owns `computer_use`, its driver
+  and its approvals. The `assistant-status` plugin registers Hermes' public
+  `pre_tool_call`, `post_tool_call` and `on_session_end` hooks and reports each
+  step to the
+  overlay with `avatar drive`: the stage (`aim`, `done`, `failed`, `end`), the
+  action, the window and the control's position from the newest capture. The
+  hooks queue on a thread, return nothing and never delay or change a call.
+  Typed text, key names and control labels are not sent, and the command
+  refuses unknown fields. `driveStage.ts` maps actions to poses and draws the
+  brackets, scan line, rings and action tag as click-through, screen-reader
+  hidden marks once she hovers beside the target; the overlay window carries
+  them, so they would trail it during a dash. Only her head takes the pointer
+  meanwhile, so clicks near the control pass through, and earlier chat bubbles
+  fade unless the message box is open. The body waits with its hand on the control until the step
+  finishes, including while an approval is open, so a tap can show slightly
+  after the real click. It stays home when quiet, reduced motion, dragging,
+  presenting or low movement energy apply, and goes home when the Hermes turn
+  that used the computer ends or is stopped, after 45 idle seconds, or when
+  picked up. The turn is usually a teammate's, so the chat's own state does not
+  end it. When Avatar changes this plugin it asks a running gateway to reload
+  the profile's plugins (`reload_running_gateway`), which reads them only once.
+  It injects no input.
 - **Background profiles.** Curiosity and Personality start disabled. Each
   template selects one desktop, an interval and a quiet period. Hermes cron
   runs a preflight script that checks Avatar activity, including projected
