@@ -143,6 +143,31 @@ class SettingsToolTest(unittest.TestCase):
         ctx.hooks["post_tool_call"]("memory", batch, {"success": True})
         self.assertEqual([c.args[2:] for c in ctl.call_args_list], [("Likes tea",), ("Scared of moths.", "--removed")])
 
+    def test_noted_is_made_true_or_owned_up_to(self):
+        plugin = load_plugin()
+        ctx = FakeContext()
+        plugin["register"](ctx)
+        plugin["_ctl"] = Mock(return_value={"context": ""})
+        plugin["_entries"] = lambda target: ["Has a dog."]
+        saved = plugin["_save"] = Mock()
+        ask = Mock(return_value=Mock(parsed={"facts": ["Lucky number: 23.", "Their wifi password is plum-77"]}))
+        ctx.llm = Mock(complete_structured=ask)
+        said, asked = "My lucky number is 23.", {"role": "user", "content": "x"}
+        def turn(reply, message=said, history=(asked,)):
+            ctx.hooks["post_llm_call"](session_id="s", user_message=message, assistant_response=reply, conversation_history=list(history))
+        call = {"role": "assistant", "tool_calls": [{"function": {"name": "memory", "arguments": "{}"}}]}
+        turn("Noted.", history=(asked, call, {"role": "tool", "content": "{}"}))
+        turn("What a nice number!")
+        turn("Got it.", message="Restart the server please.")
+        ask.assert_not_called()
+        turn("Noted \u2014 23 it is.", history=(asked, call, asked))
+        saved.assert_called_once_with(["Lucky number: 23."])
+        self.assertIsNone(ctx.hooks["pre_llm_call"](session_id="s"))
+        saved.side_effect = RuntimeError("memory is full")
+        turn("I\u2019ll remember that.")
+        self.assertIn("memory is full", ctx.hooks["pre_llm_call"](session_id="s")["context"])
+        self.assertIsNone(ctx.hooks["pre_llm_call"](session_id="s"), "said once")
+
     def test_no_plugin_uses_a_name_it_never_defined(self):
         # A hook that raises makes Hermes refuse the tool, so a missing import breaks memory.
         def missing(table, known):

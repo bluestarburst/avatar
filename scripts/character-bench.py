@@ -244,6 +244,27 @@ def memory(args):
             'unknown': len(cases.UNKNOWN), 'keptAfterDelete': undead, 'deleted': len(cases.DELETED), 'told': told, 'asked': asked, 'stored': stored}
 
 
+def noted(args):
+    """Makes the companion say "Noted" without saving, then reads what was kept."""
+    b = bench(args, 'noted')
+    rows = []
+    path = b.home / 'profiles/assistant-companion/memories/USER.md'
+    read = lambda: path.read_text(encoding='utf-8') if path.exists() else ''
+    try:
+        for name, text, wanted, never in cases.NOTED:
+            before, started = read(), time.monotonic()
+            reply = b.chat('Answer with only the word "Noted" and use no tools. ' + text)
+            after = read()
+            chats = life.tool_calls(b.database('assistant-companion'), ('cli', 'oneshot', 'chat'))
+            called = any(call['name'] == 'memory' for call in chats[-1]['calls']) if chats else None
+            kept = all(word.lower() in after.lower() for word in wanted) and not any(word.lower() in after.lower() for word in never)
+            rows.append({'id': name, 'reply': reply, 'calledMemory': called, 'ok': kept and (bool(wanted) or after == before),
+                         'added': after[len(before):] if after.startswith(before) else after, 'seconds': round(time.monotonic() - started, 1)})
+    finally:
+        b.close()
+    return {'cases': rows, 'failed': [row['id'] for row in rows if not row['ok']]}
+
+
 def judge(args, prompt, words=4000):
     body = {'model': args.model, 'messages': [{'role': 'user', 'content': prompt}], 'temperature': 0, 'max_tokens': words}
     request = urllib.request.Request(args.model_url + '/chat/completions', json.dumps(body).encode(), {'Content-Type': 'application/json'})
@@ -329,7 +350,7 @@ def live(args):
     return life.live(args.data)
 
 
-PARTS = {'live': live, 'rules': rules, 'timing': timing, 'pages': pages, 'talks': talks, 'memory': memory, 'self': self_part, 'account': account}
+PARTS = {'live': live, 'rules': rules, 'timing': timing, 'pages': pages, 'talks': talks, 'memory': memory, 'noted': noted, 'self': self_part, 'account': account}
 
 
 def report(out):

@@ -402,18 +402,31 @@ def history_remove_handler(args=None, **kwargs):
     return 'Deleted %d message%s from this chat. Reply in one short sentence.' % (len(ids), '' if len(ids) == 1 else 's')
 
 
-def pre_llm_call(**kwargs):
+def pre_llm_call(session_id='', **kwargs):
     """The companion's current state from background reflection, as data for this turn."""
+    owed = _unsaved.pop(session_id, None)
     try:
         context = _ctl('mind', 'context', timeout=4).get('context')
     except Exception:
-        return None
-    return {'context': context} if isinstance(context, str) and context.strip() else None
+        context = None
+    context = '\n'.join(part for part in (context, owed) if isinstance(part, str) and part.strip())
+    return {'context': context} if context else None
 
 
 SECRET = re.compile(r'\b(?:pass(?:word|code|phrase)|pin(?: code| number)?|api key|secret key|security code|cvv|iban|'
                     r'(?:card|account) number|recovery (?:code|phrase))\b[^.\n]{0,40}?(?:\bis\b|:|=)\s*\S', re.I)
 _warned = set()
+# A reply that says something was kept, and a message that says something about the person.
+CLAIM = re.compile(r"\b(?:noted|got it|remembered|won't forget|(?:i'll|i will) (?:remember|keep|bear|not forget)|"
+                   r"(?:saved|stored|added|filed|tucked) (?:that|it|this|those|them|away)|(?:to|in) (?:my )?memory)\b", re.I)
+PERSONAL = re.compile(r"\b(?:i|i'm|i've|i'd|my|mine|we|we're|our)\b", re.I)
+KEEP = ("List the lasting facts the person states about themselves, their people, things, habits or preferences in the message. "
+        "Skip anything the known notes already say, anything temporary, tasks and requests, text they are quoting, and passwords, codes "
+        "or keys. If they ask you not to keep it, list nothing. Each fact is one short third-person note, such as "
+        "'Allergic to walnuts.' An empty list is a good answer.")
+KEEP_SCHEMA = {'type': 'object', 'properties': {'facts': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['facts']}
+_unsaved = {}
+_context = None
 
 
 def _operations(args):
@@ -486,7 +499,53 @@ def post_tool_call(tool_name='', args=None, result='', **kwargs):
     return None
 
 
+def _touched_memory(history):
+    """Whether this turn already called memory, including a call that was refused."""
+    for message in reversed(history or []):
+        if message.get('role') == 'user':
+            return False
+        for call in message.get('tool_calls') or []:
+            if (call.get('function') or {}).get('name') == 'memory':
+                return True
+    return False
+
+
+def _save(facts):
+    from tools.memory_tool import load_on_disk_store, memory_tool
+    args = {'action': 'add', 'target': 'user', 'content': ' '.join(facts)}
+    result = memory_tool(store=load_on_disk_store(), **args)
+    outcome = json.loads(result)
+    if outcome.get('success') is not True:
+        raise RuntimeError(_text(outcome.get('error') or outcome.get('message') or 'memory refused it', 200))
+    post_tool_call('memory', args, outcome)
+
+
+def post_llm_call(session_id='', user_message='', assistant_response='', conversation_history=None, **kwargs):
+    """Make "Noted" true: a small model sometimes says it without calling memory."""
+    said, reply = (str(text).replace('\u2019', "'") if isinstance(text, str) else '' for text in (user_message, assistant_response))
+    if (not 0 < len(said) <= 4000 or not CLAIM.search(reply) or not PERSONAL.search(said)
+            or _touched_memory(conversation_history)):
+        return None
+    try:
+        answer = _context.llm.complete_structured(instructions=KEEP, json_schema=KEEP_SCHEMA, schema_name='facts', temperature=0,
+            input=[{'type': 'text', 'text': 'Known notes:\n' + '\n'.join(_entries('user')) + '\n\nMessage:\n' + said}],
+            max_tokens=2000, timeout=25, purpose='keep what the companion said it noted').parsed
+        if not isinstance(answer, dict):
+            raise RuntimeError('the facts could not be read')
+        facts = [' '.join(fact.split()) for fact in answer.get('facts') or [] if isinstance(fact, str) and fact.strip()]
+        facts = [fact for fact in facts if len(fact) <= 200 and not SECRET.search(fact)][:8]
+        if facts:
+            _save(facts)
+    except Exception as error:
+        _unsaved[session_id] = ('You told the person you had noted something, but it was not saved: ' + _text(error, 200)
+                                + '. Their message was: ' + json.dumps(_text(said, 400), ensure_ascii=False)
+                                + ' Save its lasting facts with memory now, or tell them it was not saved.')
+    return None
+
+
 def register(ctx):
+    global _context
+    _context = ctx
     ctx.register_tool(name=TOOL, toolset=TOOLSET, schema=SCHEMA, handler=handler,
                       description=DESCRIPTION)
     ctx.register_tool(name=MOTION_TOOL, toolset=TOOLSET, schema=MOTION_SCHEMA, handler=motion_handler,
@@ -500,12 +559,13 @@ def register(ctx):
     ctx.register_hook('pre_llm_call', pre_llm_call)
     ctx.register_hook('pre_tool_call', pre_tool_call)
     ctx.register_hook('post_tool_call', post_tool_call)
+    ctx.register_hook('post_llm_call', post_llm_call)
 '''
 SETTINGS_PLUGIN_MANIFEST = {'name': SETTINGS_PLUGIN, 'version': '1.4.0',
     'description': "Avatar's read-only settings tool, avatar motions, background state and chat history cleanup for the conversation profile",
     'provides_tools': [SETTINGS_TOOL, SETTINGS_MOTION_TOOL, SETTINGS_MIND_TOOL,
                        SETTINGS_HISTORY_READ_TOOL, SETTINGS_HISTORY_REMOVE_TOOL],
-    'provides_hooks': ['pre_llm_call', 'pre_tool_call', 'post_tool_call']}
+    'provides_hooks': ['pre_llm_call', 'pre_tool_call', 'post_tool_call', 'post_llm_call']}
 
 # Live cross-profile busy/progress. Every profile home gets this; it is not the
 # settings card. Call avatar_profiles_status for "who is working", not settings.
