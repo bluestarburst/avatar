@@ -139,6 +139,21 @@ class AvatarPersonaDefaults(unittest.TestCase):
                 self.assertFalse(companion.configure_profile_preferences('assistant-companion', apply=True))
                 self.assertNotIn('system_prompt', configs['assistant-companion']['agent'])
 
+    def test_a_cloned_teammate_loses_the_companions_old_name_and_others_gain_no_chat_guidance(self):
+        old = '<!-- assistant-chat-surface-v1 -->deliver="bot-chat:assistant-teto"<!-- /assistant-chat-surface-v1 -->'
+        with tempfile.TemporaryDirectory(prefix='hints-') as scratch:
+            configs = {'builder': {'agent': {}, 'platform_hints': {'tui': {'replace': 'Mine.\n\n' + old}, 'cli': {'replace': old}}},
+                       'my-custom-profile': {'agent': {}, 'platform_hints': {'tui': 'Mine.'}}}
+            with self._hermes_config(scratch, configs, []):
+                for name in configs:
+                    self.assertTrue(companion.configure_profile_preferences(name, apply=True))
+                    self.assertFalse(companion.configure_profile_preferences(name, apply=True), 'already applied')
+            hints = configs['builder']['platform_hints']
+            self.assertNotIn('teto', json.dumps(hints))
+            self.assertIn('bot-chat:assistant-companion', hints['cli']['replace'])
+            self.assertTrue(hints['tui']['replace'].startswith('Mine.'))
+            self.assertEqual(configs['my-custom-profile']['platform_hints'], {'tui': 'Mine.'})
+
     def test_different_reply_length_invalidates_the_cached_conversation_prompt(self):
         # Ensure obsolete_chat_prompt detects a stale CONVERSATION_CONTRACT in cached sessions.
         import types

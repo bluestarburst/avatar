@@ -4800,7 +4800,7 @@ fn validate_management_request(
             && matches!(path, "/api/plugins/assistant-native-conversation/control" | "/api/plugins/assistant-native-conversation/work" | "/api/plugins/assistant-native-conversation/result" | "/api/plugins/assistant-native-conversation/models" | "/api/plugins/assistant-native-conversation/voice" | "/api/plugins/assistant-native-conversation/discord-voice")
             && std::env::var("ASSISTANT_HERMES_NATIVE_CONVERSATION_VERSION").as_deref() == Ok("1"))
         || matches!(segments.as_slice(), ["api", "cron", "jobs", job_id] if matches!(method, "GET" | "PUT" | "DELETE") && identifier(job_id))
-        || matches!(segments.as_slice(), ["api", "cron", "jobs", job_id, action] if method == "POST" && identifier(job_id) && matches!(*action, "pause" | "resume" | "trigger"));
+        || matches!(segments.as_slice(), ["api", "cron", "jobs", job_id, action] if method == "POST" && identifier(job_id) && matches!(*action, "pause" | "resume" | "trigger" | "cancel"));
     if !allowed {
         return Err("Hermes management path is not allowed.".to_string());
     }
@@ -6995,8 +6995,21 @@ pub(crate) async fn assistant_desktop_background_profiles_apply(app: tauri::AppH
     Ok(json!({ "changed": true, "jobs": ids }))
 }
 
-/// Stops a background profile's running cron job through Hermes' own operator cancel.
-pub(crate) fn cancel_cron_run(app: &tauri::AppHandle, profile: &str, job: &str) -> Result<bool, String> {
+/// Stops a background profile's running cron job through Hermes' own operator cancel. The running
+/// management server answers at once; the command needs seconds to start, so it is only the way
+/// out when that server is starting or busy with setup.
+pub(crate) async fn cancel_cron_run(app: &tauri::AppHandle, profile: &str, job: &str) -> Result<bool, String> {
+    let path = format!("/api/cron/jobs/{job}/cancel");
+    if let Ok(answer) = management_request(app, "POST".into(), path, Some(profile.into()), None, None).await {
+        if let Some(cancelled) = answer["cancelled"].as_bool() {
+            return Ok(cancelled);
+        }
+    }
+    let (app, profile, job) = (app.clone(), profile.to_string(), job.to_string());
+    tauri::async_runtime::spawn_blocking(move || cancel_cron_run_by_command(&app, &profile, &job)).await.map_err(|e| e.to_string())?
+}
+
+fn cancel_cron_run_by_command(app: &tauri::AppHandle, profile: &str, job: &str) -> Result<bool, String> {
     let paths = hermes_paths(app);
     let mut command = crate::hidden_process::command(&paths.hermes_path);
     command.args(["--profile", profile, "cron", "cancel", job]);

@@ -1,9 +1,13 @@
 """Exercise the actual scripts Hermes receives without invoking a model."""
+import contextvars
 import contextlib
 import io
 import json
 from pathlib import Path
 import sys
+import threading
+import time
+import types
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch, Mock
@@ -86,6 +90,40 @@ class BackgroundTests(unittest.TestCase):
         hooks["on_session_end"]("a")
         self.assertIsNone(ask("a"))
         self.assertEqual(companion.background_config_updates({})["agent"], {"max_turns": companion.BACKGROUND_MAX_TURNS})
+
+    def test_a_cancelled_run_interrupts_its_agent_at_once_and_a_finished_one_is_left_alone(self):
+        namespace = {"__name__": "assistant_background_plugin"}
+        exec(companion.BACKGROUND_PLUGIN_SOURCE, namespace)
+        namespace["STOP_CHECK_SECONDS"] = .01
+        cancelled, interrupted, agent = threading.Event(), threading.Event(), Mock()
+        agent.interrupt.side_effect = lambda *a, **k: interrupted.set()
+
+        def _run_agent_with_watchdog(agent, prompt, job, job_id, job_name, task_id, cancel_event, worker_state=None):
+            return interrupted.wait(5) if cancel_event.is_set() else prompt
+        module = types.ModuleType("cron.scheduler")
+        module._run_agent_with_watchdog = _run_agent_with_watchdog
+        package = types.ModuleType("cron")
+        package.scheduler = module
+        with patch.dict(sys.modules, {"cron": package, "cron.scheduler": module}):
+            namespace["stop_sooner"]()
+            once = module._run_agent_with_watchdog
+            namespace["stop_sooner"]()
+        self.assertIs(module._run_agent_with_watchdog, once, "wrapped once")
+        self.assertEqual(once(agent, "p", {}, "j", "n", "t", cancelled, worker_state={}), "p")
+        cancelled.set()
+        time.sleep(.05)
+        agent.interrupt.assert_not_called()
+        self.assertTrue(once(agent, "p", {}, "j", "n", "t", cancelled))
+        agent.interrupt.assert_called_once()
+
+        # Hermes keeps the running profile in a context variable, and the cancel is only visible there.
+        home = contextvars.ContextVar("home", default="main")
+        agent.interrupt.reset_mock()
+        interrupted.clear()
+        home.set("curiosity")
+        in_profile = types.SimpleNamespace(is_set=lambda: home.get() == "curiosity")
+        once(agent, "p", {}, "j", "n", "t", in_profile)
+        agent.interrupt.assert_called_once()
 
     def test_nothing_about_the_person_goes_to_the_web(self):
         _, hooks = self.curiosity()

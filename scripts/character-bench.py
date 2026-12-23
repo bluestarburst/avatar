@@ -169,6 +169,7 @@ def timing(args):
     stops, freed, notes = [], [], []
     try:
         b.pages(cases.LIBRARY)
+        b.server()
         for index in range(args.stops):
             b.clock(b.now + 200 * MIN)
             running = b.start_job('curiosity')
@@ -181,9 +182,9 @@ def timing(args):
                 notes.append('the model was between steps')
             started = time.monotonic()
             claim = b.avatar('person', 'input')
-            # Avatar's own cancel: the same Hermes command, only after the claim is gone.
+            # Avatar's own cancel: the same request to Hermes' server, only after the claim is gone.
             stops.append(round(time.monotonic() - started, 2))
-            done = b.hermes('--profile', 'curiosity', 'cron', 'cancel', b.jobs['curiosity'], timeout=30)
+            accepted = b.stop_job('curiosity')
             quiet = None
             while time.monotonic() - started < 60:
                 if busy(args.model_url):
@@ -194,7 +195,7 @@ def timing(args):
                         break
                 time.sleep(.05)
             freed.append(round((quiet or time.monotonic()) - started, 2))
-            notes.append(f"cancelled {claim['cancel']}, Hermes: {'accepted' if 'Cancel requested for' in done.stdout else (done.stdout + done.stderr).strip()[:120]}")
+            notes.append(f"cancelled {claim['cancel']}, Hermes: {'accepted' if accepted else 'nothing was running'}")
             running.wait(timeout=60)
     finally:
         b.close()

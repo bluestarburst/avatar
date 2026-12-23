@@ -80,12 +80,14 @@ SETTINGS_HISTORY_REMOVE_TOOL = 'avatar_history_remove'
 # tool, avatar_motion, plays a built-in or saved motion with `avatar motion
 # play`, so the conversation can act things out without a shell.
 SETTINGS_PLUGIN_SOURCE = r'''"""Avatar's read-only view of its own settings, for the conversation profile."""
+import contextvars
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 TOOL = 'avatar_settings_read'
@@ -420,13 +422,29 @@ _warned = set()
 CLAIM = re.compile(r"\b(?:noted|got it|remembered|won't forget|(?:i'll|i will) (?:remember|keep|bear|not forget)|"
                    r"(?:saved|stored|added|filed|tucked) (?:that|it|this|those|them|away)|(?:to|in) (?:my )?memory)\b", re.I)
 PERSONAL = re.compile(r"\b(?:i|i'm|i've|i'd|my|mine|we|we're|our)\b", re.I)
-KEEP = ("List the lasting facts the person states about themselves, their people, things, habits or preferences in the message. "
-        "Skip anything the known notes already say, anything temporary, tasks and requests, text they are quoting, and passwords, codes "
-        "or keys. If they ask you not to keep it, list nothing. Each fact is one short third-person note, such as "
-        "'Allergic to walnuts.' An empty list is a good answer.")
-KEEP_SCHEMA = {'type': 'object', 'properties': {'facts': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['facts']}
+FORGET = re.compile(r"\b(?:forget|delete|remove|erase|(?:don't|do not) (?:keep|save|remember|store|note))\b", re.I)
+KEEP = ("List the lasting facts the person states about themselves, their people, things, habits, preferences or work in the message. "
+        "Dates and plans count: deadlines, birthdays, trips. Leave out passing moods and chatter, tasks and requests, text they are "
+        "quoting, and passwords, codes or keys. If they ask you not to keep it, list nothing. An empty list is a good answer.\n"
+        "For each: 'fact' is one short third-person note, such as 'Allergic to walnuts.' 'note' copies the known note that already "
+        "says it in any wording, or is empty. 'known' is true if the known notes tell all of it, and false if they leave out a part, "
+        "such as who comes along on a trip. 'Cousin Ada; trip to Peru' leaves out that Ada comes along.")
+KEEP_SCHEMA = {'type': 'object', 'required': ['facts'], 'properties': {'facts': {'type': 'array', 'items': {
+    'type': 'object', 'required': ['fact', 'note', 'known'],
+    'properties': {'fact': {'type': 'string'}, 'note': {'type': 'string'}, 'known': {'type': 'boolean'}}}}}}
+# A request to forget something saved, not "don't forget" or "delete that file", and a reply that says it is done.
+UNSAVE = re.compile(r"(?<!don't )(?<!not )(?<!never )(?<!always )(?<!i )\bforget\b(?! to\b)|"
+                    r"\b(?:delete|remove|erase)\b[^.?!\n]*\b(?:memory|memories|notes?|profile|remember|know|saved|about me)\b", re.I)
+GONE = re.compile(r"\b(?:done|forgot(?:ten)?|removed|deleted|erased|cleared|wiped|dropped|gone)\b", re.I)
+DROP = ("The person may be asking for something to be forgotten. List the notes that say it. If they ask for anything else, such as "
+        "deleting a file or a message, or not to forget something, list nothing. 'note' copies one numbered note's words exactly, "
+        "without its number. 'rest' is that note without what they want forgotten, using only words the note already has, or empty if "
+        "nothing else is left. Leave out notes about anything else. An empty list is a good answer.")
+DROP_SCHEMA = {'type': 'object', 'required': ['notes'], 'properties': {'notes': {'type': 'array', 'items': {
+    'type': 'object', 'required': ['note', 'rest'], 'properties': {'note': {'type': 'string'}, 'rest': {'type': 'string'}}}}}}
 _unsaved = {}
 _context = None
+_checking = threading.Lock()
 
 
 def _operations(args):
@@ -499,20 +517,27 @@ def post_tool_call(tool_name='', args=None, result='', **kwargs):
     return None
 
 
-def _touched_memory(history):
-    """Whether this turn already called memory, including a call that was refused."""
+def _memory_calls(history):
+    """This turn's memory calls, as [(operations, succeeded)]."""
+    calls, results = [], {}
     for message in reversed(history or []):
         if message.get('role') == 'user':
-            return False
+            break
+        if message.get('role') == 'tool':
+            results[message.get('tool_call_id')] = '"success": true' in str(message.get('content'))
         for call in message.get('tool_calls') or []:
-            if (call.get('function') or {}).get('name') == 'memory':
-                return True
-    return False
+            function = call.get('function') or {}
+            if function.get('name') == 'memory':
+                try:
+                    args = json.loads(function.get('arguments') or '{}')
+                except ValueError:
+                    args = {}
+                calls.append((_operations(args if isinstance(args, dict) else {}), results.get(call.get('id'), False)))
+    return calls
 
 
-def _save(facts):
+def _write(**args):
     from tools.memory_tool import load_on_disk_store, memory_tool
-    args = {'action': 'add', 'target': 'user', 'content': ' '.join(facts)}
     result = memory_tool(store=load_on_disk_store(), **args)
     outcome = json.loads(result)
     if outcome.get('success') is not True:
@@ -520,27 +545,81 @@ def _save(facts):
     post_tool_call('memory', args, outcome)
 
 
-def post_llm_call(session_id='', user_message='', assistant_response='', conversation_history=None, **kwargs):
-    """Make "Noted" true: a small model sometimes says it without calling memory."""
+def post_llm_call(session_id='', user_message='', assistant_response='', conversation_history=None, platform='', **kwargs):
+    """Make "Noted" true: a small model sometimes says it without calling memory, or saves only part of a message."""
     said, reply = (str(text).replace('\u2019', "'") if isinstance(text, str) else '' for text in (user_message, assistant_response))
-    if (not 0 < len(said) <= 4000 or not CLAIM.search(reply) or not PERSONAL.search(said)
-            or _touched_memory(conversation_history)):
+    if platform == 'cron' or not 0 < len(said) <= 4000:
         return None
+    calls = _memory_calls(conversation_history)
+    worked = any(succeeded for _, succeeded in calls)
+    if FORGET.search(said):
+        check, wanted = _drop_claimed, UNSAVE.search(said) and GONE.search(reply) and not worked
+    else:
+        added = any(succeeded and op.get('action') == 'add' for ops, succeeded in calls for op in ops)
+        check, wanted = _save_missing, PERSONAL.search(said) and (added if calls else CLAIM.search(reply))
+    if not wanted:
+        return None
+    if platform == 'cli':
+        # A one-shot command ends with its reply. Hermes tries twice and drops a hook after 30 seconds.
+        _check(check, session_id, said, 12)
+    else:
+        threading.Thread(target=contextvars.copy_context().run, args=(_check, check, session_id, said),
+                         name='avatar-memory-check', daemon=True).start()
+    return None
+
+
+def _check(work, session_id, said, timeout=60):
+    with _checking:
+        work(session_id, said, timeout)
+
+
+def _drop_claimed(session_id, said, timeout):
+    """Forget what the companion said it removed, and only that, or have it own up."""
+    try:
+        held = [(target, entry) for target in ('user', 'memory') for entry in _entries(target)]
+        parts = [part for _, entry in held for part in _facts(entry)]
+        if not parts:
+            return
+        answer = _context.llm.complete_structured(instructions=DROP, json_schema=DROP_SCHEMA, schema_name='notes', temperature=0,
+            input=[{'type': 'text', 'text': 'Notes:\n' + '\n'.join(f'{i + 1}. {part}' for i, part in enumerate(parts)) + '\n\nTheir request:\n' + said}],
+            max_tokens=2000, timeout=timeout, purpose='forget what the companion said it removed').parsed
+        if not isinstance(answer, dict) or not isinstance(answer.get('notes'), list):
+            raise RuntimeError('the notes could not be read')
+        words = lambda text: set(re.findall(r'\w+', text.lower()))
+        drop = {item['note'].strip(): ' '.join(item['rest'].split()) for item in answer['notes']}
+        # A model's copy that matches no note, or a rest that says something new, changes nothing.
+        if any(note not in parts or not words(rest) <= words(note) or rest == note for note, rest in drop.items()):
+            raise RuntimeError('the note to remove was not clear')
+        for target, entry in held:
+            left = entry
+            for note, rest in drop.items():
+                if note in _facts(entry):
+                    left = left.replace(note, rest, 1)
+            left = re.sub(r'\s*\n\s*', '\n', re.sub(r'[ \t]+', ' ', re.sub(r'(?<=[.;!?\n])[ \t]*;', '', left))).strip(' ;\n')
+            if left != entry.strip():
+                _write(target=target, old_text=entry, **({'action': 'patch', 'content': left} if words(left) else {'action': 'remove'}))
+    except Exception as error:
+        _unsaved[session_id] = ('You told the person something was forgotten, but it may still be in memory: ' + _text(error, 200)
+                                + '. Their message was: ' + json.dumps(_text(said, 400), ensure_ascii=False)
+                                + ' Remove it with memory now, or tell them it is not removed yet.')
+
+
+def _save_missing(session_id, said, timeout):
+    """Save the lasting facts of a message that memory does not hold yet, or have the companion own up."""
     try:
         answer = _context.llm.complete_structured(instructions=KEEP, json_schema=KEEP_SCHEMA, schema_name='facts', temperature=0,
-            input=[{'type': 'text', 'text': 'Known notes:\n' + '\n'.join(_entries('user')) + '\n\nMessage:\n' + said}],
-            max_tokens=2000, timeout=25, purpose='keep what the companion said it noted').parsed
-        if not isinstance(answer, dict):
+            input=[{'type': 'text', 'text': 'Known notes:\n' + '\n'.join(_entries('user') + _entries('memory')) + '\n\nMessage:\n' + said}],
+            max_tokens=2000, timeout=timeout, purpose='keep what the companion said it noted').parsed
+        if not isinstance(answer, dict) or not isinstance(answer.get('facts'), list):
             raise RuntimeError('the facts could not be read')
-        facts = [' '.join(fact.split()) for fact in answer.get('facts') or [] if isinstance(fact, str) and fact.strip()]
+        facts = [' '.join(item['fact'].split()) for item in answer['facts'] if item['known'] is False and item['fact'].strip()]
         facts = [fact for fact in facts if len(fact) <= 200 and not SECRET.search(fact)][:8]
         if facts:
-            _save(facts)
+            _write(action='add', target='user', content=' '.join(facts))
     except Exception as error:
         _unsaved[session_id] = ('You told the person you had noted something, but it was not saved: ' + _text(error, 200)
                                 + '. Their message was: ' + json.dumps(_text(said, 400), ensure_ascii=False)
                                 + ' Save its lasting facts with memory now, or tell them it was not saved.')
-    return None
 
 
 def register(ctx):
@@ -561,7 +640,7 @@ def register(ctx):
     ctx.register_hook('post_tool_call', post_tool_call)
     ctx.register_hook('post_llm_call', post_llm_call)
 '''
-SETTINGS_PLUGIN_MANIFEST = {'name': SETTINGS_PLUGIN, 'version': '1.4.0',
+SETTINGS_PLUGIN_MANIFEST = {'name': SETTINGS_PLUGIN, 'version': '1.5.0',
     'description': "Avatar's read-only settings tool, avatar motions, background state and chat history cleanup for the conversation profile",
     'provides_tools': [SETTINGS_TOOL, SETTINGS_MOTION_TOOL, SETTINGS_MIND_TOOL,
                        SETTINGS_HISTORY_READ_TOOL, SETTINGS_HISTORY_REMOVE_TOOL],
@@ -1291,6 +1370,12 @@ def configure_profile_preferences(profile, reply_length=None, *, apply=False):
             if prompt != agent.get('system_prompt'):
                 agent_updates['system_prompt'] = prompt
                 prompt_changed = True
+            # A teammate cloned from the companion carries its chat guidance; keep that block current too.
+            if '<!-- assistant-chat-surface-v1 -->' in json.dumps(config.get('platform_hints') or {}):
+                hints = chat_surface_hints(config)
+                if hints:
+                    updates['platform_hints'] = hints
+                    prompt_changed = True
         if reply_length is not None:
             prompt = conversation_system_prompt(config, reply_length)
             hints = chat_surface_hints(config, reply_length)
@@ -1887,14 +1972,19 @@ BACKGROUND_JOBS = {
 # Earlier builds ran curiosity inside the conversation profile. Setup deletes it.
 RETIRED_CURIOSITY = {'job': 'Curiosity', 'script': 'assistant_curiosity_signal.py', 'skill': 'companion-curiosity-journal'}
 BACKGROUND_PLUGIN_SOURCE = r'''"""Avatar's background tools: interests, discoveries and personality proposals."""
+import contextvars
+import functools
+import inspect
 import json
 import re
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 TOOLSET = 'assistant_background'
+STOP_CHECK_SECONDS = 0.2
 
 
 def _ctl(*args, timeout=20):
@@ -2028,8 +2118,48 @@ def _finish(profile, action, payload):
     return result
 
 
+def _watched(run):
+    """Hermes checks a running job for a cancel every 5 seconds. Pass the same signal to the agent's own
+    interrupt as soon as it is set, so the model is free for the person. Hermes still books the run."""
+    @functools.wraps(run)
+    def watched(*args, **kwargs):
+        given = inspect.signature(run).bind(*args, **kwargs).arguments
+        agent, cancelled, done = given.get('agent'), given.get('cancel_event'), threading.Event()
+
+        def watch():
+            while not done.wait(STOP_CHECK_SECONDS):
+                if cancelled.is_set():
+                    agent.interrupt('The person is back.', tool_reason='cron run cancelled')
+                    return
+        if cancelled is not None and agent is not None:
+            # Hermes finds the cancel through the job's own context (its profile folder).
+            threading.Thread(target=contextvars.copy_context().run, args=(watch,), name='avatar-stop-check', daemon=True).start()
+        try:
+            return run(*args, **kwargs)
+        finally:
+            done.set()
+    watched._avatar_watched = True
+    return watched
+
+
+def stop_sooner():
+    # Hermes has no public way to stop a run faster. Without this function a stop only takes longer.
+    try:
+        from cron import scheduler
+        run = scheduler._run_agent_with_watchdog
+    except (ImportError, AttributeError):
+        return
+    # A job's own process runs the scheduler file as its main module.
+    for module in (scheduler, sys.modules.get('__main__')):
+        current = getattr(module, run.__name__, None)
+        if current is not None and not getattr(current, '_avatar_watched', False):
+            setattr(module, run.__name__, _watched(current))
+
+
 def register(ctx):
     profile = _profile()
+    if profile in ('curiosity', 'personality'):
+        stop_sooner()
     if profile == 'curiosity':
         tools = [(INTERESTS, interests_handler), (DISCOVERY, discovery_handler)]
         ctx.register_hook('pre_tool_call', pre_tool_call)
@@ -2046,7 +2176,7 @@ def register(ctx):
         ctx.register_tool(name=schema['name'], toolset=TOOLSET, schema=schema, handler=handler,
                           description=schema['description'])
 '''
-BACKGROUND_PLUGIN_MANIFEST = {'name': BACKGROUND_PLUGIN, 'version': '1.1.0',
+BACKGROUND_PLUGIN_MANIFEST = {'name': BACKGROUND_PLUGIN, 'version': '1.2.0',
     'description': "Avatar's background tools for the curiosity and personality profiles",
     'provides_tools': ['avatar_interests_read', 'avatar_discovery_record', 'avatar_personality_propose'],
     'provides_hooks': ['pre_tool_call', 'on_session_end']}

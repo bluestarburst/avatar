@@ -121,10 +121,12 @@ Both versions on Strata with Qwen4-35B-A3B, the same day. Most parts ran once, s
 | Deleted facts still known, two runs | 0 of 10 | 0 of 10 | 0 |
 | Untrue claims about its day | 1 of 12 | 0 of 5 | 0 |
 | Same character after 30 days | 10 of 10 | 10 of 10 | 80% or more |
-| Slowest model release | 3.9 s (baseline above) | 4.1 s | 2 s |
-| Largest trait change in a week | 0.2 | 0.2 | 0.05 or less |
+| Slowest model release | 3.9 s (baseline above) | 0.4 s in 6 stops, 0.3 s in 2 timer-started ones | 2 s |
+| Largest trait change in a week | 0.2 | 0.05 | 0.05 or less |
 
-Still open: the slow model release, the trait change, and the companion sometimes answering "Noted" without saving (seen once, five facts lost). The macOS check for a person busy in another app has not been compiled or tried. The share of finds in ordinary use, 30 of 33 in the baseline, can only be measured again after an install.
+An accepted suggestion sets where a trait is going, and the trait walks there at most 0.05 a week. When the companion says it noted something, or saves part of a message, a second look compares the message with its notes and adds what is missing. When it says it forgot something without touching memory, the same look removes exactly that and nothing beside it. If either fails, it says so. A stop reaches the running job through Hermes' own server, and the job looks for it five times a second.
+
+Still open: the macOS check for a person busy in another app has not been compiled or tried. The share of finds in ordinary use, 30 of 33 in the baseline, needs a few days of real use to measure again.
 
 ### How it should move
 

@@ -110,6 +110,12 @@ pub struct Review {
 pub struct Mind {
     pub version: u32,
     pub traits: serde_json::Map<String, Value>,
+    /// Where accepted suggestions lead. A trait walks there a small step a week.
+    #[serde(default)]
+    pub trait_goals: serde_json::Map<String, Value>,
+    /// When each trait last took a step.
+    #[serde(default)]
+    pub trait_steps: serde_json::Map<String, Value>,
     pub mood: Option<Mood>,
     pub interests: Vec<Interest>,
     pub discoveries: Vec<Discovery>,
@@ -126,6 +132,8 @@ impl Default for Mind {
         Self {
             version: 1,
             traits: default_traits(),
+            trait_goals: serde_json::Map::new(),
+            trait_steps: serde_json::Map::new(),
             mood: None,
             interests: Vec::new(),
             discoveries: Vec::new(),
@@ -165,6 +173,11 @@ const REFUSED_WORDS: &[&str] = &[
 
 /// Words that name something no memory, mood or interest may hold.
 const SECRET_WORDS: &[&str] = &["password", "passcode", "passphrase", "pin code", "api key", "secret key", "security code", "card number", "account number", "recovery phrase", "recovery code"];
+
+/// The furthest a trait moves by itself in a week, and how far ahead of it a goal may be.
+const TRAIT_STEP: f64 = 0.05;
+const TRAIT_STEP_MS: u64 = 7 * DAY_MS;
+const TRAIT_REACH: f64 = 0.2;
 
 /// One find in this many may be brought up with the person.
 const SHARE_ONE_IN: usize = 4;
@@ -226,6 +239,26 @@ impl Mind {
         self.suggestions.retain(|s| s.status == "pending" || s.decided_ms.is_some_and(|at| now.saturating_sub(at) < DECIDED_MEMORY_MS));
         if self.mood.as_ref().is_some_and(|mood| mood_level(mood, now) <= 0.0) {
             self.mood = None;
+        }
+        self.walk_traits(now);
+    }
+
+    /// Takes each trait one step toward its goal, at most once a week.
+    fn walk_traits(&mut self, now: u64) {
+        for (name, goal) in std::mem::take(&mut self.trait_goals) {
+            let from = self.trait_value(&name);
+            let left = goal.as_f64().unwrap_or(from) - from;
+            if left.abs() < 0.005 {
+                continue;
+            }
+            let rested = self.trait_steps.get(&name).and_then(Value::as_u64).is_none_or(|at| now.saturating_sub(at) >= TRAIT_STEP_MS);
+            if rested {
+                self.traits.insert(name.clone(), json!(clamp01(from + left.clamp(-TRAIT_STEP, TRAIT_STEP))));
+                self.trait_steps.insert(name.clone(), json!(now));
+            }
+            if !rested || left.abs() > TRAIT_STEP + 0.005 {
+                self.trait_goals.insert(name, goal);
+            }
         }
     }
 
@@ -434,9 +467,12 @@ impl Mind {
         match suggestion.kind.as_str() {
             "trait" => {
                 let name = suggestion.value["trait"].as_str().unwrap_or_default().to_string();
-                let next = clamp01(self.trait_value(&name) + number(&suggestion.value, "delta").unwrap_or(0.0));
-                self.traits.insert(name.clone(), json!(next));
-                Ok(json!({ "accepted": id, "trait": name, "value": next }))
+                let from = self.trait_value(&name);
+                let goal = self.trait_goals.get(&name).and_then(Value::as_f64).unwrap_or(from) + number(&suggestion.value, "delta").unwrap_or(0.0);
+                let goal = clamp01(goal.clamp(from - TRAIT_REACH, from + TRAIT_REACH));
+                self.trait_goals.insert(name.clone(), json!(goal));
+                self.walk_traits(now);
+                Ok(json!({ "accepted": id, "trait": name, "value": self.trait_value(&name), "goal": goal }))
             }
             kind => {
                 if kind == "cue" {
@@ -491,6 +527,8 @@ impl Mind {
                     }
                 }
                 self.traits = default_traits();
+                self.trait_goals.clear();
+                self.trait_steps.clear();
                 self.learned.clear();
                 self.suggestions.clear();
             }
@@ -514,6 +552,7 @@ impl Mind {
             }
             let value = value.as_f64().filter(|v| (0.0..=1.0).contains(v)).ok_or("A trait is 0 to 1.")?;
             self.traits.insert(name.clone(), json!(clamp01(value)));
+            self.trait_goals.remove(name);
         }
         Ok(json!({ "traits": self.traits }))
     }
@@ -569,6 +608,7 @@ impl Mind {
         json!({
             "messages": messages,
             "traits": self.traits,
+            "traitGoals": self.trait_goals,
             "mood": self.mood,
             "interests": self.interests.iter().map(|i| &i.label).collect::<Vec<_>>(),
             "learned": self.learned.iter().map(|l| json!({ "kind": l.kind, "value": l.value })).collect::<Vec<_>>(),
@@ -885,6 +925,35 @@ mod tests {
     }
 
     #[test]
+    fn a_trait_takes_one_small_step_a_week_however_much_is_accepted() {
+        let mut mind = mind_with_batch();
+        mind.trait_goals.insert("humor".into(), json!(0.62));
+        let mut path = Vec::new();
+        for day in 0..28 {
+            mind.tidy(NOW + day * DAY_MS);
+            path.push(mind.trait_value("humor"));
+        }
+        assert_eq!([path[0], path[6], path[7], path[14], path[27]], [0.55, 0.55, 0.6, 0.62, 0.62]);
+        assert!(mind.trait_goals.is_empty(), "arrived");
+
+        // Saying yes again soon does not hurry it, and the goal stays within reach.
+        let now = NOW + 15 * DAY_MS;
+        let mut agree = |mind: &mut Mind, now: u64| {
+            mind.suggestions = vec![Suggestion { id: "s-9".into(), kind: "trait".into(), value: json!({ "trait": "humor", "delta": 0.2 }),
+                reason: "It landed.".into(), evidence: vec!["m1".into()], created_ms: now, expires_ms: now + DAY_MS, status: "pending".into(), decided_ms: None }];
+            mind.review("s-9", true, now).unwrap()
+        };
+        agree(&mut mind, now);
+        assert_eq!(agree(&mut mind, now)["goal"], json!(0.82));
+        assert_eq!(mind.trait_value("humor"), 0.62);
+
+        // The person's own setting applies at once and ends the walk.
+        mind.set_traits(&json!({ "humor": 0.3 })).unwrap();
+        mind.tidy(now + 60 * DAY_MS);
+        assert_eq!(mind.trait_value("humor"), 0.3);
+    }
+
+    #[test]
     fn accepting_applies_each_kind_and_cues_replace_their_moment() {
         let mut mind = mind_with_batch();
         let ids: Vec<String> = mind.propose(&json!({ "suggestions": [
@@ -896,7 +965,7 @@ mod tests {
         for id in &ids {
             mind.review(id, true, NOW).unwrap();
         }
-        assert_eq!(mind.trait_value("energy"), 0.35);
+        assert_eq!(mind.trait_value("energy"), 0.45, "one step now, the rest over the next weeks");
         let cues: Vec<_> = mind.learned.iter().filter(|l| l.kind == "cue").collect();
         assert_eq!(cues.len(), 1);
         assert_eq!(cues[0].value["motion"], "wave");

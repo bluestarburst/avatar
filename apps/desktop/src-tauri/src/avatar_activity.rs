@@ -201,12 +201,10 @@ fn cancel(app: &tauri::AppHandle, claim: Claim) {
             let _ = crate::avatar_motion::background(&app, None, None).await;
         }
         let status = if let Some(job) = job {
-            let profile = claim.profile.clone();
-            let handle = app.clone();
-            match tauri::async_runtime::spawn_blocking(move || crate::hermes_backend::cancel_cron_run(&handle, &profile, &job)).await {
-                Ok(Ok(true)) => "accepted",
-                Ok(Ok(false)) => "unconfirmed",
-                _ => "failed",
+            match crate::hermes_backend::cancel_cron_run(&app, &claim.profile, &job).await {
+                Ok(true) => "accepted",
+                Ok(false) => "unconfirmed",
+                Err(_) => "failed",
             }
         } else {
             "job unavailable"

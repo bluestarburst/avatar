@@ -12,6 +12,7 @@ import stat
 import symtable
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from pathlib import Path
@@ -149,24 +150,80 @@ class SettingsToolTest(unittest.TestCase):
         plugin["register"](ctx)
         plugin["_ctl"] = Mock(return_value={"context": ""})
         plugin["_entries"] = lambda target: ["Has a dog."]
-        saved = plugin["_save"] = Mock()
-        ask = Mock(return_value=Mock(parsed={"facts": ["Lucky number: 23.", "Their wifi password is plum-77"]}))
+        saved = plugin["_write"] = Mock()
+        ask = Mock(return_value=Mock(parsed={"facts": [{"fact": fact, "note": "", "known": fact == "Has a dog."}
+                                                           for fact in ("Has a dog.", "Lucky number: 23.", "Their wifi password is plum-77")]}))
         ctx.llm = Mock(complete_structured=ask)
         said, asked = "My lucky number is 23.", {"role": "user", "content": "x"}
         def turn(reply, message=said, history=(asked,)):
-            ctx.hooks["post_llm_call"](session_id="s", user_message=message, assistant_response=reply, conversation_history=list(history))
-        call = {"role": "assistant", "tool_calls": [{"function": {"name": "memory", "arguments": "{}"}}]}
-        turn("Noted.", history=(asked, call, {"role": "tool", "content": "{}"}))
+            ctx.hooks["post_llm_call"](session_id="s", user_message=message, assistant_response=reply, conversation_history=list(history), platform="cli")
+        def used(success, *operations):
+            return ({"role": "assistant", "tool_calls": [{"id": "c", "function": {"name": "memory", "arguments": json.dumps({"operations": operations})}}]},
+                    {"role": "tool", "tool_call_id": "c", "content": json.dumps({"success": success})})
+        call = used(True, {"action": "add", "content": "x"})[0]
+        turn("Noted.", history=(asked, *used(False, {"action": "add", "content": "x"})))
+        turn("Done.", history=(asked, *used(True, {"action": "remove", "old_text": "x"})))
+        turn("Done.", history=(asked, *used(True, {"action": "patch", "old_text": "x y", "content": "x"})))
         turn("What a nice number!")
         turn("Got it.", message="Restart the server please.")
         ask.assert_not_called()
         turn("Noted \u2014 23 it is.", history=(asked, call, asked))
-        saved.assert_called_once_with(["Lucky number: 23."])
+        saved.assert_called_once_with(action="add", target="user", content="Lucky number: 23.")
         self.assertIsNone(ctx.hooks["pre_llm_call"](session_id="s"))
+        # Saved something, so whatever it left out is added.
+        turn("Nice, 23!", history=(asked, *used(True, {"action": "add", "content": "x"})))
+        self.assertEqual(saved.call_count, 2)
+        saved.reset_mock()
+        turn("Nice, 23!", history=(asked, *used(True, {"action": "remove", "old_text": "x"}, {"action": "add", "content": "x"})))
+        self.assertEqual(saved.call_count, 1, "rewriting an entry can lose a part too")
+        # In the app the check runs beside the chat, so the reply does not wait for it.
+        ctx.hooks["post_llm_call"](session_id="s", user_message=said, assistant_response="Noted.", conversation_history=[asked], platform="tui")
+        next((t.join(5) for t in threading.enumerate() if t.name == "avatar-memory-check"), None)
+        self.assertEqual(saved.call_count, 2)
         saved.side_effect = RuntimeError("memory is full")
         turn("I\u2019ll remember that.")
         self.assertIn("memory is full", ctx.hooks["pre_llm_call"](session_id="s")["context"])
         self.assertIsNone(ctx.hooks["pre_llm_call"](session_id="s"), "said once")
+        ask.return_value = Mock(parsed={"notes": []})
+        turn("Noted.")
+        self.assertIn("could not be read", ctx.hooks["pre_llm_call"](session_id="s")["context"], "an unreadable answer is not 'nothing missing'")
+
+    def test_a_claimed_removal_is_done_exactly_or_owned_up_to(self):
+        plugin = load_plugin()
+        ctx = FakeContext()
+        plugin["register"](ctx)
+        plugin["_ctl"] = Mock(return_value={"context": ""})
+        mixed = "Afraid of moths. No car.\nNephew Kit; aunt Rosa."
+        plugin["_entries"] = lambda target: [mixed, "Lucky number: 23."] if target == "user" else []
+        written = plugin["_write"] = Mock()
+        ask = Mock()
+        ctx.llm = Mock(complete_structured=ask)
+        def turn(message, reply="Done, that's forgotten.", history=()):
+            ctx.hooks["post_llm_call"](session_id="s", user_message=message, assistant_response=reply, platform="cli",
+                                       conversation_history=[{"role": "user", "content": message}, *history])
+        for message in ("Don\u2019t forget that I like tea.", "Delete the old report file.", "Please do not forget Kit.", "I always forget my keys."):
+            turn(message)
+        turn("Forget that I fear moths.", "Shall I remove it?")
+        removed = ({"role": "assistant", "tool_calls": [{"id": "c", "function": {"name": "memory", "arguments": json.dumps({"action": "remove", "old_text": "x"})}}]},
+                   {"role": "tool", "tool_call_id": "c", "content": json.dumps({"success": True})})
+        turn("Forget that I fear moths.", history=removed)
+        ask.assert_not_called()
+        drop = lambda *notes: setattr(ask, "return_value", Mock(parsed={"notes": [{"note": note, "rest": rest} for note, rest in notes]}))
+        drop(("Afraid of moths.", ""))
+        turn("Forget that I fear moths.")
+        written.assert_called_once_with(target="user", old_text=mixed, action="patch", content="No car.\nNephew Kit; aunt Rosa.")
+        drop(("Nephew Kit", ""))
+        turn("Forget everything about Kit.")
+        written.assert_called_with(target="user", old_text=mixed, action="patch", content="Afraid of moths. No car.\naunt Rosa.")
+        drop(("Lucky number: 23.", ""))
+        turn("Remove my lucky number from your memory.")
+        written.assert_called_with(target="user", old_text="Lucky number: 23.", action="remove")
+        self.assertIsNone(ctx.hooks["pre_llm_call"](session_id="s"))
+        for unclear in (("Afraid of spiders.", ""), ("No car.", "Has a red car."), ("No car.", "No car.")):
+            drop(unclear)
+            turn("Forget that I fear moths.")
+            self.assertIn("not removed yet", ctx.hooks["pre_llm_call"](session_id="s")["context"])
+        self.assertEqual(written.call_count, 3)
 
     def test_no_plugin_uses_a_name_it_never_defined(self):
         # A hook that raises makes Hermes refuse the tool, so a missing import breaks memory.
