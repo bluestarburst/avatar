@@ -10,10 +10,17 @@ are in [docs/testing-strategy.md](docs/testing-strategy.md).
   `assistant-companion`, and it cannot be removed. Desktop, mobile and web show the
   same conversation. A desktop runs the Hermes work; phones and browsers are
   controllers.
-- There are six built-in profiles, defined in
+- There are four built-in profiles, defined in
   `apps/desktop/src/settings/defaultProfileTemplates.ts`: **Avatar**
   (protected), **Research** (`researcher`), **Builder** (`builder`) and
-  **Orchestrator** (`orchestrator`), plus **Curiosity** and **Personality**.
+  **Orchestrator** (`orchestrator`).
+- **Optional extras.** The desktop character, **Personality** and **Curiosity**
+  are off for new users and live in Settings → Character. The two background
+  profiles are created only when the user first turns one on
+  (`setBackgroundExtra`). While the character is off, Hermes does not offer
+  `avatar_motion` and no tool steps are sent to the avatar; while both
+  background extras are off, it does not offer `avatar_mind_read` and chats get
+  no mood or journal context (`runtime/avatar-extras.json`, `avatar-mode.json`).
 - Layout: `packages/core` (conversation protocol, replicated history, device
   enrollment, presentation), `packages/adapters` (Hermes adapter contracts),
   `packages/ui` and `packages/beautiful-ui` (shared UI). Apps: `apps/desktop`
@@ -86,11 +93,17 @@ and updater registration. Official release builds require the production identit
   `replica_store.rs`, `writerDeviceId` in TypeScript). Roster, access and display
   always use the device. Desktops moved by an older version keep the
   installation that holds their id (`openrtc_installation.rs`).
-- **Revocation.** A desktop signs `roster_revoke` for a device it unpaired
-  when it syncs the roster. `avatar devices revoke` also signs one at once,
-  including for a roster device this desktop never paired, such as an id a
-  device used before it kept one permanent id. The cuts keep every entry this
-  desktop already accepted from that device's logs.
+- **Revocation.** Access is one decision for the whole account. A desktop signs
+  `roster_revoke` for a device it unpaired when it syncs the roster.
+  `avatar devices revoke` also signs one at once, including for a roster device
+  this desktop never paired, such as an id a device used before it kept one
+  permanent id. The cuts keep every entry this desktop already accepted from
+  that device's logs. "Allow access again" and `avatar devices restore` sign
+  `roster_restore`, which lifts the revocation on every device. The newest
+  decision wins in any delivery order, and a device cannot restore itself. Every
+  desktop keeps its pairing row in step with the decision, so Devices shows a
+  device revoked elsewhere as revoked. Enrollment refuses a revoked device with
+  the reason, which the phone shows, and never restores it.
 - **Logs.** Each origin device writes its own append-only chain per stream.
   Every entry is signed, carries its origin sequence number and the digest of
   the previous entry, and is verified before it is stored. Storage and access
@@ -107,7 +120,9 @@ and updater registration. Official release builds require the production identit
   key would block every request between them.
   Settings → Devices → Remove forgets an offline device on the current device only:
   it deletes the local pairing and hides the device until it is online again,
-  then it enrolls again with no user steps. Assistant never deletes OpenRTC
+  then it enrolls again with no user steps, unless its access was revoked.
+  A phone with no enrolled computer enrolls with its chosen one, or with the
+  first computer OpenRTC shows when nothing is chosen. Assistant never deletes OpenRTC
   devices; a deleted OpenRTC projection hides the device from peers.
   Unknown entry kinds are stored and skipped, so one origin's chain never stalls
   on a feature this build does not know.
@@ -419,8 +434,9 @@ To retire or rename a profile:
   largest `maxContextTokens`.
 - **First-run onboarding.** On a new desktop install the main chat canvas shows
   a multi-step walkthrough (`OnboardingWalkthrough`) instead of history:
-  Hermes/runtime install, local or cloud models, profile/config/VRAM defaults,
-  optional sign-in, voice, and optional Developer API. The account step embeds
+  Hermes/runtime install, one recommended local setup or an online service,
+  profile/config/VRAM defaults, optional sign-in, and voice. The copy avoids
+  jargon; models, engines and windows are under Technical details. The account step embeds
   the same sign-in form as Settings when Firebase is configured for the build.
   Local-only builds show that sign-in is unavailable. Completion is stored in
   `assistant.desktop.onboarding.v1` (local prefs only). Computer & runtimes can
@@ -431,17 +447,18 @@ To retire or rename a profile:
   empty-state through `packages/ui` (`avatarSettingsCatalog`,
   `useReplicatedTranscript`) and `packages/beautiful-ui`
   (`AssistantChatStage`, `WelcomeConversation`). Host-only sections (Computer &
-  runtimes, Overlay, Developer API) are catalog-filtered out on controllers.
+  runtimes, AI providers, Character, Permissions, Communications, Developer API) are catalog-filtered out on controllers.
   Mobile remains OpenRTC `deviceRole: "client"` — no Hermes gateway or local LLM
   host. Optional on-device tiny models stay under Profiles & models on the phone.
   `ControllerSurface` in `@assistant/core/browser` is the narrow port for
   enrollment/chat readiness; mesh host and client implementations stay separate.
 - **Desktop settings.** One settings shell (`DesktopSettingsPage`) assembled from
   the shared catalog: Appearance, Voice (device selector when multiple desktops;
-  speech engine lives here), Profiles & models (profiles, model configs, and
-  cloud providers), Computer & runtimes (device selector, engine cards, VRAM,
-  installations, optional OpenCode and enrolled inference hosting), Overlay
-  (opt-in avatar window/VRM), Devices, Accounts, Developer API, and Updates.
+  speech engine lives here), AI providers (engines and online services),
+  Profiles & models (profiles and model configs), Computer & runtimes (device
+  selector, VRAM, installations, optional OpenCode and enrolled inference
+  hosting), Character (optional extras and VRM), Permissions (approval mode and
+  the project folder; an approval card links here), Communications (Discord), Devices, Accounts, Developer API, and Updates.
   Devices and Accounts are settings sections, not separate top-level chrome.
   Mobile/web `ClientSettings` uses the same section ids with controller content
   (client voice, remote host updates).
@@ -459,7 +476,7 @@ To retire or rename a profile:
   opens without waiting for OpenRTC.
 - **Controller onboarding.** Phone/web first-run is a short checklist (enrolled
   host, voice prefs) stored in `assistant.mobile.onboarding.v1`. It never runs
-  Hermes install, local model auto-setup, Overlay, or Developer API — those stay
+  Hermes install, local model auto-setup, Character, or Developer API — those stay
   on the desktop host walkthrough.
 - **iOS calling keys.** xcodegen writes the app's Info.plist from the generated
   `project.yml`, so both iOS prepare scripts apply `patchIosCallInfo`
@@ -468,13 +485,33 @@ To retire or rename a profile:
   Simulator has no in-call UI host, so CallKit ends outgoing calls there.
   The production archive and device debug build both install the Tao scene
   manifest and main.mm workaround before XcodeGen for iOS 27.
-- **Local engine cards.** Settings → Computer & runtimes shows one collapsible card
-  per engine for the selected device (`settings/LocalEngineCards.tsx`): name,
-  version, state, endpoint health and Install or Update in the header; the
-  body groups models by publisher (from the Hugging Face organization, else
-  the engine's own library), each row with a context-range badge, a variant
-  selector with size and memory, a status pill and one action (Download,
-  Remove, Pause, Resume or Retry). The Ollama card is built from the device's
+- **AI providers.** Settings → AI providers opens with one statement of what
+  answers chats (`ProviderStatement`), read from the Default config and the
+  engine's state; setup is offered there. Below it are two shelves of tiles:
+  engines on the selected computer (`settings/LocalEngineCards.tsx`), then
+  online services (`settings/OnlineProviders.tsx`). A tile shows only a mark and
+  a name, and lights up when the provider is ready; its description and state
+  appear on hover or focus and are in its accessible name. A tile opens the
+  provider's page (`settings/ProviderPages.tsx`); the two are one mounted
+  component, so downloads keep reporting while the shelf shows. A page starts
+  with what a non-technical user needs. Everything else is under **Advanced**.
+- **Online services.** A service's page takes an API key or a sign-in, checks
+  that a model answers (`validate`), and sets **Use in chats** on the Default
+  config (`setOnlineModelUse`): first, only when this computer can't, or not at
+  all. Connecting alone changes nothing unless Default is empty or first-run
+  setup asked for it. "First" also turns off the config's dynamic mode, which
+  would rank this computer's models ahead. `resolveModelRoute` never gives a
+  background profile an online model from Default; a profile that could run only
+  on one has its job paused. Keys are sealed to every signed-in device
+  (`sharedCloudProviders.ts`). Gemini and Cloudflare are named endpoints
+  (`ONLINE_ENDPOINT_CONNECTIONS` in `hermes_models.py`) because Hermes has no
+  built-in provider for them; the rest are Hermes' own.
+- **Local engine pages.** The basic page lists the recommended and installed
+  models with one action each (Download, Load, Remove, Pause, Resume or Retry)
+  and Install or Update in the header. Advanced has version, endpoint health,
+  launch settings and every model grouped by publisher (from the Hugging Face
+  organization, else the engine's own library) with a context-range badge and a
+  variant selector with size and memory. The Ollama card is built from the device's
   runtime snapshot plus `/api/show` details on this computer; Download runs
   the device's model setup and its progress events, Remove its model removal.
   The llama.cpp card uses `LlamacppEngineAdapter` over the device's
@@ -498,18 +535,18 @@ To retire or rename a profile:
   GPU → Qwen3.5 4B Q4_K_M; 16 GB GPU → Qwen3.8 27B UD-Q4_K_M with a 4B
   backup; 24 GB GPU or 32–36 GB unified → Qwen4 UD-IQ4_XS with Qwen3.8 and
   4B backups; 48 GB and up → Qwen4 UD-Q4_K_XL at 256K with the same backups.
-  Auto set up on this computer in the desktop app serves the primary with
+  Automatic setup on this computer in the desktop app serves the primary with
   **Strata** on a Windows or Linux PC with an NVIDIA GPU: Qwen4 GSQ-RCO
   IQ3_XXS from 20 GB, Q4_K_S from 30 GB, both at 256K with four slots. Avatar
   llama.cpp serves the backups, every step on other hardware, and the whole
   plan when Strata cannot start (`startStrataPrimary`). Other computers keep
   Hermes built-in / Ollama. The card of the engine that runs the primary shows
   a **Default** badge. The Avatar llama.cpp card has editable launch settings per hardware tier (context, KV, draft), persisted
-  until the person resets them; Load and Auto set up apply
+  until the person resets them; Load and automatic setup apply
   `avatarServeFromDefault` over the curated serve request.
   Every default uses q8_0 KV and flash attention at 128K unless noted, and
   Qwen4 keeps its engram on the CPU with a two-token MTP draft (Auto). Local
-  engines expose **Auto set up** to download that ladder and enable Dynamic
+  engines expose **Set it up for me** to download that ladder and enable Dynamic
   routing; non-Qwen families stay manual or via Avatar chat self-modification.
 - **Strata, run by Avatar** (`strata_engine.rs`). Avatar downloads a pinned
   official Strata Control package, runs Strata's own installer for a catalog
@@ -544,13 +581,13 @@ To retire or rename a profile:
   99.9% multi-turn KV reuse (262–358 tok/s) at `--parallel 1` (multi-slot
   `--parallel > 1` lacks persistent per-slot KV caching in `strata-glimmer`
   0.1.91, and concurrent requests fail until a release has the `BYIELD` fix in
-  Niko1221/Strata#10917, so Auto set up does not pick it); other Strata
+  Niko1221/Strata#10917, so automatic setup does not pick it); other Strata
   models remain experimental (`docs/local-models.md`).
 - **Plug-and-play local engines (BYOE).** Users can connect any local or LAN
   OpenAI-compatible engine (`qwengine`, LM Studio, vLLM, SGLang, external
   Ollama, custom `llama.cpp`/`ik_llama.cpp`, MLX-LM, API-key-protected Strata,
-  or any custom `/v1` server) from Settings → Computer & runtimes → **Bring your
-  own engine** (`CustomLocalEnginesSection` in `LocalEngineCards.tsx`).
+  or any custom `/v1` server) from Settings → AI providers → **Add your
+  own** (`CustomLocalEngines` in `LocalEngineCards.tsx`).
   `local_engine_probe` inspects `/health`, `/v1/models`, `/props`, and
   `/api/tags` to discover models, context length, and vision support.
   `local_engine_register` persists nonsecret metadata in
@@ -694,8 +731,8 @@ To retire or rename a profile:
   closed. A turn of the main conversation waits up to 15 seconds for that
   catch-up, so they appear before the reply to the next question.
 - **Desktop avatar overlay.** Avatar mode (`avatar-mode.json`, default off) turns
-  the native overlay on this computer. Settings → Desktop overlay
-  (`OverlaySettings.tsx`) mirrors tray controls: overlay enable, custom VRM
+  the native overlay on this computer. Settings → Character
+  (`OverlaySettings.tsx`) turns it on and mirrors tray controls: custom VRM
   upload, placement/nudge actions, and TTS auto-response. Uploaded VRM files are
   copied to `{app_data_dir}/avatar/models/<id>.vrm`; `avatar-picker.json`
   stores the id and `vrm_enabled` (not absolute paths). The avatar webview loads
@@ -888,7 +925,7 @@ To retire or rename a profile:
   end it. When Avatar changes this plugin it asks a running gateway to reload
   the profile's plugins (`reload_running_gateway`), which reads them only once.
   It injects no input.
-- **Background profiles.** Curiosity and Personality start disabled. Each
+- **Background profiles.** Curiosity and Personality are optional extras. Each
   template selects one desktop, an interval and a quiet period. Hermes cron
   runs a preflight script that checks Avatar activity, including projected
   runs, streaming replies, voice, approvals and local interaction. Missing

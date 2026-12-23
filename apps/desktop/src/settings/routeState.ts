@@ -31,6 +31,11 @@ export function currentRoute(profileId: string): { key: string; sinceMs: number 
   return routes.get(profileId);
 }
 
+/** The user changed which models chats use: the next message picks again without waiting. */
+export function forgetRoutes(): void {
+  routes.clear();
+}
+
 /** The profile now runs `entry`; its dwell clock restarts only when the entry changes. */
 export function recordRoute(profileId: string, entry: ModelConfigEntry, nowMs = Date.now()): void {
   const key = routeKey(entry);

@@ -120,6 +120,7 @@ export type ReplicatedEvent =
   | MessageRemovedEvent
   | RosterAddEvent
   | RosterRevokeEvent
+  | RosterRestoreEvent
   | RosterRenameEvent
   | WriterRetiredEvent
   | ProfileTemplatePutEvent
@@ -339,6 +340,15 @@ export interface RosterRevokeEvent {
   cuts: LogCut[];
   /** `device_replaced` is read from older history and never written. */
   reason: "user_revoked" | "equivocation" | "lost_device" | "device_replaced";
+}
+
+/**
+ * Account stream. The user allowed a revoked device again: revocations with an
+ * earlier clock no longer count. A device cannot restore itself.
+ */
+export interface RosterRestoreEvent {
+  kind: "roster_restore";
+  deviceId: DeviceId;
 }
 
 /** The last accepted entry of one stream. */

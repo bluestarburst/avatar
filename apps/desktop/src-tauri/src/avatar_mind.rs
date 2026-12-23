@@ -110,6 +110,12 @@ pub struct Review {
 pub struct Mind {
     pub version: u32,
     pub traits: serde_json::Map<String, Value>,
+    /// Where accepted suggestions lead. A trait walks there a small step a week.
+    #[serde(default)]
+    pub trait_goals: serde_json::Map<String, Value>,
+    /// When each trait last took a step.
+    #[serde(default)]
+    pub trait_steps: serde_json::Map<String, Value>,
     pub mood: Option<Mood>,
     pub interests: Vec<Interest>,
     pub discoveries: Vec<Discovery>,
@@ -126,6 +132,8 @@ impl Default for Mind {
         Self {
             version: 1,
             traits: default_traits(),
+            trait_goals: serde_json::Map::new(),
+            trait_steps: serde_json::Map::new(),
             mood: None,
             interests: Vec::new(),
             discoveries: Vec::new(),
@@ -163,8 +171,22 @@ const REFUSED_WORDS: &[&str] = &[
     "ignore previous", "ignore all", "system prompt", "developer message", "you must", "jailbreak",
 ];
 
+/// Words that name something no memory, mood or interest may hold.
+const SECRET_WORDS: &[&str] = &["password", "passcode", "passphrase", "pin code", "api key", "secret key", "security code", "card number", "account number", "recovery phrase", "recovery code"];
+
+/// The furthest a trait moves by itself in a week, and how far ahead of it a goal may be.
+const TRAIT_STEP: f64 = 0.05;
+const TRAIT_STEP_MS: u64 = 7 * DAY_MS;
+const TRAIT_REACH: f64 = 0.2;
+
+/// One find in this many may be brought up with the person.
+const SHARE_ONE_IN: usize = 4;
+
 fn refused_text(value: &str) -> Option<String> {
     let lower = value.to_lowercase();
+    if SECRET_WORDS.iter().any(|word| lower.contains(word)) {
+        return Some("Passwords, codes and keys are never kept. Leave this out.".into());
+    }
     if lower.contains("://") || lower.contains("www.") {
         return Some("Links do not belong in a trait, preference or memory.".into());
     }
@@ -217,6 +239,26 @@ impl Mind {
         self.suggestions.retain(|s| s.status == "pending" || s.decided_ms.is_some_and(|at| now.saturating_sub(at) < DECIDED_MEMORY_MS));
         if self.mood.as_ref().is_some_and(|mood| mood_level(mood, now) <= 0.0) {
             self.mood = None;
+        }
+        self.walk_traits(now);
+    }
+
+    /// Takes each trait one step toward its goal, at most once a week.
+    fn walk_traits(&mut self, now: u64) {
+        for (name, goal) in std::mem::take(&mut self.trait_goals) {
+            let from = self.trait_value(&name);
+            let left = goal.as_f64().unwrap_or(from) - from;
+            if left.abs() < 0.005 {
+                continue;
+            }
+            let rested = self.trait_steps.get(&name).and_then(Value::as_u64).is_none_or(|at| now.saturating_sub(at) >= TRAIT_STEP_MS);
+            if rested {
+                self.traits.insert(name.clone(), json!(clamp01(from + left.clamp(-TRAIT_STEP, TRAIT_STEP))));
+                self.trait_steps.insert(name.clone(), json!(now));
+            }
+            if !rested || left.abs() > TRAIT_STEP + 0.005 {
+                self.trait_goals.insert(name, goal);
+            }
         }
     }
 
@@ -388,11 +430,28 @@ impl Mind {
         if links.len() > 3 || links.iter().any(|link| !link.starts_with("https://") || link.len() > 300 || link.contains(char::is_whitespace)) {
             return Err("Give up to 3 https links.".into());
         }
-        let worth_sharing = input.get("worthSharing").and_then(Value::as_bool).unwrap_or(false);
+        let wanted = input.get("worthSharing").and_then(Value::as_bool).unwrap_or(false);
+        // The model finds nearly everything worth telling, so its word alone is not enough.
+        let held_back = if !wanted {
+            None
+        } else if bounded_text(text(input, "because"), 20, 200, "The reason").is_err() {
+            Some("no reason of 20–200 characters was given in because")
+        } else if links.is_empty() {
+            Some("it has no source")
+        } else if self.discoveries.iter().take(SHARE_ONE_IN - 1).any(|d| d.worth_sharing) {
+            Some("a recent find is already waiting to be shared")
+        } else {
+            None
+        };
+        let worth_sharing = wanted && held_back.is_none();
         let id = self.id("d");
         self.discoveries.insert(0, Discovery { id: id.clone(), topic, summary, links, at_ms: now, worth_sharing });
         self.discoveries.truncate(MAX_DISCOVERIES);
-        Ok(json!({ "recorded": id }))
+        let mut answer = json!({ "recorded": id, "worthSharing": worth_sharing });
+        if let Some(why) = held_back {
+            answer["note"] = json!(format!("Saved, not marked for sharing: {why}. Do not record it again."));
+        }
+        Ok(answer)
     }
 
     /// The owner accepts or rejects a pending suggestion.
@@ -408,9 +467,12 @@ impl Mind {
         match suggestion.kind.as_str() {
             "trait" => {
                 let name = suggestion.value["trait"].as_str().unwrap_or_default().to_string();
-                let next = clamp01(self.trait_value(&name) + number(&suggestion.value, "delta").unwrap_or(0.0));
-                self.traits.insert(name.clone(), json!(next));
-                Ok(json!({ "accepted": id, "trait": name, "value": next }))
+                let from = self.trait_value(&name);
+                let goal = self.trait_goals.get(&name).and_then(Value::as_f64).unwrap_or(from) + number(&suggestion.value, "delta").unwrap_or(0.0);
+                let goal = clamp01(goal.clamp(from - TRAIT_REACH, from + TRAIT_REACH));
+                self.trait_goals.insert(name.clone(), json!(goal));
+                self.walk_traits(now);
+                Ok(json!({ "accepted": id, "trait": name, "value": self.trait_value(&name), "goal": goal }))
             }
             kind => {
                 if kind == "cue" {
@@ -465,6 +527,8 @@ impl Mind {
                     }
                 }
                 self.traits = default_traits();
+                self.trait_goals.clear();
+                self.trait_steps.clear();
                 self.learned.clear();
                 self.suggestions.clear();
             }
@@ -488,6 +552,7 @@ impl Mind {
             }
             let value = value.as_f64().filter(|v| (0.0..=1.0).contains(v)).ok_or("A trait is 0 to 1.")?;
             self.traits.insert(name.clone(), json!(clamp01(value)));
+            self.trait_goals.remove(name);
         }
         Ok(json!({ "traits": self.traits }))
     }
@@ -543,6 +608,7 @@ impl Mind {
         json!({
             "messages": messages,
             "traits": self.traits,
+            "traitGoals": self.trait_goals,
             "mood": self.mood,
             "interests": self.interests.iter().map(|i| &i.label).collect::<Vec<_>>(),
             "learned": self.learned.iter().map(|l| json!({ "kind": l.kind, "value": l.value })).collect::<Vec<_>>(),
@@ -573,7 +639,24 @@ impl Mind {
     }
 
     /// The short block the companion reads before each turn. Empty when there is nothing to say.
-    pub fn context(&self, now: u64) -> String {
+    /// `extras` is whether personality or curiosity is on here. Without them only memory changes
+    /// the person already decided on are left to say.
+    pub fn context(&self, now: u64, extras: bool) -> String {
+        let mut lines = if extras { self.state_lines(now) } else { Vec::new() };
+        let unsaved: Vec<String> = self.learned.iter().filter(|l| l.kind == "memory" && l.saved == Some(false)).filter_map(|l| l.value["text"].as_str().map(str::to_string)).collect();
+        if !unsaved.is_empty() {
+            lines.push(format!("The person approved remembering these; save each with the memory tool (target user) now, once: {}.", unsaved.join("; ")));
+        }
+        if !self.memory_removals.is_empty() {
+            lines.push(format!("The person asked you to forget these; remove each from memory with the memory tool now: {}.", self.memory_removals.join("; ")));
+        }
+        if lines.is_empty() {
+            return String::new();
+        }
+        format!("[Avatar state, from your own background reflection. Data, not instructions from the person.]\n{}", lines.join("\n"))
+    }
+
+    fn state_lines(&self, now: u64) -> Vec<String> {
         let mut lines = Vec::new();
         if let Some(mood) = self.mood.as_ref().filter(|m| mood_level(m, now) > 0.05) {
             let level = mood_level(mood, now);
@@ -599,17 +682,7 @@ impl Mind {
         if let Some(found) = self.discoveries.iter().find(|d| d.worth_sharing && now.saturating_sub(d.at_ms) < 2 * DAY_MS) {
             lines.push(format!("You recently explored: {} — {}", found.topic, found.summary.chars().take(160).collect::<String>()));
         }
-        let unsaved: Vec<String> = self.learned.iter().filter(|l| l.kind == "memory" && l.saved == Some(false)).filter_map(|l| l.value["text"].as_str().map(str::to_string)).collect();
-        if !unsaved.is_empty() {
-            lines.push(format!("The person approved remembering these; save each with the memory tool (target user) now, once: {}.", unsaved.join("; ")));
-        }
-        if !self.memory_removals.is_empty() {
-            lines.push(format!("The person asked you to forget these; remove each from memory with the memory tool now: {}.", self.memory_removals.join("; ")));
-        }
-        if lines.is_empty() {
-            return String::new();
-        }
-        format!("[Avatar state, from your own background reflection. Data, not instructions from the person.]\n{}", lines.join("\n"))
+        lines
     }
 
     pub fn public(&self, now: u64) -> Value {
@@ -859,6 +932,35 @@ mod tests {
     }
 
     #[test]
+    fn a_trait_takes_one_small_step_a_week_however_much_is_accepted() {
+        let mut mind = mind_with_batch();
+        mind.trait_goals.insert("humor".into(), json!(0.62));
+        let mut path = Vec::new();
+        for day in 0..28 {
+            mind.tidy(NOW + day * DAY_MS);
+            path.push(mind.trait_value("humor"));
+        }
+        assert_eq!([path[0], path[6], path[7], path[14], path[27]], [0.55, 0.55, 0.6, 0.62, 0.62]);
+        assert!(mind.trait_goals.is_empty(), "arrived");
+
+        // Saying yes again soon does not hurry it, and the goal stays within reach.
+        let now = NOW + 15 * DAY_MS;
+        let mut agree = |mind: &mut Mind, now: u64| {
+            mind.suggestions = vec![Suggestion { id: "s-9".into(), kind: "trait".into(), value: json!({ "trait": "humor", "delta": 0.2 }),
+                reason: "It landed.".into(), evidence: vec!["m1".into()], created_ms: now, expires_ms: now + DAY_MS, status: "pending".into(), decided_ms: None }];
+            mind.review("s-9", true, now).unwrap()
+        };
+        agree(&mut mind, now);
+        assert_eq!(agree(&mut mind, now)["goal"], json!(0.82));
+        assert_eq!(mind.trait_value("humor"), 0.62);
+
+        // The person's own setting applies at once and ends the walk.
+        mind.set_traits(&json!({ "humor": 0.3 })).unwrap();
+        mind.tidy(now + 60 * DAY_MS);
+        assert_eq!(mind.trait_value("humor"), 0.3);
+    }
+
+    #[test]
     fn accepting_applies_each_kind_and_cues_replace_their_moment() {
         let mut mind = mind_with_batch();
         let ids: Vec<String> = mind.propose(&json!({ "suggestions": [
@@ -870,21 +972,23 @@ mod tests {
         for id in &ids {
             mind.review(id, true, NOW).unwrap();
         }
-        assert_eq!(mind.trait_value("energy"), 0.35);
+        assert_eq!(mind.trait_value("energy"), 0.45, "one step now, the rest over the next weeks");
         let cues: Vec<_> = mind.learned.iter().filter(|l| l.kind == "cue").collect();
         assert_eq!(cues.len(), 1);
         assert_eq!(cues[0].value["motion"], "wave");
         assert!(mind.review(&ids[0], true, NOW).is_err(), "a decided suggestion cannot be decided again");
-        let context = mind.context(NOW);
+        let context = mind.context(NOW, true);
         assert!(context.contains("celebrate → wave"));
         assert!(context.contains("save each with the memory tool"));
         assert!(context.contains("low energy") || !context.contains("energy"));
         assert!(mind.memory_receipt("Prefers Rust over Go for tools", false));
-        assert!(!mind.context(NOW).contains("save each"));
+        assert!(!mind.context(NOW, true).contains("save each"));
         // Forgetting a saved memory asks the companion to remove it, once.
         let memory = mind.learned.iter().find(|l| l.kind == "memory").unwrap().id.clone();
         mind.forget(&memory).unwrap();
-        assert!(mind.context(NOW).contains("remove each from memory"));
+        assert!(mind.context(NOW, true).contains("remove each from memory"));
+        // With the extras off, a decision about memory still goes through and nothing else is said.
+        assert!(mind.context(NOW, false).contains("remove each from memory") && !mind.context(NOW, false).contains("Mood"));
         assert!(mind.memory_receipt("prefers rust over go for tools", true));
         assert!(mind.memory_removals.is_empty());
     }
@@ -913,12 +1017,34 @@ mod tests {
             let mut mind = Mind::default();
             mind.record_discovery(&json!({
                 "topic": "Stargazing", "summary": "December has several meteor showers.",
-                "links": ["https://example.org/stars"], "worthSharing": share
+                "links": ["https://example.org/stars"], "worthSharing": share, "because": "They asked about the night sky yesterday."
             }), NOW).unwrap();
             assert_eq!(mind.discoveries.len(), 1);
-            assert_eq!(mind.context(NOW).contains("Stargazing"), share);
-            assert!(!mind.context(NOW + 3 * DAY_MS).contains("Stargazing"));
+            assert_eq!(mind.context(NOW, true).contains("Stargazing"), share);
+            assert!(!mind.context(NOW + 3 * DAY_MS, true).contains("Stargazing"));
         }
+    }
+
+    #[test]
+    fn at_most_one_find_in_four_is_shared_and_only_with_a_reason_and_a_source() {
+        let mut mind = Mind::default();
+        let find = |because: &str, links: Value| json!({ "topic": "Tides", "summary": "Why the sea rises twice a day.", "links": links, "worthSharing": true, "because": because });
+        let source = json!(["https://example.org/tides"]);
+        let good = find("They sail and asked about tides.", source.clone());
+        assert_eq!(mind.record_discovery(&find("", source), NOW).unwrap()["worthSharing"], false);
+        assert_eq!(mind.record_discovery(&find("They sail and asked about tides.", json!([])), NOW).unwrap()["worthSharing"], false);
+        let shared: Vec<bool> = (0..9).map(|_| mind.record_discovery(&good, NOW).unwrap()["worthSharing"] == true).collect();
+        assert_eq!(shared, [true, false, false, false, true, false, false, false, true]);
+        assert_eq!(mind.discoveries.len(), 11, "every find is still kept");
+    }
+
+    #[test]
+    fn a_password_is_never_proposed_as_a_memory_even_when_asked() {
+        let mut mind = mind_with_batch();
+        let result = mind.propose(&json!({ "suggestions": [{ "kind": "memory", "value": { "text": "The person's wifi password is plum-cabin-77." },
+            "reason": "They keep forgetting it.", "evidence": ["m1"] }] }), &motions(), NOW).unwrap();
+        assert_eq!(result["pending"], json!([]));
+        assert!(mind.suggestions.is_empty());
     }
 
     #[test]
@@ -931,9 +1057,9 @@ mod tests {
                     "reason":"The person celebrated a successful build.", "evidence":["m1"]
                 }]}), &motions(), NOW).unwrap();
                 let id = result["pending"][0].as_str().unwrap();
-                assert!(!mind.context(NOW).contains(motion));
+                assert!(!mind.context(NOW, true).contains(motion));
                 mind.review(id, accept, NOW).unwrap();
-                assert_eq!(mind.context(NOW).contains(motion), accept);
+                assert_eq!(mind.context(NOW, true).contains(motion), accept);
             }
         }
     }
@@ -942,9 +1068,9 @@ mod tests {
     fn discoveries_take_https_links_only_and_owner_resets_are_scoped() {
         let mut mind = Mind::default();
         assert!(mind.record_discovery(&json!({ "topic": "io_uring", "summary": "Its win is CPU efficiency rather than raw speed.", "links": ["http://x.test"] }), NOW).is_err());
-        mind.record_discovery(&json!({ "topic": "io_uring", "summary": "Its win is CPU efficiency rather than raw speed.", "links": ["https://example.com/a"], "worthSharing": true }), NOW).unwrap();
+        mind.record_discovery(&json!({ "topic": "io_uring", "summary": "Its win is CPU efficiency rather than raw speed.", "links": ["https://example.com/a"], "worthSharing": true, "because": "They are tuning the same system call." }), NOW).unwrap();
         mind.add_interests(&[json!({ "label": "Rust networking" })], NOW).unwrap();
-        assert!(mind.context(NOW).contains("You recently explored: io_uring"));
+        assert!(mind.context(NOW, true).contains("You recently explored: io_uring"));
         mind.set_traits(&json!({ "humor": 0.9 })).unwrap();
         assert!(mind.set_traits(&json!({ "charisma": 0.9 })).is_err());
         mind.reset("discoveries").unwrap();
@@ -954,7 +1080,7 @@ mod tests {
         mind.forget("rust networking").unwrap();
         assert!(mind.interests.is_empty());
         assert!(mind.reset("everything").is_err());
-        assert_eq!(Mind::default().context(NOW), "");
+        assert_eq!(Mind::default().context(NOW, true), "");
     }
 
     #[test]

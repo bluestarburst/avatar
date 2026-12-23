@@ -447,6 +447,18 @@ fn enroll_self(conn: &mut Connection, key: &SigningKey, display_name: &str, now_
     let ws = workspace(conn)?;
     let workspace_id = ws.id.clone();
     let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // A build that did not know `roster_restore` stored it without applying it.
+    let restored = {
+        let mut statement = tx.prepare(
+            "SELECT DISTINCT json_extract(entry_json, '$.event.deviceId') FROM replica_entries
+             WHERE workspace_id = ?1 AND stream_id = ?2 AND json_extract(entry_json, '$.event.kind') = 'roster_restore'",
+        )?;
+        let rows = statement.query_map(params![workspace_id, ACCOUNT_STREAM], |row| row.get::<_, Option<String>>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for device in restored.into_iter().flatten() {
+        project_restored_access(&tx, &workspace_id, &device)?;
+    }
     let mut roster_devices = 0;
     if !ws.blocked {
         let mut writer = HostWriter::new(key, &workspace_id, &ws.writer_id);
@@ -1487,6 +1499,135 @@ fn apply_cuts(tx: &Transaction<'_>, ws: &str, log: &str, cuts: &Value) -> Result
     Ok(Ok(()))
 }
 
+/// Account decisions about access: every stored `roster_revoke`, `roster_restore`
+/// and `writer_retired`, with the device that signed it.
+fn access_entries(conn: &Connection, ws: &str) -> Result<Vec<(String, Value)>> {
+    let mut statement = conn.prepare(
+        "SELECT origin_id, entry_json FROM replica_entries WHERE workspace_id = ?1 AND stream_id = ?2
+           AND json_extract(entry_json, '$.event.kind') IN ('roster_revoke', 'roster_restore', 'writer_retired')
+         ORDER BY origin_id, origin_seq",
+    )?;
+    let rows = statement
+        .query_map(params![ws, ACCOUNT_STREAM], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter()
+        .map(|(origin, raw)| {
+            let entry = serde_json::from_str(&raw).map_err(|_| invalid("stored entry is malformed"))?;
+            Ok((device_of(&origin).to_owned(), entry))
+        })
+        .collect()
+}
+
+/// A clock after every earlier access decision about `device`, so the user's
+/// newest choice wins even when another computer's clock runs ahead.
+fn next_access_wall(conn: &Connection, ws: &str, device: &str, now_ms: u64) -> Result<u64> {
+    Ok(access_entries(conn, ws)?
+        .iter()
+        .filter(|(_, entry)| entry["event"]["deviceId"] == device)
+        .map(|(_, entry)| clock_of(entry).0.saturating_add(1))
+        .fold(now_ms, u64::max))
+}
+
+fn apply_revocation(tx: &Transaction<'_>, ws: &str, entry: &Value) -> Result<std::result::Result<(), &'static str>> {
+    let event = &entry["event"];
+    let device = event["deviceId"].as_str().unwrap_or_default();
+    tx.execute(
+        "UPDATE replica_roster SET revoked = 1 WHERE workspace_id = ?1 AND device_id = ?2",
+        params![ws, device],
+    )?;
+    // Remembered for a device whose key has not arrived yet. A device
+    // replacing itself keeps un-forked history relayable (`i64::MAX`),
+    // while user/lost revocations default unlisted streams to 0 and
+    // always tighten via `min`.
+    let default_cut = if event["reason"].as_str() == Some("device_replaced") { i64::MAX } else { 0 };
+    tx.execute(
+        "INSERT INTO replica_revocation_cuts VALUES (?1, ?2, '', ?3)
+         ON CONFLICT(workspace_id, device_id, stream_id)
+         DO UPDATE SET last_accepted_seq = min(last_accepted_seq, excluded.last_accepted_seq)",
+        params![ws, device, default_cut],
+    )?;
+    // The pairing here ends too, whichever computer the user revoked it on.
+    revoke_pairing(tx, device, clock_of(entry).0)?;
+    apply_cuts(tx, ws, device, &event["cuts"])
+}
+
+fn revoke_pairing(tx: &Transaction<'_>, device: &str, at_ms: u64) -> Result<()> {
+    let at = i64::try_from(at_ms).ok().and_then(chrono::DateTime::from_timestamp_millis).unwrap_or_else(chrono::Utc::now);
+    tx.execute(
+        "UPDATE paired_devices SET revoked_at = ?2 WHERE device_id = ?1 AND revoked_at IS NULL",
+        params![device, at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)],
+    )?;
+    Ok(())
+}
+
+fn restore_pairing(tx: &Transaction<'_>, device: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE paired_devices SET revoked_at = NULL, record_json = json_set(record_json, '$.revokedAt', NULL)
+         WHERE device_id = ?1 AND revoked_at IS NOT NULL",
+        params![device],
+    )?;
+    Ok(())
+}
+
+/// Access of a device that was allowed again at least once: the newest decision
+/// wins, computed from every stored one so delivery order does not matter.
+/// Returns false, changing nothing, for a device nobody ever allowed again.
+fn project_restored_access(tx: &Transaction<'_>, ws: &str, device: &str) -> Result<bool> {
+    let entries = access_entries(tx, ws)?;
+    let about = |entry: &Value, kind: &str| entry["event"]["kind"] == kind && entry["event"]["deviceId"] == device;
+    // A device cannot let itself back in.
+    let Some(restored) = entries
+        .iter()
+        .filter(|(signer, entry)| signer != device && about(entry, "roster_restore"))
+        .map(|(_, entry)| clock_of(entry))
+        .max()
+    else {
+        return Ok(false);
+    };
+    let was_revoked = roster_row(tx, ws, device)?.is_some_and(|row| row.revoked);
+    tx.execute(
+        &format!(
+            "DELETE FROM replica_revocation_cuts WHERE workspace_id = ?1
+               AND (device_id = ?2 OR substr(device_id, 1, length(?2) + 1) = ?2 || '{WRITER_SEPARATOR}')"
+        ),
+        params![ws, device],
+    )?;
+    tx.execute("UPDATE replica_roster SET revoked = 0 WHERE workspace_id = ?1 AND device_id = ?2", params![ws, device])?;
+    let mut revoked = false;
+    // Every entry here was validated when it was first applied.
+    for (signer, entry) in &entries {
+        let event = &entry["event"];
+        let writer = event["writerId"].as_str().unwrap_or_default();
+        if event["kind"] == "writer_retired" && signer == device && device_of(writer) == device {
+            let _ = apply_cuts(tx, ws, writer, &event["cuts"])?;
+        } else if about(entry, "roster_revoke") && clock_of(entry) > restored {
+            revoked = true;
+            let _ = apply_revocation(tx, ws, entry)?;
+        }
+    }
+    // Only a change in the account clears the pairing, so a revocation the user
+    // just made here, and that is not signed yet, stays.
+    if was_revoked && !revoked {
+        restore_pairing(tx, device)?;
+    }
+    Ok(true)
+}
+
+/// Recompute what these streams show after the accepted range of a log changed.
+fn rebuild_streams<'a>(tx: &Transaction<'_>, ws: &str, streams: impl Iterator<Item = &'a str>) -> Result<()> {
+    for stream in streams {
+        let Some(conversation) = stream.strip_prefix("thread:") else {
+            rebuild_settings_projections(tx, ws, stream)?;
+            continue;
+        };
+        if let Some((parent, _)) = conversation.split_once(":task:") {
+            rebuild_projection(tx, ws, parent)?;
+        }
+        rebuild_projection(tx, ws, conversation)?;
+    }
+    Ok(())
+}
+
 fn apply_event(
     tx: &Transaction<'_>,
     ws: &str,
@@ -1612,27 +1753,27 @@ fn apply_event(
             if device.is_empty() {
                 return Ok(Err("schema"));
             }
-            tx.execute(
-                "UPDATE replica_roster SET revoked = 1 WHERE workspace_id = ?1 AND device_id = ?2",
-                params![ws, device],
-            )?;
-            // Remembered for a device whose key has not arrived yet. A device
-            // replacing itself keeps un-forked history relayable (`i64::MAX`),
-            // while user/lost revocations default unlisted streams to 0 and
-            // always tighten via `min`.
-            let default_cut = if event["reason"].as_str() == Some("device_replaced") {
-                i64::MAX
-            } else {
-                0
-            };
-            tx.execute(
-                "INSERT INTO replica_revocation_cuts VALUES (?1, ?2, '', ?3)
-                 ON CONFLICT(workspace_id, device_id, stream_id)
-                 DO UPDATE SET last_accepted_seq = min(last_accepted_seq, excluded.last_accepted_seq)",
-                params![ws, device, default_cut],
-            )?;
-            if let Err(code) = apply_cuts(tx, ws, &device, &event["cuts"])? {
-                return Ok(Err(code));
+            if !project_restored_access(tx, ws, &device)? {
+                if let Err(code) = apply_revocation(tx, ws, entry)? {
+                    return Ok(Err(code));
+                }
+            }
+        }
+        "roster_restore" => {
+            let device = string("deviceId");
+            if device.is_empty() {
+                return Ok(Err("schema"));
+            }
+            if project_restored_access(tx, ws, &device)? {
+                let mut statement = tx.prepare(&format!(
+                    "SELECT DISTINCT stream_id FROM replica_streams WHERE workspace_id = ?1 AND stream_id != ?3
+                       AND (origin_id = ?2 OR substr(origin_id, 1, length(?2) + 1) = ?2 || '{WRITER_SEPARATOR}')",
+                ))?;
+                let streams = statement
+                    .query_map(params![ws, device, ACCOUNT_STREAM], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                drop(statement);
+                rebuild_streams(tx, ws, streams.iter().map(String::as_str))?;
             }
         }
         // A device retires only its own log, after its database was restored or
@@ -1645,17 +1786,8 @@ fn apply_event(
             if let Err(code) = apply_cuts(tx, ws, &writer, &event["cuts"])? {
                 return Ok(Err(code));
             }
-            for cut in event["cuts"].as_array().into_iter().flatten() {
-                let stream = cut["streamId"].as_str().unwrap_or_default();
-                let Some(conversation) = stream.strip_prefix("thread:") else {
-                    rebuild_settings_projections(tx, ws, stream)?;
-                    continue;
-                };
-                if let Some((parent, _)) = conversation.split_once(":task:") {
-                    rebuild_projection(tx, ws, parent)?;
-                }
-                rebuild_projection(tx, ws, conversation)?;
-            }
+            let cuts = event["cuts"].as_array().into_iter().flatten();
+            rebuild_streams(tx, ws, cuts.map(|cut| cut["streamId"].as_str().unwrap_or_default()))?;
         }
         "roster_rename" => {
             let device = string("deviceId");
@@ -2510,8 +2642,11 @@ fn sync_roster_in(tx: &Transaction<'_>, writer: &mut HostWriter<'_>, display_nam
         let known = roster_row(tx, &ws, &device)?;
         match (revoked.is_some(), known.as_ref().is_some_and(|row| row.revoked)) {
             (true, false) => push_revocation(tx, writer, &ws, &device, now_ms)?,
-            (false, _) => active += 1,
-            _ => {}
+            // The account revoked it. Only `restore_device` lets it back in, so
+            // the pairing says so rather than show a device that never syncs.
+            (false, true) => revoke_pairing(tx, &device, now_ms)?,
+            (false, false) => active += 1,
+            (true, true) => {}
         }
     }
     Ok(active)
@@ -2540,7 +2675,52 @@ fn push_revocation(tx: &Transaction<'_>, writer: &mut HostWriter<'_>, ws: &str, 
     drop(statement);
     writer.push(tx, ACCOUNT_STREAM, json!({
         "kind": "roster_revoke", "deviceId": device, "cuts": cuts, "reason": "user_revoked",
-    }), now_ms)
+    }), next_access_wall(tx, ws, device, now_ms)?)
+}
+
+/// Let a revoked device back in, on this computer and for the whole account.
+/// `expected_revoked_at` is the revocation the user confirmed: a later one is
+/// not undone by a stale dialog or a retry. Returns whether it has access.
+pub fn restore_device(
+    conn: &mut Connection,
+    key: &SigningKey,
+    marks: &BTreeMap<String, i64>,
+    device_id: &str,
+    expected_revoked_at: &str,
+    now_ms: u64,
+) -> Result<bool> {
+    let joined = status(conn)?.is_some();
+    if joined {
+        check_restore(conn, marks)?;
+    }
+    let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let pairing: Option<Option<String>> = tx
+        .query_row("SELECT revoked_at FROM paired_devices WHERE device_id = ?1", params![device_id], |row| row.get(0))
+        .optional()?;
+    match pairing {
+        Some(Some(revoked_at)) if revoked_at == expected_revoked_at => {}
+        // Already allowed, unless the account still says otherwise.
+        Some(None) => {
+            return Ok(!joined || !roster_row(&tx, &workspace(&tx)?.id, device_id)?.is_some_and(|row| row.revoked));
+        }
+        _ => return Ok(false),
+    }
+    if joined {
+        let ws = workspace(&tx)?;
+        let own = roster_row(&tx, &ws.id, &ws.local_device_id)?.ok_or(StoreError::Unauthorized)?;
+        if own.revoked || own.key != canonical_key(&public_jwk(key))? {
+            return Err(StoreError::Unauthorized);
+        }
+        if roster_row(&tx, &ws.id, device_id)?.is_some_and(|row| row.revoked) {
+            let wall = next_access_wall(&tx, &ws.id, device_id, now_ms)?;
+            let mut writer = HostWriter::new(key, &ws.id, &ws.writer_id);
+            writer.push(&tx, ACCOUNT_STREAM, json!({"kind": "roster_restore", "deviceId": device_id}), wall)?;
+            writer.flush(&mut tx)?;
+        }
+    }
+    restore_pairing(&tx, device_id)?;
+    tx.commit()?;
+    Ok(true)
 }
 
 /// Revoke a roster device this host never paired, such as an identity a
@@ -2912,6 +3092,9 @@ pub enum ReplicaRequest {
     /// Revoke a device in the account roster, paired here or not.
     #[serde(rename_all = "camelCase")]
     RevokeRosterDevice { device_id: String },
+    /// Allow a revoked device again, here and in the account roster.
+    #[serde(rename_all = "camelCase")]
+    RestoreDevice { device_id: String, expected_revoked_at: String },
     #[serde(rename_all = "camelCase")]
     Frontier { peer_device_id: String },
     #[serde(rename_all = "camelCase")]
@@ -3123,6 +3306,18 @@ pub fn execute(conn: &mut Connection, request: ReplicaRequest, context: &Request
             let revoked = revoke_roster_device(conn, key, &marks, &device_id, context.now_ms)?;
             raise_marks(conn, context, marks)?;
             Ok(json!({"revoked": revoked}))
+        }
+        ReplicaRequest::RestoreDevice { device_id, expected_revoked_at } => {
+            require_pairing_authority(context)?;
+            let key = signing_key(context)?;
+            // Before the first sign-in there is only the pairing to restore.
+            let joined = status(conn)?.is_some();
+            let marks = if joined { local_marks(conn, context)? } else { BTreeMap::new() };
+            let restored = restore_device(conn, key, &marks, &device_id, &expected_revoked_at, context.now_ms)?;
+            if joined {
+                raise_marks(conn, context, marks)?;
+            }
+            Ok(json!({"restored": restored}))
         }
         ReplicaRequest::Frontier { peer_device_id } => to_value(&frontier(conn, &peer_device_id)?),
         ReplicaRequest::Export { peer_device_id, stream_id, origin_device_id, from_seq, max_entries, max_bytes } => {

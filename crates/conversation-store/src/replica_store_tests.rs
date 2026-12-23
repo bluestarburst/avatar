@@ -866,6 +866,97 @@ fn revokes_a_roster_device_this_host_never_paired_and_keeps_its_history() {
 }
 
 #[test]
+fn allowing_a_revoked_device_again_restores_it_for_the_whole_account() {
+    let mut f = fixture();
+    offline_turn(&mut f.laptop, "trip", "before", "host", NOW + 20);
+    assert_eq!(pull(&f.laptop, &mut f.host), Vec::<&str>::new());
+    let revoked_at = "2026-11-04T00:00:00.000Z";
+    f.host.conn.execute("UPDATE paired_devices SET revoked_at = ?1 WHERE device_id = 'laptop'", params![revoked_at]).unwrap();
+    sync_roster(&mut f.host.conn, &f.host.key.clone(), &f.host.marks.clone(), "Host", NOW + 30).unwrap();
+    f.host.marks = authored_heads(&f.host.conn).unwrap();
+    assert_eq!(pull(&f.host, &mut f.phone), Vec::<&str>::new());
+    offline_turn(&mut f.laptop, "trip", "while-revoked", "host", NOW + 40);
+    assert_eq!(pull(&f.host, &mut f.laptop), ["unauthorized"]);
+
+    // Only the revocation the user confirmed is undone, and the clock may have gone back.
+    let mut restore = |device: &str, expected: &str| {
+        let result = restore_device(&mut f.host.conn, &f.host.key.clone(), &f.host.marks.clone(), device, expected, NOW).unwrap();
+        f.host.marks = authored_heads(&f.host.conn).unwrap();
+        result
+    };
+    assert!(!restore("laptop", "2026-11-03T00:00:00.000Z"));
+    assert!(!restore("unknown", revoked_at));
+    assert!(restore("laptop", revoked_at));
+    assert!(restore("laptop", revoked_at), "a repeated request changes nothing");
+    assert_eq!(pairing_revoked_at(&f.host, "laptop"), None);
+
+    // Every device takes it back, with what it wrote in the meantime.
+    assert_eq!(pull(&f.host, &mut f.phone), Vec::<&str>::new());
+    assert!(roster_ids(&f.phone).contains(&("laptop".to_owned(), false)));
+    assert_eq!(pull(&f.host, &mut f.laptop), Vec::<&str>::new());
+    assert_eq!(pull(&f.laptop, &mut f.host), Vec::<&str>::new());
+    assert_eq!(pull(&f.laptop, &mut f.phone), Vec::<&str>::new());
+    assert!(transcript(&f.phone.conn, "phone", "trip").unwrap().unwrap().to_string().contains("Offline prompt while-revoked"));
+    assert_eq!(digest(&f.phone, "trip"), digest(&f.host, "trip"));
+    assert_eq!(digest(&f.laptop, "trip"), digest(&f.host, "trip"));
+}
+
+#[test]
+fn the_newest_access_decision_wins_in_any_delivery_order() {
+    let mut f = fixture();
+    let decide = |device: &mut Device, kind: &str, at: u64| {
+        author_event(device, ACCOUNT_STREAM, match kind {
+            "revoke" => json!({"kind": "roster_revoke", "deviceId": "laptop", "cuts": [], "reason": "user_revoked"}),
+            _ => json!({"kind": "roster_restore", "deviceId": "laptop"}),
+        }, at);
+    };
+    let access = |device: &Device| roster_ids(device).contains(&("laptop".to_owned(), false));
+    decide(&mut f.host, "revoke", NOW + 30);
+    decide(&mut f.phone, "revoke", NOW + 35);
+    decide(&mut f.host, "restore", NOW + 40);
+    // The host learns of the older revocation last, the phone learns the restore last.
+    assert_eq!(pull(&f.phone, &mut f.host), Vec::<&str>::new());
+    assert_eq!(pull(&f.host, &mut f.phone), Vec::<&str>::new());
+    assert!(access(&f.host) && access(&f.phone));
+    // A newer revocation ends the access again, on the pairing of the other computer too.
+    decide(&mut f.phone, "revoke", NOW + 50);
+    assert_eq!(pull(&f.phone, &mut f.host), Vec::<&str>::new());
+    assert!(!access(&f.host) && !access(&f.phone));
+    assert!(pairing_revoked_at(&f.host, "laptop").is_some());
+    // A build that stored the restore without knowing it applies it when it opens.
+    decide(&mut f.host, "restore", NOW + 60);
+    f.host.conn.execute("UPDATE replica_roster SET revoked = 1 WHERE device_id = 'laptop'", []).unwrap();
+    enroll_self(&mut f.host.conn, &f.host.key.clone(), "Host", NOW + 70).unwrap();
+    assert!(access(&f.host));
+}
+
+#[test]
+fn a_revoked_device_cannot_let_itself_back_in() {
+    let mut f = fixture();
+    // Signed in advance with a late clock, while it still had access.
+    author_event(&mut f.laptop, ACCOUNT_STREAM, json!({"kind": "roster_restore", "deviceId": "laptop"}), NOW + 9_000);
+    assert_eq!(pull(&f.laptop, &mut f.host), Vec::<&str>::new());
+    assert_eq!(revoke_roster_device(&mut f.host.conn, &f.host.key.clone(), &f.host.marks.clone(), "laptop", NOW + 30), Ok(true));
+    f.host.marks = authored_heads(&f.host.conn).unwrap();
+    assert!(roster_ids(&f.host).contains(&("laptop".to_owned(), true)));
+    // Signing in again stores it as revoked, so Devices can offer to allow it.
+    f.host.conn.execute("DELETE FROM paired_devices WHERE device_id = 'laptop'", []).unwrap();
+    let record = json!({"deviceId": "laptop", "hostDeviceId": "host", "signingPublicKey": public_jwk(&f.laptop.key).to_string(),
+        "pairingEpoch": "epoch", "pairedAt": "2026-11-05T00:00:00.000Z", "revokedAt": null});
+    crate::pair_device(&mut f.host.conn, &record).unwrap();
+    assert!(pairing_revoked_at(&f.host, "laptop").is_some());
+    // An older build stored it as paired: opening history corrects the pairing, not the roster.
+    f.host.conn.execute("UPDATE paired_devices SET revoked_at = NULL WHERE device_id = 'laptop'", []).unwrap();
+    sync_roster(&mut f.host.conn, &f.host.key.clone(), &f.host.marks.clone(), "Host", NOW + 50).unwrap();
+    assert!(pairing_revoked_at(&f.host, "laptop").is_some());
+    assert!(roster_ids(&f.host).contains(&("laptop".to_owned(), true)));
+}
+
+fn pairing_revoked_at(device: &Device, peer: &str) -> Option<String> {
+    device.conn.query_row("SELECT revoked_at FROM paired_devices WHERE device_id = ?1", params![peer], |row| row.get(0)).unwrap()
+}
+
+#[test]
 fn turn_outbox_is_fenced_on_the_exact_stored_intent() {
     let mut f = fixture();
     let heads = spine_heads(&f.phone.conn, "trip").unwrap();

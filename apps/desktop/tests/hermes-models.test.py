@@ -211,6 +211,39 @@ class ModelContracts(unittest.TestCase):
         self.assertNotIn('assistant-cf-fixture', json.dumps(config))
         self.assertNotIn('assistant-gateway-fixture', json.dumps(config))
 
+    def test_every_online_service_with_a_key_connects_lists_models_and_disconnects(self):
+        from hermes_cli import models as native
+        from hermes_cli.runtime_provider import resolve_runtime_provider
+        from hermes_cli.web_server_profiles import _config_profile_scope
+        catalog = {'data': [{'id': 'models/gemini-3-pro'}, {'id': 'models/gemini-embedding-1'}, {'id': 'models/gemma-4'}]}
+        hosts = {'anthropic': 'api.anthropic.com', 'openai-api': 'api.openai.com', 'openrouter': 'openrouter.ai', 'xai': 'api.x.ai',
+                 'deepseek': 'api.deepseek.com', 'nvidia': 'integrate.api.nvidia.com', 'gemini': 'generativelanguage.googleapis.com'}
+        status = lambda: {row['id']: row for row in self.models.connection_status()}
+        with patch.object(native, '_get_json', return_value=catalog):
+            for key in hosts:
+                self.models.save_connection({'connectionId': key, 'apiKey': 'sk-or-v1-' + '0' * 60 if key == 'openrouter' else 'fixture-key'})
+            rows = status()
+        for key, host in hosts.items():
+            with self.subTest(key):
+                self.assertTrue(rows[key]['configured'], rows[key])
+                self.assertTrue(rows[key]['models'])
+                with _config_profile_scope('default'):
+                    self.assertIn(host, resolve_runtime_provider(requested=self.models.CONNECTIONS[key][0])['base_url'])
+        self.assertEqual(rows['gemini']['models'], ['gemini-flash-latest', 'gemini-3-pro'])
+        for key in hosts:
+            self.models.save_connection({'connectionId': key}, remove=True)
+        rows = status()
+        for key in hosts:
+            self.assertFalse(rows[key]['configured'], key)
+
+    def test_a_gemini_key_google_refuses_is_not_saved(self):
+        from urllib.error import HTTPError
+        from hermes_cli import models as native
+        with patch.object(native, '_get_json', side_effect=HTTPError('https://example.invalid', 400, 'Bad key', None, None)):
+            with self.assertRaisesRegex(ValueError, 'did not accept this key'):
+                self.models.save_connection({'connectionId': 'gemini', 'apiKey': 'wrong-key'})
+        self.assertFalse(next(row for row in self.models.connection_status() if row['id'] == 'gemini')['configured'])
+
     def test_cloudflare_refresh_projects_paginated_catalog_and_preserves_last_good_on_failure(self):
         from unittest.mock import patch
         from urllib.parse import parse_qs, urlparse

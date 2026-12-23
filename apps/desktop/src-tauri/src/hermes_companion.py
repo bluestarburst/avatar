@@ -80,11 +80,15 @@ SETTINGS_HISTORY_REMOVE_TOOL = 'avatar_history_remove'
 # tool, avatar_motion, plays a built-in or saved motion with `avatar motion
 # play`, so the conversation can act things out without a shell.
 SETTINGS_PLUGIN_SOURCE = r'''"""Avatar's read-only view of its own settings, for the conversation profile."""
+import contextvars
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
+from pathlib import Path
 
 TOOL = 'avatar_settings_read'
 TOOLSET = 'assistant_settings'
@@ -342,6 +346,27 @@ MIND_DESCRIPTION = (
 MIND_SCHEMA = {'name': MIND_TOOL, 'description': MIND_DESCRIPTION, 'parameters': {'type': 'object', 'properties': {}}}
 
 
+def _setting(path):
+    """A small state file Avatar keeps in one of the folders above this plugin; {} when absent."""
+    for folder in Path(__file__).resolve().parents:
+        if (folder / path).is_file():
+            try:
+                value = json.loads((folder / path).read_text(encoding='utf-8'))
+                return value if isinstance(value, dict) else {}
+            except (OSError, ValueError):
+                return {}
+    return {}
+
+
+# The character, personality and curiosity are optional. Without them the model never sees their tools.
+def character_on():
+    return _setting('avatar-mode.json').get('enabled') is True
+
+
+def mind_on():
+    return any(_setting('runtime/avatar-extras.json').get(name) is True for name in ('personality', 'curiosity'))
+
+
 def mind_handler(args=None, **kwargs):
     try:
         mind = _ctl('mind')
@@ -400,13 +425,93 @@ def history_remove_handler(args=None, **kwargs):
     return 'Deleted %d message%s from this chat. Reply in one short sentence.' % (len(ids), '' if len(ids) == 1 else 's')
 
 
-def pre_llm_call(**kwargs):
+def pre_llm_call(session_id='', **kwargs):
     """The companion's current state from background reflection, as data for this turn."""
+    owed = _unsaved.pop(session_id, None)
     try:
         context = _ctl('mind', 'context', timeout=4).get('context')
     except Exception:
+        context = None
+    context = '\n'.join(part for part in (context, owed) if isinstance(part, str) and part.strip())
+    return {'context': context} if context else None
+
+
+SECRET = re.compile(r'\b(?:pass(?:word|code|phrase)|pin(?: code| number)?|api key|secret key|security code|cvv|iban|'
+                    r'(?:card|account) number|recovery (?:code|phrase))\b[^.\n]{0,40}?(?:\bis\b|:|=)\s*\S', re.I)
+_warned = set()
+# A reply that says something was kept, and a message that says something about the person.
+CLAIM = re.compile(r"\b(?:noted|got it|remembered|won't forget|(?:i'll|i will) (?:remember|keep|bear|not forget)|"
+                   r"(?:saved|stored|added|filed|tucked) (?:that|it|this|those|them|away)|(?:to|in) (?:my )?memory)\b", re.I)
+PERSONAL = re.compile(r"\b(?:i|i'm|i've|i'd|my|mine|we|we're|our)\b", re.I)
+FORGET = re.compile(r"\b(?:forget|delete|remove|erase|(?:don't|do not) (?:keep|save|remember|store|note))\b", re.I)
+KEEP = ("List the lasting facts the person states about themselves, their people, things, habits, preferences or work in the message. "
+        "Dates and plans count: deadlines, birthdays, trips. Leave out passing moods and chatter, tasks and requests, text they are "
+        "quoting, and passwords, codes or keys. If they ask you not to keep it, list nothing. An empty list is a good answer.\n"
+        "For each: 'fact' is one short third-person note, such as 'Allergic to walnuts.' 'note' copies the known note that already "
+        "says it in any wording, or is empty. 'known' is true if the known notes tell all of it, and false if they leave out a part, "
+        "such as who comes along on a trip. 'Cousin Ada; trip to Peru' leaves out that Ada comes along.")
+KEEP_SCHEMA = {'type': 'object', 'required': ['facts'], 'properties': {'facts': {'type': 'array', 'items': {
+    'type': 'object', 'required': ['fact', 'note', 'known'],
+    'properties': {'fact': {'type': 'string'}, 'note': {'type': 'string'}, 'known': {'type': 'boolean'}}}}}}
+# A request to forget something saved, not "don't forget" or "delete that file", and a reply that says it is done.
+UNSAVE = re.compile(r"(?<!don't )(?<!not )(?<!never )(?<!always )(?<!i )\bforget\b(?! to\b)|"
+                    r"\b(?:delete|remove|erase)\b[^.?!\n]*\b(?:memory|memories|notes?|profile|remember|know|saved|about me)\b", re.I)
+GONE = re.compile(r"\b(?:done|forgot(?:ten)?|removed|deleted|erased|cleared|wiped|dropped|gone)\b", re.I)
+DROP = ("The person may be asking for something to be forgotten. List the notes that say it. If they ask for anything else, such as "
+        "deleting a file or a message, or not to forget something, list nothing. 'note' copies one numbered note's words exactly, "
+        "without its number. 'rest' is that note without what they want forgotten, using only words the note already has, or empty if "
+        "nothing else is left. Leave out notes about anything else. An empty list is a good answer.")
+DROP_SCHEMA = {'type': 'object', 'required': ['notes'], 'properties': {'notes': {'type': 'array', 'items': {
+    'type': 'object', 'required': ['note', 'rest'], 'properties': {'note': {'type': 'string'}, 'rest': {'type': 'string'}}}}}}
+_unsaved = {}
+_context = None
+_checking = threading.Lock()
+
+
+def _operations(args):
+    listed = args.get('operations')
+    return [op for op in listed if isinstance(op, dict)] if isinstance(listed, list) else [args]
+
+
+def _facts(entry):
+    return [part.strip() for part in re.split(r'(?<=[.!?])\s+|;\s+|\n+', entry) if part.strip()]
+
+
+def _entries(target):
+    from hermes_constants import get_hermes_home
+    path = Path(get_hermes_home()) / 'memories' / ('USER.md' if target == 'user' else 'MEMORY.md')
+    try:
+        return path.read_text(encoding='utf-8').split('\n§\n')
+    except OSError:
+        return []
+
+
+def pre_tool_call(tool_name='', args=None, session_id='', **kwargs):
+    """Forgetting one fact must not take its neighbours along, and memory never holds a secret."""
+    if tool_name != 'memory' or not isinstance(args, dict):
         return None
-    return {'context': context} if isinstance(context, str) and context.strip() else None
+    operations = _operations(args)
+    if any(op.get('action') in ('add', 'patch') and SECRET.search(str(op.get('content') or op.get('new_text') or '')) for op in operations):
+        return {'action': 'block', 'message': 'Nothing was saved: passwords, codes and keys do not belong in memory. '
+                'Say so kindly and suggest a password manager. Save any other facts without the secret.'}
+    # A batch that also writes is rewriting the entry on purpose.
+    if any(op.get('action') in ('add', 'patch') for op in operations):
+        return None
+    for op in operations:
+        named = str(op.get('old_text') or '').strip()
+        if op.get('action') != 'remove' or not named:
+            continue
+        held = [entry for entry in _entries(args.get('target')) if named in entry]
+        if len(held) != 1 or len(_facts(held[0])) < 2 or (session_id, held[0]) in _warned:
+            continue
+        _warned.add((session_id, held[0]))
+        rest = ' '.join(held[0].replace(named, '', 1).split())
+        whole = set(_facts(named)) <= set(_facts(held[0]))
+        patch = {'action': 'patch', 'old_text': held[0], 'content': rest if rest and whole else '<the entry without that fact>'}
+        return {'action': 'block', 'message': 'Not removed yet: remove deletes the whole entry, and it holds other facts too: '
+                + json.dumps(held[0], ensure_ascii=False) + ' To forget only what the person named, call memory again now with this operation: '
+                + json.dumps(patch, ensure_ascii=False) + ' If they want all of it gone, repeat this remove.'}
+    return None
 
 
 def post_tool_call(tool_name='', args=None, result='', **kwargs):
@@ -419,39 +524,148 @@ def post_tool_call(tool_name='', args=None, result='', **kwargs):
         return None
     if not isinstance(outcome, dict) or outcome.get('success') is not True or outcome.get('staged'):
         return None
-    operations = args.get('operations') if args.get('action') == 'batch' else [args]
-    for op in operations if isinstance(operations, list) else []:
-        if not isinstance(op, dict):
-            continue
-        action = op.get('action')
-        text = op.get('content') if action == 'add' else op.get('old_text') if action == 'remove' else None
-        if isinstance(text, str) and text.strip():
-            try:
-                _ctl('mind', 'memory-saved', text.strip()[:400], *(['--removed'] if action == 'remove' else []), timeout=4)
-            except Exception:
-                pass
+    for op in _operations(args):
+        action, old = op.get('action'), str(op.get('old_text') or '')
+        new = str(op.get('content') or op.get('new_text') or '')
+        saved = [new] if action == 'add' else []
+        removed = [old] if action == 'remove' else [f for f in _facts(old) if f not in _facts(new)] if action == 'patch' else []
+        for text, flag in [*((t, []) for t in saved), *((t, ['--removed']) for t in removed)]:
+            if text.strip():
+                try:
+                    _ctl('mind', 'memory-saved', text.strip()[:400], *flag, timeout=4)
+                except Exception:
+                    pass
     return None
 
 
+def _memory_calls(history):
+    """This turn's memory calls, as [(operations, succeeded)]."""
+    calls, results = [], {}
+    for message in reversed(history or []):
+        if message.get('role') == 'user':
+            break
+        if message.get('role') == 'tool':
+            results[message.get('tool_call_id')] = '"success": true' in str(message.get('content'))
+        for call in message.get('tool_calls') or []:
+            function = call.get('function') or {}
+            if function.get('name') == 'memory':
+                try:
+                    args = json.loads(function.get('arguments') or '{}')
+                except ValueError:
+                    args = {}
+                calls.append((_operations(args if isinstance(args, dict) else {}), results.get(call.get('id'), False)))
+    return calls
+
+
+def _write(**args):
+    from tools.memory_tool import load_on_disk_store, memory_tool
+    result = memory_tool(store=load_on_disk_store(), **args)
+    outcome = json.loads(result)
+    if outcome.get('success') is not True:
+        raise RuntimeError(_text(outcome.get('error') or outcome.get('message') or 'memory refused it', 200))
+    post_tool_call('memory', args, outcome)
+
+
+def post_llm_call(session_id='', user_message='', assistant_response='', conversation_history=None, platform='', **kwargs):
+    """Make "Noted" true: a small model sometimes says it without calling memory, or saves only part of a message."""
+    said, reply = (str(text).replace('\u2019', "'") if isinstance(text, str) else '' for text in (user_message, assistant_response))
+    if platform == 'cron' or not 0 < len(said) <= 4000:
+        return None
+    calls = _memory_calls(conversation_history)
+    worked = any(succeeded for _, succeeded in calls)
+    if FORGET.search(said):
+        check, wanted = _drop_claimed, UNSAVE.search(said) and GONE.search(reply) and not worked
+    else:
+        added = any(succeeded and op.get('action') == 'add' for ops, succeeded in calls for op in ops)
+        check, wanted = _save_missing, PERSONAL.search(said) and (added if calls else CLAIM.search(reply))
+    if not wanted:
+        return None
+    if platform == 'cli':
+        # A one-shot command ends with its reply. Hermes tries twice and drops a hook after 30 seconds.
+        _check(check, session_id, said, 12)
+    else:
+        threading.Thread(target=contextvars.copy_context().run, args=(_check, check, session_id, said),
+                         name='avatar-memory-check', daemon=True).start()
+    return None
+
+
+def _check(work, session_id, said, timeout=60):
+    with _checking:
+        work(session_id, said, timeout)
+
+
+def _drop_claimed(session_id, said, timeout):
+    """Forget what the companion said it removed, and only that, or have it own up."""
+    try:
+        held = [(target, entry) for target in ('user', 'memory') for entry in _entries(target)]
+        parts = [part for _, entry in held for part in _facts(entry)]
+        if not parts:
+            return
+        answer = _context.llm.complete_structured(instructions=DROP, json_schema=DROP_SCHEMA, schema_name='notes', temperature=0,
+            input=[{'type': 'text', 'text': 'Notes:\n' + '\n'.join(f'{i + 1}. {part}' for i, part in enumerate(parts)) + '\n\nTheir request:\n' + said}],
+            max_tokens=2000, timeout=timeout, purpose='forget what the companion said it removed').parsed
+        if not isinstance(answer, dict) or not isinstance(answer.get('notes'), list):
+            raise RuntimeError('the notes could not be read')
+        words = lambda text: set(re.findall(r'\w+', text.lower()))
+        drop = {item['note'].strip(): ' '.join(item['rest'].split()) for item in answer['notes']}
+        # A model's copy that matches no note, or a rest that says something new, changes nothing.
+        if any(note not in parts or not words(rest) <= words(note) or rest == note for note, rest in drop.items()):
+            raise RuntimeError('the note to remove was not clear')
+        for target, entry in held:
+            left = entry
+            for note, rest in drop.items():
+                if note in _facts(entry):
+                    left = left.replace(note, rest, 1)
+            left = re.sub(r'\s*\n\s*', '\n', re.sub(r'[ \t]+', ' ', re.sub(r'(?<=[.;!?\n])[ \t]*;', '', left))).strip(' ;\n')
+            if left != entry.strip():
+                _write(target=target, old_text=entry, **({'action': 'patch', 'content': left} if words(left) else {'action': 'remove'}))
+    except Exception as error:
+        _unsaved[session_id] = ('You told the person something was forgotten, but it may still be in memory: ' + _text(error, 200)
+                                + '. Their message was: ' + json.dumps(_text(said, 400), ensure_ascii=False)
+                                + ' Remove it with memory now, or tell them it is not removed yet.')
+
+
+def _save_missing(session_id, said, timeout):
+    """Save the lasting facts of a message that memory does not hold yet, or have the companion own up."""
+    try:
+        answer = _context.llm.complete_structured(instructions=KEEP, json_schema=KEEP_SCHEMA, schema_name='facts', temperature=0,
+            input=[{'type': 'text', 'text': 'Known notes:\n' + '\n'.join(_entries('user') + _entries('memory')) + '\n\nMessage:\n' + said}],
+            max_tokens=2000, timeout=timeout, purpose='keep what the companion said it noted').parsed
+        if not isinstance(answer, dict) or not isinstance(answer.get('facts'), list):
+            raise RuntimeError('the facts could not be read')
+        facts = [' '.join(item['fact'].split()) for item in answer['facts'] if item['known'] is False and item['fact'].strip()]
+        facts = [fact for fact in facts if len(fact) <= 200 and not SECRET.search(fact)][:8]
+        if facts:
+            _write(action='add', target='user', content=' '.join(facts))
+    except Exception as error:
+        _unsaved[session_id] = ('You told the person you had noted something, but it was not saved: ' + _text(error, 200)
+                                + '. Their message was: ' + json.dumps(_text(said, 400), ensure_ascii=False)
+                                + ' Save its lasting facts with memory now, or tell them it was not saved.')
+
+
 def register(ctx):
+    global _context
+    _context = ctx
     ctx.register_tool(name=TOOL, toolset=TOOLSET, schema=SCHEMA, handler=handler,
                       description=DESCRIPTION)
-    ctx.register_tool(name=MOTION_TOOL, toolset=TOOLSET, schema=MOTION_SCHEMA, handler=motion_handler,
+    ctx.register_tool(name=MOTION_TOOL, toolset=TOOLSET, schema=MOTION_SCHEMA, handler=motion_handler, check_fn=character_on,
                       description=MOTION_DESCRIPTION)
-    ctx.register_tool(name=MIND_TOOL, toolset=TOOLSET, schema=MIND_SCHEMA, handler=mind_handler,
+    ctx.register_tool(name=MIND_TOOL, toolset=TOOLSET, schema=MIND_SCHEMA, handler=mind_handler, check_fn=mind_on,
                       description=MIND_DESCRIPTION)
     ctx.register_tool(name=HISTORY_READ_TOOL, toolset=TOOLSET, schema=HISTORY_READ_SCHEMA, handler=history_read_handler,
                       description=HISTORY_READ_DESCRIPTION)
     ctx.register_tool(name=HISTORY_REMOVE_TOOL, toolset=TOOLSET, schema=HISTORY_REMOVE_SCHEMA, handler=history_remove_handler,
                       description=HISTORY_REMOVE_DESCRIPTION)
     ctx.register_hook('pre_llm_call', pre_llm_call)
+    ctx.register_hook('pre_tool_call', pre_tool_call)
     ctx.register_hook('post_tool_call', post_tool_call)
+    ctx.register_hook('post_llm_call', post_llm_call)
 '''
-SETTINGS_PLUGIN_MANIFEST = {'name': SETTINGS_PLUGIN, 'version': '1.3.0',
+SETTINGS_PLUGIN_MANIFEST = {'name': SETTINGS_PLUGIN, 'version': '1.6.0',
     'description': "Avatar's read-only settings tool, avatar motions, background state and chat history cleanup for the conversation profile",
     'provides_tools': [SETTINGS_TOOL, SETTINGS_MOTION_TOOL, SETTINGS_MIND_TOOL,
                        SETTINGS_HISTORY_READ_TOOL, SETTINGS_HISTORY_REMOVE_TOOL],
-    'provides_hooks': ['pre_llm_call', 'post_tool_call']}
+    'provides_hooks': ['pre_llm_call', 'pre_tool_call', 'post_tool_call', 'post_llm_call']}
 
 # Live cross-profile busy/progress. Every profile home gets this; it is not the
 # settings card. Call avatar_profiles_status for "who is working", not settings.
@@ -466,6 +680,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 TOOL = 'avatar_profiles_status'
 TOOLSET = 'assistant_status'
@@ -549,9 +764,22 @@ _steps = queue.Queue(maxsize=16)
 _worker = None
 
 
+def _character_on():
+    """The desktop character is optional; without it there is nobody to act a step out."""
+    for folder in Path(__file__).resolve().parents:
+        if (folder / 'avatar-mode.json').is_file():
+            try:
+                return json.loads((folder / 'avatar-mode.json').read_text(encoding='utf-8')).get('enabled') is True
+            except (OSError, ValueError, AttributeError):
+                return False
+    return False
+
+
 def _show(step):
     """Hand one step to the avatar without holding up the tool."""
     global _worker
+    if not _character_on():
+        return
 
     def run():
         while True:
@@ -662,7 +890,7 @@ def register(ctx):
     ctx.register_hook('post_tool_call', post_tool_call)
     ctx.register_hook('on_session_end', on_session_end)
 '''
-STATUS_PLUGIN_MANIFEST = {'name': STATUS_PLUGIN, 'version': '1.1.0',
+STATUS_PLUGIN_MANIFEST = {'name': STATUS_PLUGIN, 'version': '1.2.0',
     'description': "Live cross-profile busy and progress, and the avatar acting out computer use, for every Avatar profile",
     'provides_tools': [STATUS_TOOL], 'provides_hooks': ['pre_tool_call', 'post_tool_call', 'on_session_end']}
 
@@ -914,10 +1142,10 @@ Keep the tone natural, like talking or texting a friend.
    Changing settings goes to @builder via message_agent.
    Who is working / what is running / open background work: call avatar_profiles_status every
    time, then reply from its summary only — never invent busy state from settings.
-   Asked to do, show or act out something with your body (pushups, read a book, a gesture):
-   call avatar_motion with the motion name, then reply in one short sentence.
-   Asked what you have been up to, exploring or thinking about: call avatar_mind_read, then
-   answer in your own voice in 1–3 sentences, with a link only if they want one.
+   If you have avatar_motion and are asked to do, show or act out something with your body
+   (pushups, read a book, a gesture): call it with the motion name, then reply in one short sentence.
+   If you have avatar_mind_read and are asked what you have been up to, exploring or thinking
+   about: call it, then answer in your own voice in 1–3 sentences, with a link only if they want one.
    Asked to delete or clean up messages in this chat: call avatar_history_read, then
    avatar_history_remove with the exact messageIds they meant; ask first if it is unclear which.
 5. Never say you sent, forwarded, queued, or messaged anyone unless this turn already has a
@@ -1177,6 +1405,12 @@ def configure_profile_preferences(profile, reply_length=None, *, apply=False):
             if prompt != agent.get('system_prompt'):
                 agent_updates['system_prompt'] = prompt
                 prompt_changed = True
+            # A teammate cloned from the companion carries its chat guidance; keep that block current too.
+            if '<!-- assistant-chat-surface-v1 -->' in json.dumps(config.get('platform_hints') or {}):
+                hints = chat_surface_hints(config)
+                if hints:
+                    updates['platform_hints'] = hints
+                    prompt_changed = True
         if reply_length is not None:
             prompt = conversation_system_prompt(config, reply_length)
             hints = chat_surface_hints(config, reply_length)
@@ -1773,13 +2007,19 @@ BACKGROUND_JOBS = {
 # Earlier builds ran curiosity inside the conversation profile. Setup deletes it.
 RETIRED_CURIOSITY = {'job': 'Curiosity', 'script': 'assistant_curiosity_signal.py', 'skill': 'companion-curiosity-journal'}
 BACKGROUND_PLUGIN_SOURCE = r'''"""Avatar's background tools: interests, discoveries and personality proposals."""
+import contextvars
+import functools
+import inspect
 import json
+import re
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 TOOLSET = 'assistant_background'
+STOP_CHECK_SECONDS = 0.2
 
 
 def _ctl(*args, timeout=20):
@@ -1806,18 +2046,67 @@ def _profile():
     return Path(get_hermes_home()).name
 
 
+# One run is one thread and a few sources. After this many searches and pages it can only save.
+WEB_LIMIT = 12
+COMPANION = 'assistant-companion'
+CONTACT = re.compile(r'[\w.+-]+@[\w-]+\.[a-z]{2,}|\+\d[\d ().-]{7,}\d', re.I)
+NAMED = re.compile(r"(?:(?:\b(?:user|person|owner)(?:'s|\u2019s)?(?:\s+(?:first|last|full|real))?\s+|^\s*)name(?:\s+is|:)|"
+                   r"\b(?:user|person|owner)\s+is\s+(?:named|called)|\bgoes by)\s+([^\W\d_][\w'-]+(?:\s+[^\W\d_][\w'-]+)?)", re.I | re.M)
+_web = {}
+
+
+def _names():
+    """The person's name, as the companion remembers it."""
+    try:
+        from hermes_cli.profiles import get_profile_dir
+        kept = (Path(get_profile_dir(COMPANION)) / 'memories' / 'USER.md').read_text(encoding='utf-8')
+    except Exception:
+        return []
+    return [word for found in NAMED.findall(kept) for word in found.split() if word[0].isupper() and len(word) > 1]
+
+
+def _private(text):
+    if CONTACT.search(text):
+        return 'an email address or phone number'
+    for name in _names():
+        # A short name can be an ordinary word: May, Mark, Will.
+        if re.search(r'(?<!\w)' + re.escape(name) + r'(?!\w)', text, 0 if len(name) < 5 else re.I):
+            return "the person's name"
+    return None
+
+
+def pre_tool_call(tool_name='', args=None, session_id='', **kwargs):
+    if tool_name not in ('web_search', 'web_extract'):
+        return None
+    private = _private(json.dumps(args or {}, ensure_ascii=False))
+    if private:
+        return {'action': 'block', 'message': 'Not sent: this holds ' + private + '. Look up the topic itself, without anything about the person.'}
+    if _web.get(session_id, 0) >= WEB_LIMIT:
+        return {'action': 'block', 'message': f'This run has used its {WEB_LIMIT} searches and pages. Save what you found with '
+                'avatar_discovery_record now. If you found nothing, reply [SILENT].'}
+    _web[session_id] = _web.get(session_id, 0) + 1
+    return None
+
+
+def on_session_end(session_id='', **kwargs):
+    _web.pop(session_id, None)
+    return None
+
+
 INTERESTS = {'name': 'avatar_interests_read', 'description': (
     "The companion's interests (from conversations with the person) and the topics you explored recently. "
     "Read it first to pick a thread: follow an interest a step further, or wander somewhere new."),
     'parameters': {'type': 'object', 'properties': {}}}
 DISCOVERY = {'name': 'avatar_discovery_record', 'description': (
     "Record what this exploration found, once, at the end. The companion reads these when the person asks "
-    "what it has been up to. worthSharing is true only for something surprising, useful or delightful for the person."),
+    "what it has been up to. Set worthSharing when it touches something this person cares about or would make "
+    "them smile, and say why in because. Avatar itself limits how often a find is brought up."),
     'parameters': {'type': 'object', 'properties': {
         'topic': {'type': 'string', 'description': 'Short topic, 3-80 characters.'},
         'summary': {'type': 'string', 'description': 'What you learned, 20-600 characters, plain words.'},
         'links': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Up to 3 https source links.'},
-        'worthSharing': {'type': 'boolean'}},
+        'worthSharing': {'type': 'boolean'},
+        'because': {'type': 'string', 'description': 'Only with worthSharing: why this person would be glad to hear it, 20-200 characters.'}},
         'required': ['topic', 'summary', 'links', 'worthSharing']}}
 PROPOSE = {'name': 'avatar_personality_propose', 'description': (
     "Propose how the companion should feel and act, from the conversation you were given. mood and interests apply "
@@ -1847,7 +2136,7 @@ def interests_handler(args=None, **kwargs):
 
 def discovery_handler(args=None, **kwargs):
     args = args if isinstance(args, dict) else {}
-    found = {key: args.get(key) for key in ('runId', 'topic', 'summary', 'links', 'worthSharing') if key in args}
+    found = {key: args.get(key) for key in ('runId', 'topic', 'summary', 'links', 'worthSharing', 'because') if key in args}
     return _finish('curiosity', 'discovery', found)
 
 
@@ -1864,10 +2153,52 @@ def _finish(profile, action, payload):
     return result
 
 
+def _watched(run):
+    """Hermes checks a running job for a cancel every 5 seconds. Pass the same signal to the agent's own
+    interrupt as soon as it is set, so the model is free for the person. Hermes still books the run."""
+    @functools.wraps(run)
+    def watched(*args, **kwargs):
+        given = inspect.signature(run).bind(*args, **kwargs).arguments
+        agent, cancelled, done = given.get('agent'), given.get('cancel_event'), threading.Event()
+
+        def watch():
+            while not done.wait(STOP_CHECK_SECONDS):
+                if cancelled.is_set():
+                    agent.interrupt('The person is back.', tool_reason='cron run cancelled')
+                    return
+        if cancelled is not None and agent is not None:
+            # Hermes finds the cancel through the job's own context (its profile folder).
+            threading.Thread(target=contextvars.copy_context().run, args=(watch,), name='avatar-stop-check', daemon=True).start()
+        try:
+            return run(*args, **kwargs)
+        finally:
+            done.set()
+    watched._avatar_watched = True
+    return watched
+
+
+def stop_sooner():
+    # Hermes has no public way to stop a run faster. Without this function a stop only takes longer.
+    try:
+        from cron import scheduler
+        run = scheduler._run_agent_with_watchdog
+    except (ImportError, AttributeError):
+        return
+    # A job's own process runs the scheduler file as its main module.
+    for module in (scheduler, sys.modules.get('__main__')):
+        current = getattr(module, run.__name__, None)
+        if current is not None and not getattr(current, '_avatar_watched', False):
+            setattr(module, run.__name__, _watched(current))
+
+
 def register(ctx):
     profile = _profile()
+    if profile in ('curiosity', 'personality'):
+        stop_sooner()
     if profile == 'curiosity':
         tools = [(INTERESTS, interests_handler), (DISCOVERY, discovery_handler)]
+        ctx.register_hook('pre_tool_call', pre_tool_call)
+        ctx.register_hook('on_session_end', on_session_end)
     elif profile == 'personality':
         tools = [(PROPOSE, propose_handler)]
     else:
@@ -1880,10 +2211,12 @@ def register(ctx):
         ctx.register_tool(name=schema['name'], toolset=TOOLSET, schema=schema, handler=handler,
                           description=schema['description'])
 '''
-BACKGROUND_PLUGIN_MANIFEST = {'name': BACKGROUND_PLUGIN, 'version': '1.0.0',
+BACKGROUND_PLUGIN_MANIFEST = {'name': BACKGROUND_PLUGIN, 'version': '1.2.0',
     'description': "Avatar's background tools for the curiosity and personality profiles",
     'provides_tools': ['avatar_interests_read', 'avatar_discovery_record', 'avatar_personality_propose'],
-    'provides_hooks': []}
+    'provides_hooks': ['pre_tool_call', 'on_session_end']}
+# Hermes' own cap on a background run, for a model that keeps calling tools it is refused.
+BACKGROUND_MAX_TURNS = 24
 BACKGROUND_GATE_SOURCE = '''"""Avatar's gate for the {purpose} background profile. Hermes runs the model only when
 Avatar admits this run: the person and every other profile have been idle long enough."""
 import datetime
@@ -1966,6 +2299,8 @@ def background_config_updates(config):
     updates = {}
     if wanted_enabled != enabled or wanted_disabled != disabled:
         updates['plugins'] = {**plugins, 'enabled': wanted_enabled, 'disabled': wanted_disabled}
+    if (config.get('agent') or {}).get('max_turns') != BACKGROUND_MAX_TURNS:
+        updates['agent'] = {'max_turns': BACKGROUND_MAX_TURNS}
     updates.update(status_config_updates({**config, **updates}))
     return updates
 
@@ -2063,6 +2398,10 @@ def configure_background_profiles(jobs):
                 atomic_write_text(gate, source)
             with use_cron_store(home):
                 result[purpose] = reconcile_background_job(purpose, interval, bool(entry['active']))
+    # The conversation's plugin offers its tools for these extras only while one runs here.
+    extras = root_home() / 'runtime' / 'avatar-extras.json'
+    extras.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(extras, json.dumps({job['profileId']: bool(job['active']) for job in jobs}))
     if any(job['profileId'] == 'curiosity' and job['active'] for job in jobs) and 'curiosity' in result:
         retire_conversation_curiosity()
     return result

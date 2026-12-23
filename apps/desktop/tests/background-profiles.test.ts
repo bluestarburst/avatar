@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { backgroundPolicyProblem, type ProfileTemplate } from "@assistant/core/conversation";
 import { backgroundProfileJobs } from "../src/settings/backgroundProfiles.js";
-import { backgroundProfileTemplate, seedDefaultProfiles } from "../src/settings/defaultProfileTemplates.js";
+import { backgroundExtras, backgroundProfileTemplate, seedDefaultProfiles, setBackgroundExtra } from "../src/settings/defaultProfileTemplates.js";
 
 function store(localDeviceId: string, existing: ProfileTemplate[] = []) {
   const imported = new Map(existing.map(template => [template.templateId, template]));
@@ -10,19 +10,25 @@ function store(localDeviceId: string, existing: ProfileTemplate[] = []) {
     imported,
     profileTemplates: async () => [...imported.values()].map(template => ({ kind: "profile_template_put" as const, template })),
     importProfileTemplate: async (template: ProfileTemplate) => { imported.set(template.templateId, template); },
+    putProfileTemplate: async (template: ProfileTemplate) => { imported.set(template.templateId, template); },
     materializedProfileIds: async () => ["assistant-companion"],
     markProfileMaterialized: async () => undefined,
   };
 }
 
 describe("background profiles", () => {
-  it("seeds Curiosity and Personality owned by the seeding desktop, valid under the shared schema", async () => {
+  it("leaves Curiosity and Personality out of a new account until the person turns them on", async () => {
     const desk = store("desk-a");
     expect(await seedDefaultProfiles(desk)).toBe(true);
+    expect([...desk.imported.keys()]).toEqual(["assistant-companion", "builder", "researcher", "orchestrator"]);
+    await setBackgroundExtra(desk, "curiosity", false);
+    expect(desk.imported.has("curiosity")).toBe(false);
+    for (const purpose of ["curiosity", "personality"] as const) await setBackgroundExtra(desk, purpose, true);
+    expect(backgroundExtras(desk.imported.values())).toEqual({ curiosity: "desk-a", personality: "desk-a" });
     for (const purpose of ["curiosity", "personality"] as const) {
       const template = desk.imported.get(purpose)!;
       expect(template.spawnDeviceIds).toEqual(["desk-a"]);
-      expect(template.background).toMatchObject({ purpose, enabled: false, ownerDeviceId: "desk-a", idleSeconds: 300 });
+      expect(template.background).toMatchObject({ purpose, enabled: true, ownerDeviceId: "desk-a", idleSeconds: 300 });
       expect(backgroundPolicyProblem(template.templateId, template.spawnDeviceIds, template.background)).toBeNull();
       expect(template.instructions).toMatch(/never talk to the person/);
     }
@@ -35,6 +41,19 @@ describe("background profiles", () => {
     const desk = store("desk-a", [theirs]);
     await seedDefaultProfiles(desk);
     expect(desk.imported.get("curiosity")).toBe(theirs);
+  });
+
+  it("keeps a customized extra when it is switched off, and runs it here when it is switched on here", async () => {
+    const theirs = { ...backgroundProfileTemplate("curiosity", "desk-b"), instructions: "Only birds." };
+    theirs.background = { ...theirs.background!, enabled: true, intervalMinutes: 600 };
+    const desk = store("desk-a", [theirs]);
+    await setBackgroundExtra(desk, "curiosity", true);
+    expect(desk.imported.get("curiosity")).toBe(theirs);
+    await setBackgroundExtra(desk, "curiosity", false);
+    expect(desk.imported.get("curiosity")).toMatchObject({ instructions: "Only birds.", background: { enabled: false, ownerDeviceId: "desk-b" } });
+    await setBackgroundExtra(desk, "curiosity", true);
+    expect(desk.imported.get("curiosity")).toMatchObject({ instructions: "Only birds.", spawnDeviceIds: ["desk-a"],
+      background: { enabled: true, ownerDeviceId: "desk-a", intervalMinutes: 600 } });
   });
 
   it("runs a job only on its enabled owner and pauses every other local copy", () => {

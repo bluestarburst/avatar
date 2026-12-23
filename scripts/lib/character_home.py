@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.request
 
 REPO = Path(__file__).resolve().parents[2]
 SOURCE = REPO / 'apps/desktop/src-tauri/src'
@@ -152,6 +153,11 @@ class Bench:
         items = [{'kind': 'message', 'message': {'messageId': i, 'role': role, 'status': 'final', 'text': text}} for i, role, text in messages]
         (self.state / 'transcript.json').write_text(json.dumps({'items': items}), encoding='utf-8')
 
+    def remember(self, text):
+        path = self.home / 'profiles/assistant-companion/memories/USER.md'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+
     def pages(self, pages):
         (self.home / 'profiles/curiosity/bench-pages.json').write_text(json.dumps(pages), encoding='utf-8')
 
@@ -177,6 +183,29 @@ class Bench:
     def hermes(self, *args, timeout=300):
         return subprocess.run(self.command(*args), cwd=self.root, env={**self.env, 'PYTHONPATH': str(self.release)}, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout, creationflags=NO_WINDOW)
+
+    def server(self):
+        """Hermes' management server, started the way the desktop starts it. The desktop stops jobs through it."""
+        port, self.token = free_port(), 'bench-' + os.urandom(8).hex()
+        self.manage = f'http://127.0.0.1:{port}'
+        log = (self.root / 'server.log').open('a', encoding='utf-8')
+        self.processes.append(subprocess.Popen(self.command('serve', '--host', '127.0.0.1', '--port', str(port), '--skip-build', '--isolated'),
+            cwd=self.root, env={**self.env, 'PYTHONPATH': str(self.release), 'HERMES_DASHBOARD_SESSION_TOKEN': self.token, 'HERMES_DESKTOP': '1'},
+            stdin=subprocess.DEVNULL, stdout=log, stderr=log, creationflags=NO_WINDOW))
+        log.close()
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            try:
+                return self.stop_job('curiosity')
+            except OSError:
+                time.sleep(.5)
+        raise TimeoutError('The bench management server did not answer; see server.log')
+
+    def stop_job(self, profile):
+        request = urllib.request.Request(f'{self.manage}/api/cron/jobs/{self.jobs[profile]}/cancel?profile={profile}', method='POST', data=b'',
+                                         headers={'Authorization': f'Bearer {self.token}'})
+        with urllib.request.urlopen(request, timeout=15) as answer:
+            return json.load(answer)['cancelled']
 
     def database(self, profile):
         return self.home / 'profiles' / profile / 'state.db'

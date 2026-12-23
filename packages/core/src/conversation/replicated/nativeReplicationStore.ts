@@ -20,6 +20,7 @@ export type NativeReplicaRequest =
   | { type: "status" }
   | { type: "initialize"; accountId: string; displayName: string }
   | { type: "sync_roster"; hostDisplayName: string }
+  | { type: "restore_device"; deviceId: string; expectedRevokedAt: string }
   | { type: "frontier"; peerDeviceId: string }
   | { type: "export"; peerDeviceId: string; streamId: string; originDeviceId: string; fromSeq: string; maxEntries: number; maxBytes: number }
   | { type: "ingest"; peerDeviceId: string; entries: readonly ReplicaLogEntry[] }

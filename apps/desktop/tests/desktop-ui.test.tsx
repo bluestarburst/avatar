@@ -135,6 +135,9 @@ vi.mock("../src/nativeExecutorStore.js", async () => {
 });
 
 vi.mock("../src/tauriBridge.js", () => ({
+  strataEngine: vi.fn(async () => null),
+  getRuntimeInstallations: vi.fn(async () => null),
+  getBackgroundServiceStatus: vi.fn(async () => null),
   nativeAppMaintenance: vi.fn(async () => { throw new Error("Unexpected host maintenance request"); }),
   getAssistantSetupStatus: vi.fn(async () => null),
   subscribeAssistantSetup: vi.fn(async () => () => undefined),
@@ -308,6 +311,7 @@ vi.mock("../src/replicatedHistory/desktopHistoryReplication.js", async (importOr
           accountDevices: async () => [],
         },
         subscribe: () => () => undefined,
+        hasRemoteExecutor: async () => false,
         transcript: async () => null,
         newlySettledPeers: () => [],
         refreshPairings: async () => undefined,
@@ -566,7 +570,7 @@ describe("DesktopApp", () => {
     await act(async () => { preferences.resolve({ autoResponse }); });
     await screen.findByText("Avatar: Ready", { selector: "[role=status]" });
     await waitFor(() => expect(speechHarness.invoke).toHaveBeenCalledWith(
-      "assistant_desktop_tts_prepare", { model: "omnivoice" },
+      "assistant_desktop_tts_prepare", { model: "pocket" },
     ));
     expect(speechHarness.invoke.mock.calls.some(([command]) => command === "assistant_desktop_tts_play")).toBe(false);
 
@@ -577,7 +581,7 @@ describe("DesktopApp", () => {
       await user.click(screen.getByRole("button", { name: "Read message aloud" }));
     }
     await waitFor(() => expect(speechHarness.invoke).toHaveBeenCalledWith("assistant_desktop_tts_play", {
-      text: "hermes reply: speech on demand", model: "omnivoice", speed: 1, requestId: expect.any(String), automatic: autoResponse,
+      text: "hermes reply: speech on demand", model: "pocket", speed: 1, requestId: expect.any(String), automatic: autoResponse,
     }));
     expect(speechHarness.invoke.mock.calls.filter(([command]) => command === "assistant_desktop_tts_prepare")).toHaveLength(1);
   });
@@ -635,7 +639,7 @@ describe("DesktopApp", () => {
     await act(async () => { registration.resolve(release); });
 
     expect(release).toHaveBeenCalledOnce();
-    expect(speechHarness.invoke.mock.calls.filter(([command]) => command === "assistant_desktop_tts_prepare")).toEqual([["assistant_desktop_tts_prepare", { model: "omnivoice" }]]);
+    expect(speechHarness.invoke.mock.calls.filter(([command]) => command === "assistant_desktop_tts_prepare")).toEqual([["assistant_desktop_tts_prepare", { model: "pocket" }]]);
     expect(speechHarness.invoke.mock.calls.some(([command]) => command === "assistant_desktop_tts_play")).toBe(false);
     expect(screen.getByRole("button", { name: "Read message aloud" })).toBeTruthy();
   });
@@ -968,7 +972,6 @@ describe("DesktopApp", () => {
       await user.click(await screen.findByRole("button", { name: /^Voice\b/u }));
       await screen.findByText("Voice ready.");
       expect(screen.getByText("Choose reference audio")).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Reset to Teto default" })).toBeTruthy();
       await user.click(screen.getByRole("combobox", { name: "Speech engine" }));
       expect(await screen.findByRole("option", { name: /OmniVoice/ })).toBeTruthy();
       expect(screen.getByRole("option", { name: /Pocket TTS/ })).toBeTruthy();
@@ -1224,10 +1227,9 @@ describe("DesktopApp", () => {
     });
     render(<DesktopApp />);
 
-    const composer = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message to Avatar" });
     if (!configured) await screen.findByText(/choose an available model in Settings/i);
     await screen.findByText(configured ? "Avatar: Ready" : "Avatar: Set up", { selector: "[role=status]" });
-    expect(composer.disabled).toBe(!configured);
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message to Avatar" }).disabled).toBe(!configured);
   });
 
   it("keeps first-open drafts local until the selected model is ready", async () => {

@@ -2,13 +2,16 @@ import { motion, useReducedMotion } from "framer-motion";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   describeQwenAutoSetup,
-  DEFAULT_MAX_VRAM_PERCENT,
+  explainAutoSetup,
+  type LocalHardware,
 } from "@assistant/core/harness-fleet";
 import { managedStrataStatus, planLocalSetup } from "../settings/strataSetup.js";
 import type { DeviceRuntimeSnapshot } from "@assistant/core/browser";
 import type { NativeReplicationStore } from "@assistant/core/conversation";
-import { Button, SettingsRow, StatusText, ToggleField } from "../design/index.js";
-import { AiModelsSettings } from "./AiModelsSettings.js";
+import { Button, Disclosure, SettingsRow, StatusText, ToggleField } from "../design/index.js";
+import { OnlineProviders } from "../settings/OnlineProviders.js";
+import { ProviderPages } from "../settings/ProviderPages.js";
+import type { SharedProviderKeys } from "../settings/sharedCloudProviders.js";
 import { SetupActivity } from "./SetupActivity.js";
 import { LocalVoiceSettings } from "./LocalVoiceSettings.js";
 import {
@@ -17,7 +20,6 @@ import {
 } from "../onboarding/onboardingSteps.js";
 import { runLocalAutoSetup } from "../onboarding/runLocalAutoSetup.js";
 import type { DeviceRuntimeClient } from "../settings/deviceRuntimeClient.js";
-import { configureDeveloperApi, getDeveloperApiStatus } from "../tauriBridge.js";
 import type { NativeSetupStatus, NativeComponentDownload, NativeOllamaProgress } from "../tauriBridge.js";
 
 const easing = [0.16, 1, 0.3, 1] as const;
@@ -38,6 +40,7 @@ export function OnboardingWalkthrough({
   runtime,
   onRuntimeSnapshot,
   replica,
+  replicaChanged,
   sharedKeys,
   accountControl,
   signedIn,
@@ -66,7 +69,8 @@ export function OnboardingWalkthrough({
   runtime: DeviceRuntimeSnapshot | null;
   onRuntimeSnapshot?(snapshot: DeviceRuntimeSnapshot): void;
   replica?: Pick<NativeReplicationStore, "modelConfigs" | "putModelConfig">;
-  sharedKeys?: unknown;
+  replicaChanged?(): Promise<void>;
+  sharedKeys?: SharedProviderKeys;
   accountControl?: ReactNode;
   signedIn: boolean;
   ttsModel: "pocket" | "omnivoice";
@@ -85,7 +89,6 @@ export function OnboardingWalkthrough({
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [cloudOpen, setCloudOpen] = useState(false);
-  const [developerEnabled, setDeveloperEnabled] = useState(false);
 
   const [strata, setStrata] = useState<{ supported: boolean }>();
   useEffect(() => {
@@ -94,14 +97,16 @@ export function OnboardingWalkthrough({
     void managedStrataStatus().then(status => { if (active) setStrata(status); });
     return () => { active = false; };
   }, [client]);
-  const plan = useMemo(() => {
-    const hardware = runtime?.hardware;
-    if (!hardware) return undefined;
-    return planLocalSetup({
-      memoryKind: hardware.memoryKind === "dedicated" || hardware.memoryKind === "unified" ? hardware.memoryKind : "host",
-      gpuMemoryBytes: hardware.vramBytes ?? 0,
-      totalMemoryBytes: hardware.ramBytes ?? 0,
-    }, client, strata);
+  const { plan, plain } = useMemo(() => {
+    const found = runtime?.hardware;
+    if (!found) return { plan: undefined, plain: undefined };
+    const hardware: LocalHardware = {
+      memoryKind: found.memoryKind === "dedicated" || found.memoryKind === "unified" ? found.memoryKind : "host",
+      gpuMemoryBytes: found.vramBytes ?? 0,
+      totalMemoryBytes: found.ramBytes ?? 0,
+    };
+    const plan = planLocalSetup(hardware, client, strata);
+    return { plan, plain: plan && explainAutoSetup(plan, hardware) };
   }, [runtime?.hardware, client, strata]);
 
   useEffect(() => {
@@ -115,11 +120,11 @@ export function OnboardingWalkthrough({
     if (step !== "defaults" || busy) return;
     let active = true;
     setBusy(true);
-    setMessage("Applying profiles and hardware defaults…");
+    setMessage("Saving the recommended settings…");
     void onApplyDefaults()
       .then(() => {
         if (!active) return;
-        setMessage("Defaults are ready.");
+        setMessage("All set.");
         onCompleteStep("defaults");
       })
       .catch(failure => {
@@ -129,13 +134,6 @@ export function OnboardingWalkthrough({
       });
     return () => { active = false; };
   }, [step]); // eslint-disable-line react-hooks/exhaustive-deps -- run once per defaults visit
-
-  useEffect(() => {
-    if (step !== "developerApi") return;
-    void Promise.resolve(getDeveloperApiStatus()).then(status => {
-      setDeveloperEnabled(Boolean(status?.snapshot?.settings.enabled));
-    }).catch(() => setDeveloperEnabled(false));
-  }, [step]);
 
   const reveal = (delay: number) => ({
     initial: reducedMotion ? false : { opacity: 0, y: 18, filter: "blur(12px)" },
@@ -147,38 +145,15 @@ export function OnboardingWalkthrough({
     setBusy(true);
     setError("");
     try {
-      const result = await runLocalAutoSetup({
+      await runLocalAutoSetup({
         client,
         snapshot: runtime,
         replica,
         onProgress: setMessage,
         onSnapshot: onRuntimeSnapshot,
       });
-      setMessage(`Ready: ${result.summary}`);
+      setMessage("Your AI is ready.");
       onCompleteStep("models");
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function enableDeveloperApi() {
-    setBusy(true);
-    setError("");
-    try {
-      const status = await getDeveloperApiStatus();
-      if (!status?.snapshot) throw new Error("The Developer API is unavailable on this computer.");
-      const models = status.availableModels.slice(0, 3);
-      const next = await configureDeveloperApi({
-        ...status.snapshot.settings,
-        enabled: true,
-        models: models.length ? models : status.snapshot.settings.models,
-      });
-      setDeveloperEnabled(Boolean(next?.snapshot?.settings.enabled));
-      setMessage(models.length
-        ? `External API enabled with ${models.length} shared model${models.length === 1 ? "" : "s"}.`
-        : "External API enabled. Share a model from Settings when one is installed.");
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -191,9 +166,9 @@ export function OnboardingWalkthrough({
     onCompleteStep("install");
   }
 
-  function finishOptional(id: OnboardingStepId) {
-    onCompleteStep(id);
-    if (id === "developerApi") onFinished();
+  function finishVoice(done: (step: OnboardingStepId) => void) {
+    done("voice");
+    onFinished();
   }
 
   return <div className="min-h-0 flex-1 overflow-y-auto" aria-label="Avatar setup">
@@ -229,42 +204,53 @@ export function OnboardingWalkthrough({
             retrying={setupRetrying} retryError={setupRetryError} />
           {runtime?.hardware ? <p className="px-1 text-xs text-muted-foreground" role="note">
             Detected {runtime.hardware.gpu ?? "this computer"}
-            {runtime.hardware.ramBytes ? ` · ${(runtime.hardware.ramBytes / 1024 ** 3).toFixed(0)} GB RAM` : ""}
-            {runtime.hardware.vramBytes ? ` · ${(runtime.hardware.vramBytes / 1024 ** 3).toFixed(0)} GB VRAM` : ""}
-            {` · GPU models leave about ${100 - DEFAULT_MAX_VRAM_PERCENT}% free for other apps by default`}
+            {runtime.hardware.ramBytes ? ` · ${(runtime.hardware.ramBytes / 1024 ** 3).toFixed(0)} GB memory` : ""}
+            {runtime.hardware.vramBytes ? ` · ${(runtime.hardware.vramBytes / 1024 ** 3).toFixed(0)} GB graphics memory` : ""}
           </p> : null}
           <div className="flex flex-wrap gap-2">
             <Button disabled={!canContinue || busy} onClick={continueFromInstall}>
-              {canContinue ? "Continue" : setup?.state === "running" ? "Still installing…" : "Waiting for Hermes…"}
+              {canContinue ? "Continue" : setup?.state === "running" ? "Still installing…" : "Getting ready…"}
             </Button>
           </div>
         </> : null}
 
         {step === "models" ? <>
-          {plan ? <p className="text-sm text-muted-foreground" role="note">
-            Recommended for this computer: {describeQwenAutoSetup(plan)}
-          </p> : <p className="text-sm text-muted-foreground" role="note">
-            No local plan fits yet. Connect a cloud provider to continue.
+          {plan && plain ? <div className="grid gap-1 text-sm" role="note">
+            <p>{plain.quality} {plain.memory}</p>
+            {plain.speed ? <p>{plain.speed}</p> : null}
+            {plain.downloadGb ? <p className="text-muted-foreground">Downloads about {plain.downloadGb} GB once. You can keep using your computer meanwhile.</p> : null}
+          </div> : <p className="text-sm" role="note">
+            {runtime?.hardware
+              ? "This computer doesn’t have enough memory to run an AI model next to your other apps. Avatar works well with an online service instead."
+              : "Checking what this computer can run…"}
           </p>}
           <div className="flex flex-wrap gap-2">
-            <Button disabled={!client.online || busy || !plan} onClick={() => void runAutoLocal()}>
-              {busy ? "Setting up…" : "Set up local models"}
-            </Button>
-            <Button variant="outline" disabled={busy} onClick={() => setCloudOpen(value => !value)}>
-              {cloudOpen ? "Hide cloud providers" : "Connect a cloud provider"}
+            {plan || !runtime?.hardware ? <Button disabled={!client.online || busy || !plan} onClick={() => void runAutoLocal()}>
+              {busy ? "Setting up…" : "Set it up for me"}
+            </Button> : null}
+            <Button variant={plan || !runtime?.hardware ? "outline" : "default"} disabled={busy} onClick={() => setCloudOpen(value => !value)}>
+              {cloudOpen ? "Hide online services" : "Use an online service instead"}
             </Button>
             {canContinue ? <Button variant="ghost" disabled={busy} onClick={() => onCompleteStep("models")}>
-              Continue with current models
+              {cloudOpen ? "Continue" : "Keep what I have"}
             </Button> : null}
           </div>
+          {plan ? <Disclosure title="Technical details">
+            <p className="text-xs text-muted-foreground">
+              {describeQwenAutoSetup(plan)}: {plan.steps.map(item => `${item.model} on ${item.engine}, ${item.contextTokens / 1024}K context`).join("; ")}.
+              Change models, engines and memory limits later in Settings → AI providers.
+            </p>
+          </Disclosure> : null}
           {cloudOpen && client.online ? <div className="min-w-0 rounded-xl border border-border p-3">
-            <AiModelsSettings harness={{ manageModels: client.manageModels }} sharedKeys={sharedKeys as never}
-              enginesShownElsewhere onSaved={() => onRuntimeSnapshot?.(runtime as DeviceRuntimeSnapshot)} />
+            <ProviderPages>
+              <OnlineProviders manageModels={client.manageModels} sharedKeys={sharedKeys} replica={replica} replicaChanged={replicaChanged} useWhenConnected
+                onSaved={() => { if (runtime) onRuntimeSnapshot?.(runtime); }} />
+            </ProviderPages>
           </div> : null}
         </> : null}
 
         {step === "defaults" ? <>
-          <StatusText role="status">{message || "Applying defaults…"}</StatusText>
+          <StatusText role="status">{message || "Saving the recommended settings…"}</StatusText>
           {error ? <div className="flex flex-wrap items-center gap-2">
             <StatusText role="alert" tone="error">{error}</StatusText>
             <Button size="sm" onClick={() => {
@@ -296,25 +282,8 @@ export function OnboardingWalkthrough({
           <SettingsRow title="Read replies aloud"
             control={<ToggleField label="Read replies aloud" selected={ttsAutoRead} onChange={onAutoReadChange} />} />
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => finishOptional("voice")}>Continue</Button>
-            <Button variant="ghost" onClick={() => onSkipStep("voice")}>Skip</Button>
-          </div>
-        </> : null}
-
-        {step === "developerApi" ? <>
-          <p className="text-sm text-muted-foreground">
-            Avatar chat already uses Hermes ACP. Enabling the external API lets other tools on this computer call shared local models with a key. OpenCode ACP stays optional under Computer & runtimes.
-          </p>
-          <ToggleField label="Enable external API on this computer"
-            description={developerEnabled ? "Enabled. Finish setup, then manage keys in Settings → Developer API." : "Off by default. Optional for other LLM tools on this computer."}
-            selected={developerEnabled}
-            onChange={value => {
-              if (value) void enableDeveloperApi();
-              else setDeveloperEnabled(false);
-            }} />
-          <div className="flex flex-wrap gap-2">
-            <Button disabled={busy} onClick={() => finishOptional("developerApi")}>Finish setup</Button>
-            <Button variant="ghost" disabled={busy} onClick={() => { onSkipStep("developerApi"); onFinished(); }}>Skip</Button>
+            <Button onClick={() => finishVoice(onCompleteStep)}>Finish setup</Button>
+            <Button variant="ghost" onClick={() => finishVoice(onSkipStep)}>Skip</Button>
           </div>
         </> : null}
 

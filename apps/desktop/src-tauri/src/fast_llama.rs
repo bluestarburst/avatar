@@ -36,6 +36,9 @@ const MIN_MARGIN_MIB: u64 = 1536;
 pub(crate) const MIN_WINDOW: u32 = 65_536;
 /// The smallest window fit may choose for a dense model before it moves layers to the CPU.
 const FIT_MIN_WINDOW: u32 = MIN_WINDOW;
+/// What a model's own draft head takes on the GPU, which fit does not count
+/// (Qwen4 at 128K used 1.9 GB more than the target it was given).
+const DRAFT_HEAD_MIB: u64 = 2048;
 const DEFAULT_PORT: u16 = 18_480;
 /// The governor relaunches after this much pressure, and only while idle.
 const SAMPLE_EVERY: Duration = Duration::from_secs(5);
@@ -321,7 +324,8 @@ pub(crate) struct ServeRequest {
     pub lazy: bool,
     /// Dense models: let fit pick the largest window that stays on the GPU, at
     /// least `fit_min`, instead of moving layers to the CPU. `window` is then the
-    /// target the KV cache type is chosen for.
+    /// target the KV cache type is chosen for. Without a graphics card there is
+    /// nothing to fit, so `window` is served as asked and RAM stays free.
     #[serde(default)]
     pub fit_window: bool,
     /// KV cache type; unset means q8_0, or for `fit_window` q8_0 unless only q4_0 reaches `window`.
@@ -355,7 +359,7 @@ impl Sampling {
 
 /// The llama-server arguments for a request on this computer.
 /// `window` None lets fit choose the window, no smaller than `FIT_MIN_WINDOW`.
-pub(crate) fn launch_args(request: &ServeRequest, models: &Path, window: Option<u32>, kv: &str, margin_mib: u64, port: u16) -> Vec<String> {
+pub(crate) fn launch_args(request: &ServeRequest, models: &Path, window: Option<u32>, kv: &str, margin_mib: u64, port: u16, shares_cpu: bool) -> Vec<String> {
     let mut args: Vec<String> = vec![
         "-m".into(), models.join(&request.file).to_string_lossy().into_owned(),
         "--alias".into(), model_id(&request.file),
@@ -378,6 +382,11 @@ pub(crate) fn launch_args(request: &ServeRequest, models: &Path, window: Option<
         "--fit".into(), "on".into(), "--fit-target".into(), margin_mib.to_string(),
         "--jinja".into(), "--no-webui".into(),
     ]);
+    // Without a graphics card the model runs on the processor, or shares memory and
+    // power with every app. Low priority lets the app in front go first.
+    if shares_cpu {
+        args.extend(["--prio".into(), "-1".into()]);
+    }
     if request.lazy {
         args.extend(["--lazy-mode".into(), "on".into()]);
     }
@@ -430,6 +439,13 @@ pub(crate) fn nvidia_memory() -> Option<Gpu> {
     let text = String::from_utf8_lossy(&output.stdout);
     let mut fields = text.lines().next()?.split(',').map(|f| f.trim().parse::<u64>().ok());
     Some(Gpu { total_mib: fields.next()??, used_mib: fields.next()?? })
+}
+
+/// What the shared catalog sizes a model against: `LocalHardware` in localModelFamilies.ts.
+fn memory_hardware() -> Value {
+    let gpu = nvidia_memory();
+    let kind = if gpu.is_some() { "dedicated" } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) { "unified" } else { "host" };
+    json!({"memoryKind": kind, "gpuMemoryBytes": gpu.map(|g| g.total_mib * MIB), "totalMemoryBytes": crate::llm_backend::system_memory_bytes()})
 }
 
 struct Running {
@@ -568,12 +584,14 @@ async fn launch(app: &tauri::AppHandle, request: &ServeRequest) -> Result<Runnin
     }
     let hardware = tauri::async_runtime::spawn_blocking(nvidia_memory).await.ok().flatten();
     let budget = crate::vram_budget::read_percent(&crate::vram_budget::settings_path(app)?);
-    let margin = margin_mib(hardware.map(|g| g.total_mib * MIB), budget);
+    let draft_head = if request.spec.as_deref() == Some("mtp") { DRAFT_HEAD_MIB } else { 0 };
+    let margin = margin_mib(hardware.map(|g| g.total_mib * MIB), budget) + draft_head;
+    let shares_cpu = hardware.is_none();
     let log = log_path(&root);
     fs::create_dir_all(log.parent().unwrap()).map_err(|e| e.to_string())?;
     let mut last_error = String::new();
     let fixed_kv = request.kv.clone().unwrap_or_else(|| "q8_0".into());
-    let attempts: Vec<(Option<u32>, String)> = if request.fit_window {
+    let attempts: Vec<(Option<u32>, String)> = if request.fit_window && !shares_cpu {
         match &request.kv {
             Some(kv) => vec![(None, kv.clone())],
             None => vec![(None, "q8_0".into()), (None, "q4_0".into())],
@@ -588,7 +606,7 @@ async fn launch(app: &tauri::AppHandle, request: &ServeRequest) -> Result<Runnin
             .map(|g| g.total_mib.saturating_sub(g.used_mib));
         let output = fs::File::create(&log).map_err(|e| e.to_string())?;
         let mut child = crate::hidden_process::command(&binary)
-            .args(launch_args(request, &models, window, &kv, margin, port))
+            .args(launch_args(request, &models, window, &kv, margin, port, shares_cpu))
             .current_dir(binary.parent().unwrap())
             .stdin(Stdio::null()).stdout(output.try_clone().map_err(|e| e.to_string())?).stderr(output)
             .spawn().map_err(|e| format!("Avatar llama.cpp could not start: {e}"))?;
@@ -710,6 +728,7 @@ pub(crate) async fn status(app: &tauri::AppHandle) -> Result<Value, String> {
     };
     Ok(json!({
         "status": "ok", "engineId": ENGINE_ID, "build": BUILD, "installed": installed, "server": server,
+        "hardware": tauri::async_runtime::spawn_blocking(memory_hardware).await.map_err(|e| e.to_string())?,
         "models": installed_models(&models_dir(&root)), "governor": *LAST_NOTE.lock().unwrap(),
         "error": *LAST_ERROR.lock().unwrap(),
     }))
@@ -840,7 +859,9 @@ mod tests {
 
     #[test]
     fn launch_uses_two_shared_slots_fit_and_the_models_draft() {
-        let args = launch_args(&request(), Path::new("/m"), Some(262_144), "q8_0", 2456, 18480).join(" ");
+        let args = launch_args(&request(), Path::new("/m"), Some(262_144), "q8_0", 2456, 18480, false).join(" ");
+        assert!(!args.contains("--prio"), "{args}");
+        assert!(launch_args(&request(), Path::new("/m"), Some(65_536), "q8_0", 1536, 1, true).join(" ").contains("--prio -1"));
         assert!(args.contains("-c 262144 -np 2 --kv-unified --no-cache-idle-slots --n-predict 32768"), "{args}");
         assert!(args.contains("--fit on --fit-target 2456"), "{args}");
         assert!(args.contains("-b 4096 -ub 2048"), "{args}");
@@ -850,13 +871,13 @@ mod tests {
         assert!(args.contains("mmproj-Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS.gguf --no-mmproj-offload"), "{args}");
         assert!(args.contains("--temp 1 --top-p 0.95 --top-k 20 --min-p 0"), "{args}");
         let dflash = ServeRequest { spec: Some("dflash2".into()), draft: Some("d.gguf".into()), draft_max: None, lazy: false, ..request() };
-        let args = launch_args(&dflash, Path::new("/m"), Some(131_072), "q8_0", 1536, 18480).join(" ");
+        let args = launch_args(&dflash, Path::new("/m"), Some(131_072), "q8_0", 1536, 18480, false).join(" ");
         assert!(args.contains("--spec-type draft-dflash2 --spec-draft-n-max 3"), "{args}");
         assert!(!args.contains("lazy-mode"), "{args}");
         let missing_draft = ServeRequest { draft: None, ..dflash };
-        assert!(!launch_args(&missing_draft, Path::new("/m"), Some(131_072), "q8_0", 1536, 1).join(" ").contains("spec-type"));
+        assert!(!launch_args(&missing_draft, Path::new("/m"), Some(131_072), "q8_0", 1536, 1, false).join(" ").contains("spec-type"));
         // A dense model leaves the window to fit and may use a q4_0 cache.
-        let dense = launch_args(&ServeRequest { fit_window: true, ..request() }, Path::new("/m"), None, "q4_0", 2456, 1).join(" ");
+        let dense = launch_args(&ServeRequest { fit_window: true, ..request() }, Path::new("/m"), None, "q4_0", 2456, 1, false).join(" ");
         assert!(dense.contains("--fit-ctx 65536") && !dense.contains(" -c "), "{dense}");
         assert!(dense.contains("-ctk q4_0 -ctv q4_0"), "{dense}");
     }

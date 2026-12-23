@@ -5,7 +5,6 @@ export const ONBOARDING_STEPS = [
   "defaults",
   "account",
   "voice",
-  "developerApi",
 ] as const;
 
 export type OnboardingStepId = (typeof ONBOARDING_STEPS)[number];
@@ -25,7 +24,7 @@ export const EMPTY_ONBOARDING_PREFS: OnboardingPrefs = {
 };
 
 /** Steps that may be skipped without a ready model route. */
-export const SKIPPABLE_STEPS = new Set<OnboardingStepId>(["account", "voice", "developerApi"]);
+export const SKIPPABLE_STEPS = new Set<OnboardingStepId>(["account", "voice"]);
 
 export function parseOnboardingPrefs(raw: unknown): OnboardingPrefs {
   if (!raw || typeof raw !== "object") return { ...EMPTY_ONBOARDING_PREFS };
@@ -95,26 +94,22 @@ export function canAdvanceFromModels(input: { modelReady: boolean }): boolean {
 export const ONBOARDING_STEP_COPY: Record<OnboardingStepId, { title: string; description: string }> = {
   install: {
     title: "Getting Avatar ready",
-    description: "Avatar installs Hermes and checks this computer. This usually finishes on its own.",
+    description: "Avatar is installing what it needs and checking what this computer can do. There is nothing to choose.",
   },
   models: {
-    title: "Choose how Avatar thinks",
-    description: "Set up local models sized for this computer, or connect a cloud provider you already use.",
+    title: "Let’s set up your AI",
+    description: "Avatar picks what suits this computer and leaves room for your other apps. Your chats stay on your devices.",
   },
   defaults: {
-    title: "Applying the best defaults",
-    description: "Avatar creates profiles, a model config, and hardware-aware limits for this computer.",
+    title: "Finishing up",
+    description: "Avatar is saving the recommended settings. You can change any of them later in Settings.",
   },
   account: {
     title: "Reach your other computers",
-    description: "An Avatar account connects this computer to your other enrolled devices.",
+    description: "Optional. Sign in to use Avatar on this computer from your phone or another computer.",
   },
   voice: {
     title: "Spoken replies",
-    description: "Pick a speech engine and whether Avatar reads replies aloud.",
-  },
-  developerApi: {
-    title: "Tools and external API",
-    description: "Hermes ACP is already on for Avatar chat. Optionally share local models with other LLM tools on this computer.",
+    description: "Optional. Avatar can read its replies aloud. Skip this if you prefer reading.",
   },
 };

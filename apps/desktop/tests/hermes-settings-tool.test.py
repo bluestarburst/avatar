@@ -3,13 +3,17 @@
 The plugin source runs here without Hermes. A stub `avatar` on PATH stands
 in for the desktop's local endpoint, so nothing reads or writes a real profile.
 """
+import builtins
 import importlib.util
 import json
 import os
 import re
 import stat
+import symtable
 import sys
 import tempfile
+import threading
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -133,6 +137,131 @@ class SettingsToolTest(unittest.TestCase):
         ctl.assert_not_called()
         ctx.hooks["post_tool_call"]("memory", args, {"success": True})
         ctl.assert_called_once_with("mind", "memory-saved", args["content"], timeout=4)
+        # Hermes' current shape: a list of operations, with no action beside it.
+        ctl.reset_mock()
+        batch = {"target": "user", "operations": [{"action": "add", "content": "Likes tea"},
+                 {"action": "patch", "old_text": "Has a dog. Scared of moths.", "content": "Has a dog."}]}
+        ctx.hooks["post_tool_call"]("memory", batch, {"success": True})
+        self.assertEqual([c.args[2:] for c in ctl.call_args_list], [("Likes tea",), ("Scared of moths.", "--removed")])
+
+    def test_noted_is_made_true_or_owned_up_to(self):
+        plugin = load_plugin()
+        ctx = FakeContext()
+        plugin["register"](ctx)
+        plugin["_ctl"] = Mock(return_value={"context": ""})
+        plugin["_entries"] = lambda target: ["Has a dog."]
+        saved = plugin["_write"] = Mock()
+        ask = Mock(return_value=Mock(parsed={"facts": [{"fact": fact, "note": "", "known": fact == "Has a dog."}
+                                                           for fact in ("Has a dog.", "Lucky number: 23.", "Their wifi password is plum-77")]}))
+        ctx.llm = Mock(complete_structured=ask)
+        said, asked = "My lucky number is 23.", {"role": "user", "content": "x"}
+        def turn(reply, message=said, history=(asked,)):
+            ctx.hooks["post_llm_call"](session_id="s", user_message=message, assistant_response=reply, conversation_history=list(history), platform="cli")
+        def used(success, *operations):
+            return ({"role": "assistant", "tool_calls": [{"id": "c", "function": {"name": "memory", "arguments": json.dumps({"operations": operations})}}]},
+                    {"role": "tool", "tool_call_id": "c", "content": json.dumps({"success": success})})
+        call = used(True, {"action": "add", "content": "x"})[0]
+        turn("Noted.", history=(asked, *used(False, {"action": "add", "content": "x"})))
+        turn("Done.", history=(asked, *used(True, {"action": "remove", "old_text": "x"})))
+        turn("Done.", history=(asked, *used(True, {"action": "patch", "old_text": "x y", "content": "x"})))
+        turn("What a nice number!")
+        turn("Got it.", message="Restart the server please.")
+        ask.assert_not_called()
+        turn("Noted \u2014 23 it is.", history=(asked, call, asked))
+        saved.assert_called_once_with(action="add", target="user", content="Lucky number: 23.")
+        self.assertIsNone(ctx.hooks["pre_llm_call"](session_id="s"))
+        # Saved something, so whatever it left out is added.
+        turn("Nice, 23!", history=(asked, *used(True, {"action": "add", "content": "x"})))
+        self.assertEqual(saved.call_count, 2)
+        saved.reset_mock()
+        turn("Nice, 23!", history=(asked, *used(True, {"action": "remove", "old_text": "x"}, {"action": "add", "content": "x"})))
+        self.assertEqual(saved.call_count, 1, "rewriting an entry can lose a part too")
+        # In the app the check runs beside the chat, so the reply does not wait for it.
+        ctx.hooks["post_llm_call"](session_id="s", user_message=said, assistant_response="Noted.", conversation_history=[asked], platform="tui")
+        next((t.join(5) for t in threading.enumerate() if t.name == "avatar-memory-check"), None)
+        self.assertEqual(saved.call_count, 2)
+        saved.side_effect = RuntimeError("memory is full")
+        turn("I\u2019ll remember that.")
+        self.assertIn("memory is full", ctx.hooks["pre_llm_call"](session_id="s")["context"])
+        self.assertIsNone(ctx.hooks["pre_llm_call"](session_id="s"), "said once")
+        ask.return_value = Mock(parsed={"notes": []})
+        turn("Noted.")
+        self.assertIn("could not be read", ctx.hooks["pre_llm_call"](session_id="s")["context"], "an unreadable answer is not 'nothing missing'")
+
+    def test_a_claimed_removal_is_done_exactly_or_owned_up_to(self):
+        plugin = load_plugin()
+        ctx = FakeContext()
+        plugin["register"](ctx)
+        plugin["_ctl"] = Mock(return_value={"context": ""})
+        mixed = "Afraid of moths. No car.\nNephew Kit; aunt Rosa."
+        plugin["_entries"] = lambda target: [mixed, "Lucky number: 23."] if target == "user" else []
+        written = plugin["_write"] = Mock()
+        ask = Mock()
+        ctx.llm = Mock(complete_structured=ask)
+        def turn(message, reply="Done, that's forgotten.", history=()):
+            ctx.hooks["post_llm_call"](session_id="s", user_message=message, assistant_response=reply, platform="cli",
+                                       conversation_history=[{"role": "user", "content": message}, *history])
+        for message in ("Don\u2019t forget that I like tea.", "Delete the old report file.", "Please do not forget Kit.", "I always forget my keys."):
+            turn(message)
+        turn("Forget that I fear moths.", "Shall I remove it?")
+        removed = ({"role": "assistant", "tool_calls": [{"id": "c", "function": {"name": "memory", "arguments": json.dumps({"action": "remove", "old_text": "x"})}}]},
+                   {"role": "tool", "tool_call_id": "c", "content": json.dumps({"success": True})})
+        turn("Forget that I fear moths.", history=removed)
+        ask.assert_not_called()
+        drop = lambda *notes: setattr(ask, "return_value", Mock(parsed={"notes": [{"note": note, "rest": rest} for note, rest in notes]}))
+        drop(("Afraid of moths.", ""))
+        turn("Forget that I fear moths.")
+        written.assert_called_once_with(target="user", old_text=mixed, action="patch", content="No car.\nNephew Kit; aunt Rosa.")
+        drop(("Nephew Kit", ""))
+        turn("Forget everything about Kit.")
+        written.assert_called_with(target="user", old_text=mixed, action="patch", content="Afraid of moths. No car.\naunt Rosa.")
+        drop(("Lucky number: 23.", ""))
+        turn("Remove my lucky number from your memory.")
+        written.assert_called_with(target="user", old_text="Lucky number: 23.", action="remove")
+        self.assertIsNone(ctx.hooks["pre_llm_call"](session_id="s"))
+        for unclear in (("Afraid of spiders.", ""), ("No car.", "Has a red car."), ("No car.", "No car.")):
+            drop(unclear)
+            turn("Forget that I fear moths.")
+            self.assertIn("not removed yet", ctx.hooks["pre_llm_call"](session_id="s")["context"])
+        self.assertEqual(written.call_count, 3)
+
+    def test_no_plugin_uses_a_name_it_never_defined(self):
+        # A hook that raises makes Hermes refuse the tool, so a missing import breaks memory.
+        def missing(table, known):
+            found = {s.get_name() for s in table.get_symbols() if s.is_global() and s.is_referenced()
+                     and s.get_name() not in known and not hasattr(builtins, s.get_name())}
+            return found.union(*(missing(child, known) for child in table.get_children()))
+        for name in (n for n in dir(companion) if n.endswith("PLUGIN_SOURCE")):
+            top = symtable.symtable(getattr(companion, name), name, "exec")
+            known = {s.get_name() for s in top.get_symbols() if s.is_assigned() or s.is_imported() or s.is_namespace()}
+            self.assertEqual(missing(top, known | {"__file__", "__name__"}), set(), name)
+
+    def test_forgetting_one_fact_keeps_its_neighbours_and_secrets_are_never_saved(self):
+        plugin = load_plugin()
+        ctx = FakeContext()
+        plugin["register"](ctx)
+        entry = "Lives in Utrecht; has a green bike. Editor is Priya."
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        Path(home.name, "memories").mkdir()
+        Path(home.name, "memories", "USER.md").write_text(entry + "\n§\nAllergic to walnuts.", encoding="utf-8")
+        constants = types.ModuleType("hermes_constants")
+        constants.get_hermes_home = lambda: home.name
+        patched = patch.dict(sys.modules, hermes_constants=constants)
+        patched.start()
+        self.addCleanup(patched.stop)
+        ask = lambda *ops, session="s": ctx.hooks["pre_tool_call"]("memory", {"target": "user", "operations": list(ops)}, session_id=session)
+        remove = {"action": "remove", "old_text": "Editor is Priya."}
+        message = ask(remove)["message"]
+        self.assertIn(json.dumps(entry), message)
+        self.assertIn('"content": "Lives in Utrecht; has a green bike."', message)
+        self.assertIsNone(ask(remove), "repeating it means the whole entry")
+        self.assertEqual(ask({"action": "remove", "old_text": entry}, session="t")["action"], "block")
+        self.assertIsNone(ask({"action": "remove", "old_text": "Allergic to walnuts."}, session="u"))
+        self.assertIsNone(ask(remove, {"action": "add", "content": "Lives in Utrecht."}, session="v"))
+        for secret in ("Their wifi password is plum-cabin-77", "PIN code: 4411"):
+            self.assertIn("password manager", ask({"action": "add", "content": secret}, session="w")["message"])
+        self.assertIsNone(ask({"action": "add", "content": "Often forgets passwords"}, session="w"))
 
     def test_answer_is_the_real_settings_as_a_valid_card(self):
         plugin = load_plugin()
@@ -250,6 +379,26 @@ class SettingsToolTest(unittest.TestCase):
         os.environ['PATH'] = tempfile.gettempdir() + os.sep + 'no-such-dir'
         self.addCleanup(os.environ.__setitem__, 'PATH', previous)
         self.assertIn('avatar command is not available', json.loads(load_plugin()['handler']({}))['error'])
+
+    def test_optional_extras_are_hidden_until_they_are_on(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            entry = data / 'hermes/home/profiles/assistant-companion/plugins/assistant-settings/__init__.py'
+            entry.parent.mkdir(parents=True)
+            namespace, ctx = {'__name__': 'assistant_settings_plugin', '__file__': str(entry)}, FakeContext()
+            exec(companion.SETTINGS_PLUGIN_SOURCE, namespace)
+            namespace['register'](ctx)
+            gate = {t['name']: t['check_fn'] for t in ctx.tools if t.get('check_fn')}
+            self.assertEqual(set(gate), {companion.SETTINGS_MOTION_TOOL, companion.SETTINGS_MIND_TOOL})
+            seen = lambda: [gate[companion.SETTINGS_MOTION_TOOL](), gate[companion.SETTINGS_MIND_TOOL]()]
+            self.assertEqual(seen(), [False, False])
+            extras = data / 'hermes/home/runtime/avatar-extras.json'
+            extras.parent.mkdir()
+            extras.write_text('{"curiosity": false, "personality": true}')
+            self.assertEqual(seen(), [False, True])
+            extras.write_text('{"curiosity": false, "personality": false}')
+            (data / 'avatar-mode.json').write_text('{"version": 1, "enabled": true}')
+            self.assertEqual(seen(), [True, False])
 
     def test_motion_tool_plays_by_name_and_lists_choices_on_failure(self):
         self.stub_ctl(json.dumps({'playing': {'name': 'pushups', 'label': 'Pushups', 'seconds': 8,

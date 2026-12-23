@@ -4800,7 +4800,7 @@ fn validate_management_request(
             && matches!(path, "/api/plugins/assistant-native-conversation/control" | "/api/plugins/assistant-native-conversation/work" | "/api/plugins/assistant-native-conversation/result" | "/api/plugins/assistant-native-conversation/models" | "/api/plugins/assistant-native-conversation/voice" | "/api/plugins/assistant-native-conversation/discord-voice")
             && std::env::var("ASSISTANT_HERMES_NATIVE_CONVERSATION_VERSION").as_deref() == Ok("1"))
         || matches!(segments.as_slice(), ["api", "cron", "jobs", job_id] if matches!(method, "GET" | "PUT" | "DELETE") && identifier(job_id))
-        || matches!(segments.as_slice(), ["api", "cron", "jobs", job_id, action] if method == "POST" && identifier(job_id) && matches!(*action, "pause" | "resume" | "trigger"));
+        || matches!(segments.as_slice(), ["api", "cron", "jobs", job_id, action] if method == "POST" && identifier(job_id) && matches!(*action, "pause" | "resume" | "trigger" | "cancel"));
     if !allowed {
         return Err("Hermes management path is not allowed.".to_string());
     }
@@ -6978,12 +6978,19 @@ fn apply_background_profiles_at(paths: &HermesPaths, jobs: &[BackgroundProfileJo
     Ok(ids)
 }
 
+/// The background jobs last applied by this run of the app.
+static BACKGROUND_JOBS: std::sync::Mutex<Option<Vec<BackgroundProfileJob>>> = std::sync::Mutex::new(None);
+
+/// Whether an optional extra (personality or curiosity) runs on this desktop.
+pub(crate) fn background_extras_on() -> bool {
+    BACKGROUND_JOBS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|jobs| jobs.iter().any(|job| job.active))
+}
+
 /// Applies the background profiles once per change; the materializer calls this on every reconcile.
 #[tauri::command]
 pub(crate) async fn assistant_desktop_background_profiles_apply(app: tauri::AppHandle, jobs: Vec<BackgroundProfileJob>) -> Result<Value, String> {
-    static LAST: std::sync::Mutex<Option<Vec<BackgroundProfileJob>>> = std::sync::Mutex::new(None);
     check_background_jobs(&jobs)?;
-    if LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() == Some(&jobs) {
+    if BACKGROUND_JOBS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() == Some(&jobs) {
         return Ok(json!({ "changed": false }));
     }
     let paths = hermes_paths(&app);
@@ -6991,12 +6998,25 @@ pub(crate) async fn assistant_desktop_background_profiles_apply(app: tauri::AppH
     let ids = tauri::async_runtime::spawn_blocking(move || apply_background_profiles_at(&paths, &applied))
         .await.map_err(|e| e.to_string())??;
     crate::avatar_activity::set_jobs(ids.clone());
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(jobs);
+    *BACKGROUND_JOBS.lock().unwrap_or_else(|e| e.into_inner()) = Some(jobs);
     Ok(json!({ "changed": true, "jobs": ids }))
 }
 
-/// Stops a background profile's running cron job through Hermes' own operator cancel.
-pub(crate) fn cancel_cron_run(app: &tauri::AppHandle, profile: &str, job: &str) -> Result<bool, String> {
+/// Stops a background profile's running cron job through Hermes' own operator cancel. The running
+/// management server answers at once; the command needs seconds to start, so it is only the way
+/// out when that server is starting or busy with setup.
+pub(crate) async fn cancel_cron_run(app: &tauri::AppHandle, profile: &str, job: &str) -> Result<bool, String> {
+    let path = format!("/api/cron/jobs/{job}/cancel");
+    if let Ok(answer) = management_request(app, "POST".into(), path, Some(profile.into()), None, None).await {
+        if let Some(cancelled) = answer["cancelled"].as_bool() {
+            return Ok(cancelled);
+        }
+    }
+    let (app, profile, job) = (app.clone(), profile.to_string(), job.to_string());
+    tauri::async_runtime::spawn_blocking(move || cancel_cron_run_by_command(&app, &profile, &job)).await.map_err(|e| e.to_string())?
+}
+
+fn cancel_cron_run_by_command(app: &tauri::AppHandle, profile: &str, job: &str) -> Result<bool, String> {
     let paths = hermes_paths(app);
     let mut command = crate::hidden_process::command(&paths.hermes_path);
     command.args(["--profile", profile, "cron", "cancel", job]);
@@ -7822,6 +7842,7 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
         name: "assistant-curiosity",
         source: ASSISTANT_CURIOSITY_SKILL,
         releases: &[
+            ("2.1.0", "ed7832453e34cce3ba7a715d7ec5bd232f3d9dc0b47ca9de28f13cb925e4abdc"),
             ("2.0.0", "ca02ab88f04ccbd88db47d8fb350556281eeb82b8d575f208a67a418080f18bb"),
             ("1.0.0", "afd09ee462afa4cb04351ccc4a95907984ba4eb768c4c7b30877534efd94c690"),
         ],
@@ -7829,7 +7850,10 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
     ManagedAssistantSkill {
         name: "assistant-personality",
         source: ASSISTANT_PERSONALITY_SKILL,
-        releases: &[("1.0.0", "3428b08628fe52103147b722ad2cab40bba222fe362f4c89ce293600d7325e80")],
+        releases: &[
+            ("1.1.0", "1d44159c8450dd32ccbc3af55ab292990eb76b80383f3ad5ae0ff9e9722cda48"),
+            ("1.0.0", "3428b08628fe52103147b722ad2cab40bba222fe362f4c89ce293600d7325e80"),
+        ],
     },
     ManagedAssistantSkill {
         name: "assistant-rich-presentation",
@@ -7868,6 +7892,7 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
         name: "assistant-self-config",
         source: ASSISTANT_SELF_CONFIG_SKILL,
         releases: &[
+            ("0.8.1", "e705364586ba32b0e936e787ddcf3aae44dbaf84026f5032bc9065f8e8ed3d6a"),
             ("0.8.0", "b93270626ee0277c096ef8d7afbfd0642e1e7a7eec4b06c4d75af9fb6fd3491d"),
             ("0.7.1", "7ee92d2b8bb26282f7126f612a974a5e96f74f5b9606e2006d92c2d2c5c3c396"),
             ("0.7.0", "aa534303b401a9b79daeb96dc9eb47a177bb9220de83e7ff1f77c841a232425e"),

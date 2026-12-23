@@ -18,9 +18,9 @@ describe("Overlay settings", () => {
     expect(await screen.findByText("Overlay state is unavailable.")).toBeTruthy();
   });
 
-  it("shows the controls while the overlay itself is off", async () => {
-    invoke.mockResolvedValue({ enabled: false, overlaySupported: true, vrmEnabled: false, customModelInstalled: false, modelId: null, ttsAutoResponse: false });
+  it("shows the model and position controls", async () => {
+    invoke.mockResolvedValue({ enabled: true, overlaySupported: true, vrmEnabled: false, customModelInstalled: false, modelId: null, ttsAutoResponse: false });
     render(<OverlaySettings />);
-    expect(await screen.findByText("Enable desktop overlay")).toBeTruthy();
+    expect(await screen.findByText("Use custom VRM")).toBeTruthy();
   });
 });

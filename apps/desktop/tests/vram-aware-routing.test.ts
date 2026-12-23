@@ -46,7 +46,7 @@ function routeWith(config: ModelConfig) {
   const route = async (nowMs: number, status: HermesLocalRuntimeStatusResult) => {
     await applyModelRoute({
       store: { profileTemplates: async () => [], modelConfigs: async () => [{ kind: "model_config_put", ...config }] },
-      conversationId: "research",
+      conversationId: "assistant-companion",
       resolveLocal: entry => resolveLocalModel(view, entry.engine, entry.model),
       memory: localRouteMemory({ deviceId: "pc", view, runtime: status }),
       nowMs,
@@ -72,7 +72,7 @@ it("keeps Qwen4 loaded on about 4 GB of a 24 GB GPU although its files are large
       const status = minute % 3 === 0 ? runtime(24) : runtime(20, { [QWEN4]: K128 });
       expect(await route(minute * MIN, status)).toBe(QWEN4);
     }
-    observeTurn("research", { tokensPerSecond: 105, durationMs: 4_000, decodeDurationMs: 3_800 });
+    observeTurn("assistant-companion", { tokensPerSecond: 105, durationMs: 4_000, decodeDurationMs: 3_800 });
     expect(await route(11 * MIN, runtime(20, { [QWEN4]: K128 }))).toBe(QWEN4);
   }
 });
@@ -135,14 +135,14 @@ it("dynamic mode leaves a loaded model whose granted window or speed misses the 
   const speed = routeWith({ configId: "default", name: "Default", entries: [], dynamic: DEFAULT_DYNAMIC_FLOORS });
   expect(await speed(0, runtime(20, { [QWEN4]: K128 }))).toBe(QWEN4);
   // Replies under contention ran at 12 tokens/s, under the 30 tokens/s floor.
-  observeTurn("research", { tokensPerSecond: 12, durationMs: 9_000, decodeDurationMs: 8_000 });
+  observeTurn("assistant-companion", { tokensPerSecond: 12, durationMs: 9_000, decodeDurationMs: 8_000 });
   expect(await speed(4 * MIN, runtime(20, { [QWEN4]: K128 }))).toBe(DENSE);
 });
 
 it("a readiness check finds the same Dynamic route a message would use, without memory facts", async () => {
   const store = { profileTemplates: async () => [], modelConfigs: async () => [{ kind: "model_config_put" as const,
     configId: "default", name: "Default", entries: [], dynamic: DEFAULT_DYNAMIC_FLOORS }] };
-  const route = await resolveModelRoute({ store, conversationId: "research",
+  const route = await resolveModelRoute({ store, conversationId: "assistant-companion",
     resolveLocal: entry => resolveLocalModel(view, entry.engine, entry.model),
     dynamicEntries: () => curatedChatEntries("pc", view) });
   expect(route?.source).toMatchObject({ kind: "local", deviceId: "pc", engine: "llamacpp" });

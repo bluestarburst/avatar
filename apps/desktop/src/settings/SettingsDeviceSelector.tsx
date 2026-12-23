@@ -54,13 +54,16 @@ export function modelInventoryDeviceIds(devices: readonly SettingsDeviceChoice[]
   return devices.filter(device => device.online && !device.local && !device.phone).map(device => device.id).sort();
 }
 
-export function SettingsDeviceSelector({ devices, value, onChange }: {
+export function SettingsDeviceSelector({ devices, value, plain, onChange }: {
   devices: readonly SettingsDeviceChoice[];
   value: string;
+  /** Only the computer's name, and nothing when there is one computer. */
+  plain?: boolean;
   onChange(id: string): void;
 }) {
+  if (plain && devices.length < 2) return null;
   return <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-    <span>Applying settings on</span>
+    {plain ? null : <span>Applying settings on</span>}
     <SelectControl label="Device" size="sm" className="w-auto min-w-36 max-w-full" value={value} onChange={onChange}
       options={devices.map((device) => ({ id: device.id, label: device.name, description: device.local ? "This device" : device.online ? "Online" : "Offline" }))} />
   </div>;

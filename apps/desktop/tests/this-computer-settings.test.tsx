@@ -5,10 +5,13 @@ import userEvent from "@testing-library/user-event";
 
 import type { HarnessAdapter, HermesModelsResult } from "@assistant/adapters/browser";
 import { DesktopSettingsPage } from "../src/components/DesktopSettingsPage.js";
+import { ProviderPages } from "../src/settings/ProviderPages.js";
+import { ProvidersSettings } from "../src/settings/ProvidersSettings.js";
 import { SettingsDeviceSelector } from "../src/settings/SettingsDeviceSelector.js";
 import { ThisComputerSettings } from "../src/settings/ThisComputerSettings.js";
 import { createLocalDeviceRuntimeClient } from "../src/settings/deviceRuntimeClient.js";
 import { createDeviceRuntimeHost } from "../src/settings/deviceRuntimeHost.js";
+import { openProvider } from "./providerPagesHarness.js";
 import type { NativeSetupStatus } from "../src/tauriBridge.js";
 
 const native = vi.hoisted(() => ({
@@ -50,18 +53,16 @@ function localClient(owner = harness(), allowPreparation = true) {
 const ollamaReady = (models: string[] = []) => ({
   provider: "ollama", installed: true, serverReachable: true, version: "0.40.21", status: "ready", systemMemoryGb: 64, models,
 });
-async function openEngine(name: RegExp) {
-  await userEvent.setup().click(await screen.findByRole("button", { name }));
-}
+const renderProviders = (client = localClient()) => render(<ProviderPages><ProvidersSettings client={client} /></ProviderPages>);
 
-it("shows each local engine as its own card instead of a Local provider tab", async () => {
+it("offers a card for each local engine and leaves engines out of the computer page", async () => {
+  renderProviders();
+  const engines = await screen.findByRole("region", { name: "On this computer" });
+  for (const name of [/^Strata/, /^Ollama/, /^Hermes built-in/, /^Add your own/]) expect(within(engines).getByRole("button", { name })).toBeTruthy();
+  cleanup();
   render(<ThisComputerSettings client={localClient()} />);
-  const engines = await screen.findByRole("region", { name: "Local engines" });
-  expect(within(engines).queryByRole("tab", { name: "Local" })).toBeNull();
-  expect(within(engines).queryByRole("tab", { name: "Ollama" })).toBeNull();
-  expect(within(engines).getByRole("button", { name: /^Ollama/ })).toBeTruthy();
-  expect(within(engines).getByRole("button", { name: /^llama\.cpp/ })).toBeTruthy();
-  expect(screen.getByText("Installations & background service")).toBeTruthy();
+  expect(await screen.findByText("Installations & background service")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Ollama/ })).toBeNull();
 });
 
 it("groups Ollama models by publisher with context, size and status", async () => {
@@ -75,8 +76,8 @@ it("groups Ollama models by publisher with context, size and status", async () =
     if (command === "assistant_desktop_ollama_residency") return false;
     return null;
   });
-  render(<ThisComputerSettings client={localClient()} />);
-  await openEngine(/^Ollama 0\.40\.21/);
+  renderProviders(localClient());
+  await openProvider("Ollama");
   const official = await screen.findByRole("list", { name: "Ollama models from Ollama library" });
   const qwen = within(official).getByRole("listitem", { name: "Qwen3.5 4B" });
   expect(within(qwen).getByText("Installed")).toBeTruthy();
@@ -95,8 +96,8 @@ it("disables model downloads when the build only uses existing runtimes", async 
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   native.invoke.mockImplementation(async (command: string) => command === "assistant_desktop_ollama_status" ? ollamaReady()
     : command === "assistant_desktop_runtime_installations" ? [] : command === "assistant_desktop_ollama_residency" ? false : null);
-  render(<ThisComputerSettings client={localClient(harness(), false)} />);
-  await openEngine(/^Ollama/);
+  renderProviders(localClient(harness(), false));
+  await openProvider("Ollama");
   expect((await screen.findByRole("button", { name: "Download Inkling 2 Mini" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
@@ -118,7 +119,8 @@ it("offers live setup progress and recovery controls from Computer & runtimes", 
     return null;
   });
   const user = userEvent.setup();
-  render(<DesktopSettingsPage onClose={() => undefined} models={null} runtimes={<ThisComputerSettings client={localClient()} />}
+  const openProviders = vi.fn();
+  render(<DesktopSettingsPage onClose={() => undefined} permissions={null} models={null} runtimes={<ThisComputerSettings client={localClient()} onOpenProviders={openProviders} />}
     voice={null} updates={null} account={null} devices={null} initialSection="runtimes" />);
   const setup = within(screen.getByRole("region", { name: "Setup status and diagnostics" }));
   expect(await setup.findByText("Readiness check paused")).toBeTruthy();
@@ -127,7 +129,7 @@ it("offers live setup progress and recovery controls from Computer & runtimes", 
   await user.click(setup.getByRole("button", { name: "Download diagnostics" }));
   expect(await setup.findByText("Diagnostics saved.")).toBeTruthy();
   await user.click(setup.getByRole("button", { name: "Local engine settings" }));
-  expect(document.activeElement).toBe(screen.getByRole("group", { name: "Local engines" }));
+  expect(openProviders).toHaveBeenCalledOnce();
   await user.click(setup.getByRole("button", { name: "Retry setup" }));
   expect(await setup.findByText("Installing components")).toBeTruthy();
   act(() => native.listeners.get("assistant://setup-progress")!({
@@ -227,11 +229,12 @@ it("sets up Inkling from one Local runtimes action when neither its engine nor m
     });
     const owner = harness();
     const user = userEvent.setup();
-    render(<ThisComputerSettings client={localClient(owner)} />);
+    const client = localClient(owner);
+    render(<><ThisComputerSettings client={client} /><ProviderPages><ProvidersSettings client={client} /></ProviderPages></>);
     expect(await screen.findByText("No local model server is running yet.")).toBeTruthy();
-    await openEngine(/^Ollama/);
-    const row = () => screen.getByRole("listitem", { name: "Inkling 2 Mini" });
-    expect(within(await screen.findByRole("listitem", { name: "Inkling 2 Mini" })).getByText("19 GB · needs 32 GB memory")).toBeTruthy();
+    await openProvider("Ollama");
+    const row = () => within(screen.getByRole("group", { name: "Ollama advanced settings" })).getByRole("listitem", { name: "Inkling 2 Mini" });
+    expect(within(await within(screen.getByRole("group", { name: "Ollama advanced settings" })).findByRole("listitem", { name: "Inkling 2 Mini" })).getByText("19 GB · needs 32 GB memory")).toBeTruthy();
     await user.click(within(row()).getByRole("button", { name: "Download Inkling 2 Mini" }));
     expect(await within(row()).findByText("Installed")).toBeTruthy();
     expect(within(row()).getByRole("button", { name: "Remove Inkling 2 Mini" })).toBeTruthy();
@@ -270,10 +273,10 @@ it("shows an installed model tag with Remove, and Download again once removed", 
     return null;
   });
   const user = userEvent.setup();
-  render(<ThisComputerSettings client={localClient()} />);
-  await openEngine(/^Ollama/);
-  const row = () => screen.getByRole("listitem", { name: "Qwen4 35B-A3B" });
-  expect(await screen.findByRole("button", { name: "Remove Qwen4 35B-A3B" })).toBeTruthy();
+  renderProviders(localClient());
+  await openProvider("Ollama");
+  const row = () => within(screen.getByRole("group", { name: "Ollama advanced settings" })).getByRole("listitem", { name: "Qwen4 35B-A3B" });
+  expect(await within(screen.getByRole("group", { name: "Ollama advanced settings" })).findByRole("button", { name: "Remove Qwen4 35B-A3B" })).toBeTruthy();
   expect(within(row()).getByText("Installed")).toBeTruthy();
   expect(within(row()).queryByRole("button", { name: "Download Qwen4 35B-A3B" })).toBeNull();
 
@@ -287,7 +290,7 @@ it("shows an installed model tag with Remove, and Download again once removed", 
 it("scopes the device selector to the runtime page", async () => {
   const user = userEvent.setup();
   const changeDevice = vi.fn();
-  render(<DesktopSettingsPage onClose={() => undefined} models={<p>Shared profiles</p>} configs={<p>Shared configs</p>}
+  render(<DesktopSettingsPage onClose={() => undefined} permissions={null} models={<p>Shared profiles</p>}
     runtimes={<SettingsDeviceSelector devices={[{ id: "here", name: "This computer", local: true, online: true },
       { id: "studio", name: "Studio", online: true }]} value="here" onChange={changeDevice} />}
     voice={<p>Voice</p>} updates={<p>Updates</p>} account={<p>Accounts</p>} devices={<p>Devices</p>} initialSection="installations" />);
@@ -302,8 +305,18 @@ it("scopes the device selector to the runtime page", async () => {
   }
 });
 
+it("opens Permissions from an approval and shows the approval choices, project folder and chat apps", async () => {
+  const user = userEvent.setup();
+  render(<DesktopSettingsPage onClose={() => undefined} models={null} runtimes={null} voice={null} updates={null} account={null} devices={null}
+    permissions={<><p>Approval choices</p><p>Project folder</p></>} communications={<p>Discord setup</p>} initialSection="approvals" />);
+  expect(screen.getByText("Approval choices")).toBeTruthy();
+  expect(screen.getByText("Project folder")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Communications/ }));
+  expect(screen.getByText("Discord setup")).toBeTruthy();
+});
+
 it("exposes Developer API in the settings shell when provided", () => {
-  render(<DesktopSettingsPage onClose={() => undefined} models={null} runtimes={null} voice={null}
+  render(<DesktopSettingsPage onClose={() => undefined} permissions={null} models={null} runtimes={null} voice={null}
     updates={null} account={null} devices={null} developerApi={<p>API surface</p>} initialSection="developerApi" />);
   expect(screen.getByRole("button", { name: /^Developer API/ })).toBeTruthy();
   expect(screen.getByText("API surface")).toBeTruthy();
@@ -325,8 +338,8 @@ it("persists the per-computer Keep the model ready toggle for local Ollama and h
     return null;
   });
   const user = userEvent.setup();
-  const { unmount } = render(<ThisComputerSettings client={localClient()} />);
-  await openEngine(/^Ollama/);
+  const { unmount } = renderProviders(localClient());
+  await openProvider("Ollama");
   const toggle = await screen.findByRole("switch", { name: "Keep the model ready" });
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   await user.click(toggle);
@@ -338,8 +351,8 @@ it("persists the per-computer Keep the model ready toggle for local Ollama and h
   unmount();
 
   provider = "external";
-  render(<ThisComputerSettings client={localClient()} />);
-  await openEngine(/^Ollama/);
+  renderProviders(localClient());
+  await openProvider("Ollama");
   expect(await screen.findByText(/external model server/i)).toBeTruthy();
   expect(screen.queryByRole("switch", { name: "Keep the model ready" })).toBeNull();
 });

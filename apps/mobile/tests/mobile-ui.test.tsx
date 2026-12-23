@@ -56,6 +56,13 @@ type TestMesh = {
   viewState: TestMeshView;
 };
 
+/** The voice sample the person imported on this phone; none ships with the app. */
+const savedVoice = vi.hoisted(() => ({ reference: undefined as File | undefined }));
+vi.mock("../src/clientTts.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/clientTts.js")>(),
+  clientVoiceReference: async () => savedVoice.reference,
+}));
+
 const meshHarness = vi.hoisted(() => ({
   instances: [] as TestMesh[],
   nextStartPromise: null as Promise<void> | null,
@@ -533,12 +540,13 @@ describe("MobileApp", () => {
     await user.click(await screen.findByRole("button", { name: /Voice Playback/ }));
     await user.click(screen.getByRole("combobox", { name: /Generate speech on/ }));
     await user.click(await screen.findByRole("option", { name: "Host" }));
-    expect(await screen.findByText(/Your host is downloading OmniVoice: Downloading voice model\./)).toBeTruthy();
-    expect(mesh.calls).toContain("voice:omnivoice:true");
-    await user.click(screen.getByRole("combobox", { name: /Host voice/ }));
-    await user.click(await screen.findByRole("option", { name: "Pocket TTS" }));
-    expect(await screen.findByText(/Your host is downloading Pocket TTS/)).toBeTruthy();
+    expect(await screen.findByText(/Your host is downloading Pocket TTS: Downloading voice model\./)).toBeTruthy();
     expect(mesh.calls).toContain("voice:pocket:true");
+    expect(mesh.calls).not.toContain("voice:omnivoice:true");
+    await user.click(screen.getByRole("combobox", { name: /Host voice/ }));
+    await user.click(await screen.findByRole("option", { name: "OmniVoice" }));
+    expect(await screen.findByText(/Your host is downloading OmniVoice/)).toBeTruthy();
+    expect(mesh.calls).toContain("voice:omnivoice:true");
     localStorage.removeItem("assistant.tts.hostModel");
     localStorage.removeItem("assistant.tts.source");
   });
@@ -547,9 +555,10 @@ describe("MobileApp", () => {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
       localStorage.clear();
+      savedVoice.reference = undefined;
     });
 
-    function setup(model: string, automatic: boolean, host: boolean) {
+    function setup(model: string, automatic: boolean, host: boolean, importedReference = !host && model === "pocket") {
       localStorage.setItem("assistant.tts.source", host ? "host" : "device");
       localStorage.setItem(host ? "assistant.tts.hostModel" : "assistant.tts.clientModel", model);
       localStorage.setItem("assistant.tts.autoRead", String(automatic));
@@ -566,9 +575,7 @@ describe("MobileApp", () => {
           queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data })));
         }
       });
-      const originalFetch = globalThis.fetch;
-      vi.stubGlobal("fetch", (url: RequestInfo | URL, options?: RequestInit) =>
-        String(url).endsWith("companion-reference.mp3") ? Promise.resolve(new Response(pcm.slice().buffer)) : originalFetch(url, options));
+      if (importedReference) savedVoice.reference = new File([pcm.slice().buffer], "my-voice.wav", { type: "audio/wav" });
       vi.stubGlobal("AudioContext", class {
         destination = {};
         state = "running";
@@ -673,6 +680,16 @@ describe("MobileApp", () => {
       expect(load).not.toHaveBeenCalled();
     });
 
+    it("asks for a voice reference instead of failing silently when Pocket has none on this phone", async () => {
+      const { clips, generated } = setup("pocket", false, false, false);
+      fireEvent.click(await screen.findByRole("button", { name: "Avatar preferences" }));
+      fireEvent.click(await screen.findByRole("button", { name: /Voice Playback/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Preview voice" }));
+      expect(await screen.findByText(/reference/i, { selector: "[role=alert], [role=status], [role=alert] *, [role=status] *" })).toBeTruthy();
+      expect(generated).toHaveLength(0);
+      expect(clips).toHaveLength(0);
+    });
+
     it("hangs up during host generation and discards a late clip after redial", async () => {
       const { clips, controls, stream, reply } = setup("pocket", false, false);
       let finish!: () => void;
@@ -680,14 +697,14 @@ describe("MobileApp", () => {
         finish = () => resolve();
         signal.addEventListener("abort", () => reject(new DOMException("Cancelled", "AbortError")), { once: true });
       }));
-      fireEvent.click(await screen.findByRole("button", { name: "Call Teto" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Start call" }));
       const hangup = await screen.findByRole("button", { name: "Hang up call" });
       reply("interrupted", "Do not play this.");
       await waitFor(() => expect(stream).toHaveBeenCalledOnce());
       const signal = stream.mock.calls[0]![3];
       fireEvent.click(hangup);
       await waitFor(() => expect(signal.aborted).toBe(true));
-      fireEvent.click(await screen.findByRole("button", { name: "Call Teto" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Start call" }));
       await screen.findByRole("button", { name: "Hang up call" });
       const second = controls.filter(r => r.action === "start")[1]!;
       await act(async () => { finish(); });
@@ -700,7 +717,7 @@ describe("MobileApp", () => {
 
     it("keeps the Avatar call when the visible thread changes to a specialist", async () => {
       const { controls, stop } = setup("pocket", false, false);
-      fireEvent.click(await screen.findByRole("button", { name: "Call Teto" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Start call" }));
       const hangup = await screen.findByRole("button", { name: "Hang up call" });
       await waitFor(() => expect(controls[0]).toMatchObject({ action: "start", conversationId: "assistant-companion" }));
       const mesh = meshHarness.instances.at(-1)!;
@@ -715,8 +732,9 @@ describe("MobileApp", () => {
     });
 
     it.each(["pocket", "omnivoice"])("uses host %s during calls, releases failed playback and speaks the next turn", async model => {
+      localStorage.setItem("assistant.tts.hostModel", model);
       const { clips, controls, stop, load, stream, reply, prepare } = setup(model, false, false);
-      fireEvent.click(await screen.findByRole("button", { name: "Call Teto" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Start call" }));
       const hangup = await screen.findByRole("button", { name: "Hang up call" });
       await waitFor(() => expect(controls[0]).toMatchObject({ action: "start", model, conversationId: "assistant-companion" }));
       const speech = model === "pocket" ? stream : load;
@@ -842,7 +860,7 @@ describe("MobileApp", () => {
 
     const input = screen.getByRole("textbox", { name: "Message to Avatar" }) as HTMLTextAreaElement;
     expect(input.disabled).toBe(false);
-    expect((screen.getByRole("button", { name: "Call Teto" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Start call" }) as HTMLButtonElement).disabled).toBe(true);
     await user.type(input, "Message for when my host connects");
     expect(input.value).toBe("Message for when my host connects");
     const send = screen.getByRole("button", { name: "Send message" }) as HTMLButtonElement;

@@ -29,6 +29,49 @@ pub struct Activity {
     /// Hermes job IDs of this desktop's background profiles, from setup.
     pub jobs: HashMap<String, String>,
     pub last_cancel: Option<(String, String, &'static str)>,
+    /// What the operating system last reported about the person, in any app.
+    pub computer: Computer,
+}
+
+/// The person at the computer, whichever app they are using.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Computer {
+    pub last_input_ms: u64,
+    /// A full-screen app or a presentation: a film or a gamepad sends no input.
+    pub full_screen: bool,
+}
+
+impl Computer {
+    #[cfg(windows)]
+    pub fn now(now: u64) -> Self {
+        use windows_sys::Win32::{System::SystemInformation::GetTickCount, UI::{Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
+            Shell::{SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN}}};
+        let mut input = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        let mut state = 0;
+        // SAFETY: both calls only fill the local values they are given.
+        let (known, asked) = unsafe { (GetLastInputInfo(&mut input) != 0, SHQueryUserNotificationState(&mut state) >= 0) };
+        let quiet = u64::from(unsafe { GetTickCount() }.wrapping_sub(input.dwTime));
+        Self {
+            last_input_ms: if known { now.saturating_sub(quiet) } else { 0 },
+            full_screen: asked && matches!(state, QUNS_BUSY | QUNS_PRESENTATION_MODE | QUNS_RUNNING_D3D_FULL_SCREEN),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn now(now: u64) -> Self {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventSourceSecondsSinceLastEventType(state: i32, event: u32) -> f64;
+        }
+        // SAFETY: a plain query with the documented constants: combined session state (0), any input event (!0).
+        let quiet = unsafe { CGEventSourceSecondsSinceLastEventType(0, u32::MAX) };
+        Self { last_input_ms: if quiet.is_finite() && quiet >= 0.0 { now.saturating_sub((quiet * 1000.0) as u64) } else { 0 }, full_screen: false }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    pub fn now(_now: u64) -> Self {
+        Self::default()
+    }
 }
 
 /// What the open window reports about live work.
@@ -61,7 +104,7 @@ impl Activity {
 
     /// Seconds since the person last did anything, counting app start as activity.
     pub fn idle_seconds(&self, window: Option<&WindowSnapshot>, now: u64) -> u64 {
-        let last = window.and_then(|w| w.last_input_ms).unwrap_or(0).max(self.last_interaction_ms).max(self.started_ms);
+        let last = window.and_then(|w| w.last_input_ms).unwrap_or(0).max(self.last_interaction_ms).max(self.computer.last_input_ms).max(self.started_ms);
         now.saturating_sub(last) / 1000
     }
 
@@ -82,6 +125,9 @@ impl Activity {
         if idle < idle_required {
             reasons.push(format!("the person was active {idle}s ago (needs {idle_required}s)"));
         }
+        if self.computer.full_screen {
+            reasons.push("a full-screen app is open".into());
+        }
         if let Some(window) = window {
             if window.open_runs > 0 || window.streaming > 0 {
                 reasons.push("a conversation or teammate is working".into());
@@ -101,6 +147,11 @@ impl Activity {
         self.last_interaction_ms = self.last_interaction_ms.max(now);
         self.last_source = source.chars().take(32).collect();
         self.claim.take().filter(|claim| claim.until_ms > now)
+    }
+
+    /// The person came back, in any app, while this run was working.
+    fn returned(&self, run_id: &str, since: u64) -> bool {
+        self.claim.as_ref().is_some_and(|claim| claim.run_id == run_id) && (self.computer.full_screen || self.computer.last_input_ms > since)
     }
 
     /// A priority job started. Returns the claim to cancel, if one was running.
@@ -150,12 +201,10 @@ fn cancel(app: &tauri::AppHandle, claim: Claim) {
             let _ = crate::avatar_motion::background(&app, None, None).await;
         }
         let status = if let Some(job) = job {
-            let profile = claim.profile.clone();
-            let handle = app.clone();
-            match tauri::async_runtime::spawn_blocking(move || crate::hermes_backend::cancel_cron_run(&handle, &profile, &job)).await {
-                Ok(Ok(true)) => "accepted",
-                Ok(Ok(false)) => "unconfirmed",
-                _ => "failed",
+            match crate::hermes_backend::cancel_cron_run(&app, &claim.profile, &job).await {
+                Ok(true) => "accepted",
+                Ok(false) => "unconfirmed",
+                Err(_) => "failed",
             }
         } else {
             "job unavailable"
@@ -196,9 +245,34 @@ async fn window_snapshot(app: &tauri::AppHandle) -> Result<WindowSnapshot, Strin
     WindowSnapshot::parse(&value)
 }
 
+/// Refreshes what the operating system knows about the person.
+fn look() {
+    let now = crate::avatar_mind::now_ms();
+    let computer = Computer::now(now);
+    with(|activity| activity.computer = computer);
+}
+
+/// Stops a run as soon as the person touches the computer, in any app.
+fn watch(app: &tauri::AppHandle, run_id: String, since: u64) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            look();
+            if with(|activity| activity.returned(&run_id, since)) {
+                return mark(&app, "computer");
+            }
+            if !with(|activity| activity.live_claim(crate::avatar_mind::now_ms()).is_some_and(|claim| claim.run_id == run_id)) {
+                return;
+            }
+        }
+    });
+}
+
 /// `avatar activity`: idle time and anything keeping background work out.
 pub async fn snapshot(app: &tauri::AppHandle) -> Result<Value, String> {
     let window = window_snapshot(app).await;
+    look();
     let now = crate::avatar_mind::now_ms();
     Ok(with(|activity| {
         let live = window.as_ref().ok();
@@ -297,6 +371,7 @@ pub async fn admit(app: &tauri::AppHandle, profile: &str, idle_seconds: u64) -> 
     }
     let idle_seconds = idle_seconds.clamp(60, 3600);
     // Cheap checks first, so a busy desktop never even asks the window.
+    look();
     let early = with(|activity| activity.refusals(profile, idle_seconds, None, crate::avatar_mind::now_ms()));
     if !early.is_empty() {
         return Ok(json!({ "admitted": false, "reasons": early }));
@@ -317,6 +392,8 @@ pub async fn admit(app: &tauri::AppHandle, profile: &str, idle_seconds: u64) -> 
     if !admitted.is_empty() {
         return Ok(json!({ "admitted": false, "reasons": admitted }));
     }
+    // A second's grace, since the operating system's clock is coarser than ours.
+    watch(app, run_id.clone(), now + 1000);
     if profile == "curiosity" {
         // The avatar is visibly off exploring; it clears on release, cancel or timeout.
         let _ = crate::avatar_motion::background(app, Some("explore".into()), Some(max_seconds(profile) as f64)).await;
@@ -372,6 +449,32 @@ mod tests {
         let typed = WindowSnapshot { last_input_ms: Some(START + 4 * MIN), ..idle_window() };
         assert_eq!(activity.idle_seconds(Some(&typed), START + 5 * MIN), 60);
         assert!(!activity.refusals("curiosity", 300, Some(&typed), START + 5 * MIN).is_empty());
+    }
+
+    #[test]
+    fn a_person_busy_in_another_app_keeps_background_work_out_and_stops_a_running_one() {
+        let mut activity = Activity::new(START);
+        let later = START + 30 * MIN;
+        activity.computer.last_input_ms = later - 10_000;
+        assert_eq!(activity.idle_seconds(Some(&idle_window()), later), 10);
+        assert!(activity.refusals("curiosity", 300, Some(&idle_window()), later)[0].contains("10s ago"));
+        // A film or a game with a gamepad sends no input.
+        activity.computer = Computer { last_input_ms: 0, full_screen: true };
+        assert_eq!(activity.refusals("curiosity", 300, Some(&idle_window()), later), vec!["a full-screen app is open".to_string()]);
+        activity.computer = Computer::default();
+        activity.claim = Some(Claim { run_id: "current".into(), profile: "curiosity".into(), until_ms: later + MIN });
+        assert!(!activity.returned("current", later));
+        activity.computer.last_input_ms = later + 5_000;
+        assert!(activity.returned("current", later));
+        assert!(!activity.returned("previous", later), "an old watcher leaves a newer run alone");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_reports_when_the_person_last_touched_the_computer() {
+        let now = crate::avatar_mind::now_ms();
+        let seen = Computer::now(now);
+        assert!(seen.last_input_ms > 0 && seen.last_input_ms <= now);
     }
 
     #[test]

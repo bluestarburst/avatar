@@ -1792,7 +1792,11 @@ export class MobileBrowserMeshChat {
           expectedTargetDeviceId: this.deviceId,
           expectedHostSigningPublicKey: pending.pinnedHostSigningPublicKey,
         });
-        if (!result.accepted) throw new Error(result.message);
+        if (!result.accepted) {
+          // Say why, even when a background refresh of a saved enrollment is refused.
+          this.connectionMessage = result.message;
+          throw new Error(result.message);
+        }
         if (
           !result.enrollmentEpoch
           || !result.hostEpoch
@@ -1825,6 +1829,7 @@ export class MobileBrowserMeshChat {
           // A refresh of the same pairing only renews the authority epoch; keep
           // the live workspace, which is already synchronizing.
           this.enrollmentStatus = "enrolled";
+          this.connectionMessage = result.message;
           pending.resolve();
           if (previous?.harnessAuthorityEpoch !== result.harnessAuthorityEpoch) {
             void this.refreshHarnessFleet().catch(() => undefined);
@@ -2076,11 +2081,13 @@ export class MobileBrowserMeshChat {
         agent,
         modelConfig,
       });
-      if (!preferred) return;
       if (!this.enrolledHost) {
-        void this.enrollWithHost(preferred).catch(() => undefined);
+        // The lists this phone holds may be older than every computer it can
+        // reach. It only learns the current ones from a computer, so any will do.
+        void this.enrollWithHost(preferred ?? candidates[0]!.deviceId).catch(() => undefined);
         return;
       }
+      if (!preferred) return;
       if (preferred !== currentHostId && (matchedPriority || !currentOnline)) {
         void this.switchConversationHost(preferred).catch(() => undefined);
       }

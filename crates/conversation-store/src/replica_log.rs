@@ -320,7 +320,7 @@ pub(crate) fn valid_id(id: &str) -> bool {
 /// Profile templates: account-wide, replicated to every device.
 pub(crate) const PROFILE_STREAM: &str = "profiles";
 /// Roster events, the only ones the account stream carries.
-pub(crate) const ACCOUNT_KINDS: &[&str] = &["roster_add", "roster_revoke", "roster_rename", "writer_retired"];
+pub(crate) const ACCOUNT_KINDS: &[&str] = &["roster_add", "roster_revoke", "roster_restore", "roster_rename", "writer_retired"];
 const PROFILE_KINDS: &[&str] = &[
     "profile_template_put", "profile_template_imported", "profile_template_removed",
     "model_config_put", "model_config_removed", "device_runtime_state",

@@ -5,6 +5,7 @@ interface Item { id: string; kind: string; value: Record<string, unknown>; statu
 interface Mind {
   style: { mood?: { name: string; level: number } };
   traits: Record<string, number>;
+  traitGoals?: Record<string, number>;
   interests: { label: string }[];
   discoveries: { id: string; topic: string; summary: string }[];
   suggestions: Item[];
@@ -31,7 +32,7 @@ export function PersonalityReview() {
     {error && <p role="alert">{error}</p>}
     {mind && <>
       <p>Mood · {mood && mood.level > 0 ? mood.name : "Neutral"}</p>
-      <p>Traits · {Object.entries(mind.traits).map(([k,v]) => k + " " + Math.round(v*100) + "%").join(", ") || "Default"}</p>
+      <p>Traits · {Object.entries(mind.traits).map(([k,v]) => k + " " + Math.round(v*100) + "%" + (mind.traitGoals?.[k] === undefined ? "" : " (moving to " + Math.round(mind.traitGoals[k]*100) + "%, up to 5% a week)")).join(", ") || "Default"}</p>
       <p>Interests · {mind.interests.map(i => i.label).join(", ") || "None yet"}</p>
       {mind.discoveries.map(d => <details key={d.id}><summary>{d.topic}</summary>{d.summary}</details>)}
       {mind.suggestions.filter(s => s.status === "pending").map(s =>

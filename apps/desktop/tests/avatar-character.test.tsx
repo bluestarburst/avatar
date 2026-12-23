@@ -113,7 +113,7 @@ describe.skipIf(!harnessAvailable || !hermesProfileRuntimeAvailable)("the saved 
     render(<PersonalitySettings replica={device.store} characters={characters} replicaChanged={() => reconcile(device)} />);
     await screen.findByDisplayValue("Rin", {}, { timeout: 30_000 });
     await user.click(screen.getByRole("button", { name: "Reset to default" }));
-    await screen.findByText(/Restored the Teto default/);
+    await screen.findByText(/Restored the Avatar default/);
     await user.click(screen.getByRole("button", { name: "Save character" }));
     await screen.findByText(/Saved. Your next reply uses this character/, {}, { timeout: 60_000 });
     expect(await saved(device)).toBe(known.avatar.instructions);

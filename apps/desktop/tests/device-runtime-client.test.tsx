@@ -9,9 +9,12 @@ import {
 } from "@assistant/core/browser";
 import { deviceRuntimeSnapshotSchema } from "../../../packages/core/src/harness-fleet/protocol.js";
 import { createConnectedDeviceRuntimePublisher, RemoteHarnessHostController } from "../src/remoteHarnessHostController.js";
-import { createLocalDeviceRuntimeClient, createRemoteDeviceRuntimeClient } from "../src/settings/deviceRuntimeClient.js";
+import { createLocalDeviceRuntimeClient, createRemoteDeviceRuntimeClient, type DeviceRuntimeClient } from "../src/settings/deviceRuntimeClient.js";
 import type { DeviceRuntimeHost } from "../src/settings/deviceRuntimeHost.js";
+import { ProviderPages } from "../src/settings/ProviderPages.js";
+import { ProvidersSettings } from "../src/settings/ProvidersSettings.js";
 import { ThisComputerSettings } from "../src/settings/ThisComputerSettings.js";
+import { openProvider } from "./providerPagesHarness.js";
 import fixture from "../../../packages/core/tests/fixtures/device-runtime-snapshot.json";
 
 const model = "hf.co/ggml-org/Inkling-2-Mini-GGUF:IQ4_NL";
@@ -88,8 +91,15 @@ async function remote() {
 }
 
 async function openOllama() {
-  await userEvent.setup().click(screen.getByRole("button", { name: /^Ollama/ }));
+  await openProvider("Ollama");
 }
+const advanced = () => within(screen.getByRole("group", { name: "Ollama advanced settings" }));
+
+/** Both pages that read and change one computer's runtimes. */
+const RuntimePages = ({ client }: { client: DeviceRuntimeClient }) => <>
+  <ThisComputerSettings client={client} />
+  <ProviderPages><ProvidersSettings client={client} /></ProviderPages>
+</>;
 
 async function assertRuntimeControls() {
   expect(await screen.findByText("NVIDIA")).toBeTruthy();
@@ -111,18 +121,18 @@ it("renders the same runtime sections and enabled controls for a local and a rem
     read: async () => snapshot, subscribe: () => () => undefined,
     manageModels: async () => ({ status: "ok" }),
   } as DeviceRuntimeHost;
-  const local = render(<ThisComputerSettings client={createLocalDeviceRuntimeClient(snapshot.deviceId, localHost)} />);
+  const local = render(<RuntimePages client={createLocalDeviceRuntimeClient(snapshot.deviceId, localHost)} />);
   await assertRuntimeControls();
   local.unmount();
   const { client } = await remote();
-  render(<ThisComputerSettings client={client} />);
+  render(<RuntimePages client={client} />);
   await assertRuntimeControls();
 });
 
 it("routes edits to the selected host and applies broadcast settings and download progress", async () => {
   const { client, commands, publish } = await remote();
   const user = userEvent.setup();
-  render(<ThisComputerSettings client={client} />);
+  render(<RuntimePages client={client} />);
   await screen.findByText("NVIDIA");
   await openOllama();
   await user.click(screen.getByRole("switch", { name: "Keep the model ready" }));
@@ -136,7 +146,7 @@ it("routes edits to the selected host and applies broadcast settings and downloa
   expect((screen.getByRole("switch", { name: "Keep the model ready" }) as HTMLInputElement).checked).toBe(true);
   expect(screen.getByRole("combobox", { name: "Ollama installation" }).textContent).toContain("Existing installation");
 
-  await user.click(screen.getByRole("button", { name: "Download Inkling 2 Mini" }));
+  await user.click(advanced().getByRole("button", { name: "Download Inkling 2 Mini" }));
   expect(commands.filter(command => command.action === "device.runtimes.mutate" || command.action === "device.runtimes.setupModel"))
     .toEqual([
       expect.objectContaining({ action: "device.runtimes.mutate", keepModelReady: true }),
@@ -145,13 +155,13 @@ it("routes edits to the selected host and applies broadcast settings and downloa
     ]);
   const progress = { kind: "model", model, phase: "downloading", status: "Downloading", completed: 500_000_000, total: 2_000_000_000, updatedAt: new Date().toISOString() } as const;
   await publish({ event: "device.download.progress", payload: progress });
-  expect((screen.getByRole("progressbar", { name: "Inkling 2 Mini download" }) as HTMLProgressElement).value).toBe(25);
-  expect(screen.getByText(/25%/)).toBeTruthy();
+  expect((advanced().getByRole("progressbar", { name: "Inkling 2 Mini download" }) as HTMLProgressElement).value).toBe(25);
+  expect(advanced().getByText(/25%/)).toBeTruthy();
   await publish({ event: "device.download.progress", payload: { ...progress, phase: "ready" } });
   await publish({ event: "device.runtimes.changed", payload: {
     ...updated, updatedAt: new Date(Date.now() + 500).toISOString(), ollama: { ...updated.ollama!, models: [...updated.ollama!.models, model] },
   } });
-  const row = screen.getByRole("listitem", { name: "Inkling 2 Mini" });
+  const row = advanced().getByRole("listitem", { name: "Inkling 2 Mini" });
   expect(within(row).getByText("Installed")).toBeTruthy();
   expect(within(row).getByRole("button", { name: "Remove Inkling 2 Mini" })).toBeTruthy();
   expect(within(row).queryByRole("progressbar")).toBeNull();
@@ -161,15 +171,15 @@ it("routes edits to the selected host and applies broadcast settings and downloa
   expect(commands.filter(command => command.action === "device.runtimes.removeModel")).toEqual([
     expect.objectContaining({ action: "device.runtimes.removeModel", model }),
   ]);
-  const available = await screen.findByRole("button", { name: "Download Inkling 2 Mini" });
+  const available = await advanced().findByRole("button", { name: "Download Inkling 2 Mini" });
   expect(within(available.closest("li")!).getByText("Available")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Remove Inkling 2 Mini" })).toBeNull();
+  expect(advanced().queryByRole("button", { name: "Remove Inkling 2 Mini" })).toBeNull();
 });
 
 it("sets a remote computer's GPU memory cap and explains it for an Ollama started outside Avatar", async () => {
   const { client, commands, publish } = await remote();
   const user = userEvent.setup();
-  render(<ThisComputerSettings client={client} />);
+  render(<RuntimePages client={client} />);
   await screen.findByText("NVIDIA");
   const gpu = { ...snapshot.hardware, vramBytes: 24 * 1024 ** 3, memoryKind: "dedicated" as const };
   await publish({ event: "device.runtimes.changed", payload: { ...snapshot, updatedAt: new Date().toISOString(), hardware: gpu } });
@@ -197,13 +207,12 @@ it("renders signed replica state offline and disables runtime changes", async ()
     deviceId: snapshot.deviceId, online: false, controller,
     replica: { deviceRuntimeStates: async () => [{ kind: "device_runtime_state", deviceId: snapshot.deviceId, snapshot }] },
   });
-  render(<ThisComputerSettings client={client} />);
+  render(<RuntimePages client={client} />);
   expect(await screen.findByText("NVIDIA")).toBeTruthy();
-  expect(screen.getByText("Offline. Showing the last synced state. Changes wait until this device is online.")).toBeTruthy();
+  expect(screen.getAllByText("Offline. Showing the last synced state. Changes wait until this device is online.")).toHaveLength(2);
   await openOllama();
   const toggle = screen.getByRole("switch", { name: "Keep the model ready" });
   expect((toggle as HTMLInputElement).disabled).toBe(true);
-  expect(screen.getByRole("button", { name: "Download Inkling 2 Mini" }).hasAttribute("disabled")).toBe(true);
-  expect(screen.getByRole("region", { name: "Local engines" })).toBeTruthy();
+  expect(advanced().getByRole("button", { name: "Download Inkling 2 Mini" }).hasAttribute("disabled")).toBe(true);
   expect(controller).not.toHaveBeenCalled();
 });

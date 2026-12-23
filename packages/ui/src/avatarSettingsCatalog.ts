@@ -4,10 +4,13 @@ import {
   CircleUserRound,
   Code2,
   Cpu,
+  LayoutGrid,
+  MessagesSquare,
   MonitorSmartphone,
   Palette,
   PersonStanding,
   RefreshCw,
+  ShieldCheck,
   UserRound,
   Volume2,
   type LucideIcon,
@@ -24,9 +27,12 @@ export type AvatarSettingsPlatform = "desktop" | "mobile" | "web";
 export type AvatarSettingsSectionId =
   | "appearance"
   | "voice"
+  | "providers"
   | "models"
   | "runtimes"
-  | "overlay"
+  | "character"
+  | "permissions"
+  | "communications"
   | "devices"
   | "account"
   | "developerApi"
@@ -59,9 +65,17 @@ export const AVATAR_SETTINGS_CATALOG: readonly AvatarSettingsSectionMeta[] = [
     platforms: ["desktop", "mobile", "web"],
   },
   {
+    id: "providers",
+    title: "AI providers",
+    description: "Where Avatar's AI runs: this computer or online",
+    group: "Avatar",
+    icon: LayoutGrid,
+    platforms: ["desktop"],
+  },
+  {
     id: "models",
     title: "Profiles & models",
-    description: "Profiles, model configs, and providers",
+    description: "Profiles and the models they use",
     group: "Avatar",
     icon: Brain,
     platforms: ["desktop", "mobile", "web"],
@@ -69,17 +83,33 @@ export const AVATAR_SETTINGS_CATALOG: readonly AvatarSettingsSectionMeta[] = [
   {
     id: "runtimes",
     title: "Computer & runtimes",
-    description: "Engines and installations on a chosen computer",
+    description: "Hardware, startup, and installations on a chosen computer",
     group: "Avatar",
     icon: Cpu,
     platforms: ["desktop"],
   },
   {
-    id: "overlay",
-    title: "Overlay",
-    description: "Desktop avatar window and VRM model",
+    id: "character",
+    title: "Character",
+    description: "Optional desktop character, personality and curiosity",
     group: "Avatar",
     icon: PersonStanding,
+    platforms: ["desktop"],
+  },
+  {
+    id: "permissions",
+    title: "Permissions",
+    description: "When Avatar asks first, and the folder it works in",
+    group: "Avatar",
+    icon: ShieldCheck,
+    platforms: ["desktop"],
+  },
+  {
+    id: "communications",
+    title: "Communications",
+    description: "Optional chat apps you can reach Avatar from",
+    group: "Avatar",
+    icon: MessagesSquare,
     platforms: ["desktop"],
   },
   {
@@ -157,7 +187,11 @@ export function buildAvatarSettingsDestinations(
 export function resolveAvatarSettingsSectionAlias(initialSection: string | undefined): string | undefined {
   if (!initialSection) return undefined;
   if (initialSection === "profiles" || initialSection === "configs") return "models";
+  if (initialSection === "engines" || initialSection === "cloud") return "providers";
   if (initialSection === "installations" || initialSection === "computer") return "runtimes";
   if (initialSection === "developer" || initialSection === "api") return "developerApi";
+  if (initialSection === "overlay" || initialSection === "personality") return "character";
+  if (initialSection === "approvals" || initialSection === "workspace") return "permissions";
+  if (initialSection === "discord") return "communications";
   return initialSection;
 }

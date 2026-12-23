@@ -1,5 +1,5 @@
 import { Toolbar } from "@base-ui/react/toolbar";
-import { Check, ChevronsUpDown, Cloud, Cpu, HardDrive, LayoutGrid } from "lucide-react";
+import { Check, ChevronsUpDown, LayoutGrid } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   modelPickerKey,
@@ -7,6 +7,7 @@ import {
   type ModelPickerList,
   type ModelPickerProviderGroup,
 } from "@assistant/core/harness-fleet";
+import { ProviderIcon } from "../ProviderIcon.js";
 import { controlSurface, Popover, PopoverPopup, PopoverTrigger, Tooltip, cn } from "../../design/index.js";
 
 /*
@@ -17,17 +18,6 @@ import { controlSurface, Popover, PopoverPopup, PopoverTrigger, Tooltip, cn } fr
  */
 
 const ALL = "all";
-const MONOGRAMS: Record<string, string> = {
-  anthropic: "A", openai: "O", openrouter: "OR", google: "G", gemini: "G", nous: "N", mistral: "M", groq: "Gq", xai: "X", deepseek: "DS",
-};
-
-function ProviderIcon({ group }: { group: ModelPickerProviderGroup }) {
-  if (group.provider === "ollama") return <HardDrive className="size-4.5" aria-hidden="true" />;
-  if (group.kind === "local") return <Cpu className="size-4.5" aria-hidden="true" />;
-  const monogram = MONOGRAMS[group.provider.toLowerCase()];
-  if (!monogram) return <Cloud className="size-4.5" aria-hidden="true" />;
-  return <span aria-hidden="true" className="text-[0.6875rem] font-semibold leading-none tracking-tight">{monogram}</span>;
-}
 
 export interface ModelPickerContentProps {
   list: ModelPickerList;
@@ -105,7 +95,7 @@ export function ModelPickerContent(props: ModelPickerContentProps) {
               ) : null}
               {railButton(ALL, "All models", <LayoutGrid className="size-4.5" aria-hidden="true" />)}
               <div className="border-b border-border/70" aria-hidden="true" />
-              {list.groups.map((group) => railButton(group.connectionId, group.name, <ProviderIcon group={group} />))}
+              {list.groups.map((group) => railButton(group.connectionId, group.name, <ProviderIcon provider={group.provider} kind={group.kind} />))}
             </div>
           </div>
         </Toolbar.Root>

@@ -67,10 +67,36 @@ fn handle(devices: &mut HashMap<String, Device>, line: &str) -> Result<Value, St
             replica_harness::seed_host(&device.conn, &device_id, &peers)?;
             Ok(Value::Null)
         }
+        // A client that signed in with another computer: the row the phone's keychain keeps for it.
+        "enroll_computer" => {
+            let device = devices.get_mut(&device_id).ok_or("unknown device")?;
+            let enrollment = device.enrollment.as_mut().ok_or("only an enrolled client keeps computers")?;
+            let computer = &message["computer"];
+            let computer_id = computer["deviceId"].as_str().ok_or("computer.deviceId is required")?.to_owned();
+            enrollment.computers.retain(|known| known.device_id != computer_id);
+            enrollment.computers.push(RosterSeed {
+                device_id: computer_id,
+                signing_public_key: computer["publicKey"].clone(),
+                display_name: "Computer".into(),
+            });
+            Ok(Value::Null)
+        }
         "pair_device" => {
             let device = devices.get(&device_id).ok_or("unknown device")?;
             let peer = message["peer"]["deviceId"].as_str().unwrap_or_default();
             replica_harness::pair_device(&device.conn, &device_id, peer, &message["peer"]["publicKey"])?;
+            Ok(Value::Null)
+        }
+        // The pairing rows through the code the desktop app stores and reads them with.
+        "enroll" => {
+            let device = devices.get_mut(&device_id).ok_or("unknown device")?;
+            replica_harness::enroll(&mut device.conn, &message["record"])?;
+            Ok(Value::Null)
+        }
+        "paired_devices" => replica_harness::paired_devices(&devices.get(&device_id).ok_or("unknown device")?.conn),
+        "revoke_pairing" => {
+            let device = devices.get(&device_id).ok_or("unknown device")?;
+            replica_harness::revoke_pairing(&device.conn, message["peer"].as_str().unwrap_or_default(), message["at"].as_str().unwrap_or_default())?;
             Ok(Value::Null)
         }
         "execute" => {

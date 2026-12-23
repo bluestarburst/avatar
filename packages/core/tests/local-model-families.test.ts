@@ -8,7 +8,9 @@ import {
   curateEngineSnapshot,
   customLocalEngineSnapshot,
   describeLocalModelDefault,
+  avatarServeForHardware,
   describeQwenAutoSetup,
+  explainAutoSetup,
   loadOptionsFromRecommendation,
   parseEngineSnapshot,
   planQwenAutoSetup,
@@ -27,10 +29,15 @@ const GIB = 1024 ** 3;
 
 describe("recommendLocalModel", () => {
   it.each([
-    [{ memoryKind: "unified", totalMemoryBytes: 8 * GIB }, "qwen3.5-4b", "Q4_K_M", 131072],
-    [{ memoryKind: "unified", totalMemoryBytes: 16 * GIB }, "qwen3.5-4b", "Q4_K_M", 131072],
-    [{ memoryKind: "dedicated", gpuMemoryBytes: 12 * GIB, totalMemoryBytes: 32 * GIB }, "qwen3.5-4b", "Q4_K_M", 131072],
-    [{ memoryKind: "dedicated", gpuMemoryBytes: 16 * GIB, totalMemoryBytes: 32 * GIB }, "qwen3.8-27b", "UD-Q4_K_M", 131072],
+    // Laptops: a smaller window where the model shares RAM with every other app.
+    [{ memoryKind: "host", totalMemoryBytes: 16 * GIB }, "qwen3.5-4b", "Q4_K_M", 65536],
+    [{ memoryKind: "unified", totalMemoryBytes: 16 * GIB }, "qwen3.5-4b", "Q4_K_M", 65536],
+    [{ memoryKind: "unified", totalMemoryBytes: 24 * GIB }, "qwen3.5-4b", "Q4_K_M", 131072],
+    [{ memoryKind: "dedicated", gpuMemoryBytes: 8 * GIB, totalMemoryBytes: 32 * GIB }, "qwen3.5-4b", "Q4_K_M", 131072],
+    [{ memoryKind: "dedicated", gpuMemoryBytes: 6 * GIB, totalMemoryBytes: 8 * GIB }, "qwen3.5-4b", "Q4_K_M", 131072],
+    [{ memoryKind: "dedicated", gpuMemoryBytes: 16 * GIB, totalMemoryBytes: 16 * GIB }, "qwen3.5-4b", "Q4_K_M", 131072],
+    [{ memoryKind: "dedicated", gpuMemoryBytes: 12 * GIB, totalMemoryBytes: 32 * GIB }, "qwen4-35b-a3b", "UD-IQ4_XS", 131072],
+    [{ memoryKind: "dedicated", gpuMemoryBytes: 16 * GIB, totalMemoryBytes: 32 * GIB }, "qwen4-35b-a3b", "UD-IQ4_XS", 131072],
     // An RTX 4090 reports a little under 24 GiB.
     [{ memoryKind: "dedicated", gpuMemoryBytes: 25_756_696_576, totalMemoryBytes: 64 * GIB }, "qwen4-35b-a3b", "UD-IQ4_XS", 131072],
     [{ memoryKind: "unified", totalMemoryBytes: 36 * GIB }, "qwen4-35b-a3b", "UD-IQ4_XS", 131072],
@@ -57,8 +64,9 @@ describe("recommendLocalModel", () => {
     });
   });
 
-  it("recommends nothing below 8 GB", () => {
-    expect(recommendLocalModel({ memoryKind: "unified", totalMemoryBytes: 4 * GIB })).toBeUndefined();
+  it("recommends nothing where a model would leave no memory for other apps", () => {
+    expect(recommendLocalModel({ memoryKind: "unified", totalMemoryBytes: 8 * GIB })).toBeUndefined();
+    expect(recommendLocalModel({ memoryKind: "host", totalMemoryBytes: 8 * GIB })).toBeUndefined();
   });
 
   it("keeps an explicit hardware-tier override over the stock recommendation", () => {
@@ -97,12 +105,11 @@ describe("recommendLocalModel", () => {
 });
 
 describe("planQwenAutoSetup", () => {
-  it("stages Qwen4 plus smaller Qwen backups on a 24 GB GPU", () => {
+  it("stages Qwen4 plus one small backup on a 24 GB GPU", () => {
     const plan = planQwenAutoSetup({ memoryKind: "dedicated", gpuMemoryBytes: 24 * GIB, totalMemoryBytes: 64 * GIB }, { avatarLlama: true })!;
-    expect(describeQwenAutoSetup(plan)).toBe("Qwen4 35B-A3B + 2 backups");
+    expect(describeQwenAutoSetup(plan)).toBe("Qwen4 35B-A3B + 1 backup");
     expect(plan.steps.map((step) => [step.role, step.familyId, step.engine])).toEqual([
       ["primary", "qwen4-35b-a3b", "avatar-llama"],
-      ["backup", "qwen3.8-27b", "avatar-llama"],
       ["backup", "qwen3.5-4b", "avatar-llama"],
     ]);
     expect(plan.steps.every((step) => step.familyId.startsWith("qwen"))).toBe(true);
@@ -115,7 +122,6 @@ describe("planQwenAutoSetup", () => {
     expect(unified.steps.map((step) => [step.role, step.engine])).toEqual([
       ["primary", "avatar-llama"],
       ["backup", "avatar-llama"],
-      ["backup", "avatar-llama"],
     ]);
     expect(unified.steps[0]).toMatchObject({ familyId: "qwen4-35b-a3b", contextTokens: 131072 });
     const remote = planQwenAutoSetup({ memoryKind: "dedicated", gpuMemoryBytes: 24 * GIB, totalMemoryBytes: 64 * GIB })!;
@@ -127,7 +133,7 @@ describe("planQwenAutoSetup", () => {
     [32, "Qwen4-35B-A3B-GSQ-RCO-Q4_K_S"],
   ])("serves the best Strata build a %i GB card holds, with Avatar llama.cpp behind it", (gpuGb, model) => {
     const plan = planQwenAutoSetup({ memoryKind: "dedicated", gpuMemoryBytes: gpuGb * GIB, totalMemoryBytes: 64 * GIB }, { avatarLlama: true, strata: true })!;
-    expect(plan.steps.map((step) => [step.role, step.engine])).toEqual([["primary", "strata"], ["backup", "avatar-llama"], ["backup", "avatar-llama"]]);
+    expect(plan.steps.map((step) => [step.role, step.engine])).toEqual([["primary", "strata"], ["backup", "avatar-llama"]]);
     expect(plan.steps[0]).toMatchObject({ model, contextTokens: 262144 });
     expect(plan.recommendation).toMatchObject({ familyId: "qwen4-35b-a3b", quantization: plan.steps[0]!.quantization, contextTokens: 262144 });
   });
@@ -140,9 +146,29 @@ describe("planQwenAutoSetup", () => {
     expect(engines({ memoryKind: "unified", totalMemoryBytes: 64 * GIB })).not.toContain("strata");
   });
 
-  it("uses Qwen3.8 as the primary on a 16 GB GPU with a 4B backup", () => {
-    const plan = planQwenAutoSetup({ memoryKind: "dedicated", gpuMemoryBytes: 16 * GIB, totalMemoryBytes: 32 * GIB })!;
-    expect(plan.steps.map((step) => step.familyId)).toEqual(["qwen3.8-27b", "qwen3.5-4b"]);
+  it("explains the plan without jargon, and warns when there is no graphics card", () => {
+    const plain = (hardware: Parameters<typeof planQwenAutoSetup>[0]) =>
+      explainAutoSetup(planQwenAutoSetup(hardware, { avatarLlama: true })!, hardware);
+    const laptop = plain({ memoryKind: "host", totalMemoryBytes: 16 * GIB });
+    expect(laptop).toMatchObject({ downloadGb: 4, speed: expect.stringContaining("online service") });
+    const gaming = plain({ memoryKind: "dedicated", gpuMemoryBytes: 12 * GIB, totalMemoryBytes: 32 * GIB });
+    expect(gaming).toMatchObject({ downloadGb: 42, quality: expect.stringContaining("capable") });
+    expect(gaming.speed).toBeUndefined();
+    expect(JSON.stringify([laptop, gaming])).not.toMatch(/qwen|llama|strata|hermes|vram|context|token|quant/i);
+  });
+
+  it("loads a model by route the way setup did, and never past what shared memory can spare", () => {
+    const serve = (familyId: string) => CURATED_MODEL_FAMILIES.find((family) => family.familyId === familyId)!
+      .variants.find((variant) => variant.engine === "avatar-llama")!.serve!;
+    const small = serve("qwen3.5-4b");
+    const laptop = { memoryKind: "host" as const, totalMemoryBytes: 16 * GIB };
+    expect(avatarServeForHardware("qwen3.5-4b", small, laptop)).toEqual(avatarServeFromDefault(small, recommendLocalModel(laptop)!));
+    expect(avatarServeForHardware("qwen3.5-4b", small, laptop, { contextTokens: 131_072 }).window).toBe(131_072);
+    expect(avatarServeForHardware("qwen3.5-4b", small, { memoryKind: "unified", totalMemoryBytes: 32 * GIB }).window).toBe(131_072);
+    const card = { memoryKind: "dedicated" as const, gpuMemoryBytes: 24 * GIB, totalMemoryBytes: 64 * GIB };
+    const qwen4 = serve("qwen4-35b-a3b");
+    expect(avatarServeForHardware("qwen4-35b-a3b", qwen4, card)).toBe(qwen4);
+    expect(avatarServeForHardware("qwen4-35b-a3b", qwen4, card, { contextTokens: 65_536 }).window).toBe(65_536);
   });
 
   it("keeps a single Qwen3.5 4B step on constrained memory", () => {

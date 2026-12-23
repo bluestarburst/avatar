@@ -19,28 +19,28 @@ const HOSTS: Array<{ name: string; hardware: LocalHardware; freeBytes: number; e
     hardware: { memoryKind: "dedicated", gpuMemoryBytes: 24 * GIB, totalMemoryBytes: 64 * GIB },
     freeBytes: 18 * GIB,
     expectedPrimary: "qwen4-35b-a3b",
-    expectedBackups: ["qwen3.8-27b", "qwen3.5-4b"],
+    expectedBackups: ["qwen3.5-4b"],
   },
   {
     name: "Apple 64 GB unified",
     hardware: { memoryKind: "unified", totalMemoryBytes: 64 * GIB },
     freeBytes: 48 * GIB,
     expectedPrimary: "qwen4-35b-a3b",
-    expectedBackups: ["qwen3.8-27b", "qwen3.5-4b"],
+    expectedBackups: ["qwen3.5-4b"],
   },
   {
     name: "16 GB discrete GPU",
     hardware: { memoryKind: "dedicated", gpuMemoryBytes: 16 * GIB, totalMemoryBytes: 32 * GIB },
     freeBytes: 12 * GIB,
-    expectedPrimary: "qwen3.8-27b",
+    expectedPrimary: "qwen4-35b-a3b",
     expectedBackups: ["qwen3.5-4b"],
   },
   {
     name: "12 GB discrete GPU",
     hardware: { memoryKind: "dedicated", gpuMemoryBytes: 12 * GIB, totalMemoryBytes: 32 * GIB },
     freeBytes: 8 * GIB,
-    expectedPrimary: "qwen3.5-4b",
-    expectedBackups: [],
+    expectedPrimary: "qwen4-35b-a3b",
+    expectedBackups: ["qwen3.5-4b"],
   },
   {
     name: "12 GB unified laptop",
@@ -81,7 +81,7 @@ describe("Qwen Auto set up E2E", () => {
     const rows = candidates(plan.steps);
     expect(chooseRoute({ candidates: rows, freeBytes: 18 * GIB, floors: DEFAULT_DYNAMIC_FLOORS, nowMs: 0 }))
       .toEqual({ index: 0, reason: "fits" });
-    // Another app takes most of the card: Qwen4's ~4 GB footprint and Qwen3.8 no longer fit.
+    // Another app takes most of the card: Qwen4's ~4 GB footprint no longer fits.
     const down = chooseRoute({ candidates: rows, freeBytes: 3.8 * GIB, floors: DEFAULT_DYNAMIC_FLOORS, nowMs: 1_000 });
     expect(rows[down!.index]!.entry.familyId).toBe("qwen3.5-4b");
     expect(down!.reason).toMatch(/fits|floor/);

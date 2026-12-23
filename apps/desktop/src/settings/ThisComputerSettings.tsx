@@ -1,25 +1,19 @@
-import type { HarnessAdapter } from "@assistant/adapters/browser";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DeviceRuntimeDownloadProgress, DeviceRuntimeSnapshot } from "@assistant/core/browser";
-import { saveComputerModels } from "./builtinModelConfigs.js";
+import { useState } from "react";
+import type { DeviceRuntimeSnapshot } from "@assistant/core/browser";
 import { type NativeReplicationStore } from "@assistant/core/conversation";
-import { DEFAULT_MAX_VRAM_PERCENT, cappedGpuBytes, effectiveMaxVramPercent, type QwenAutoSetupPlan } from "@assistant/core/harness-fleet";
-import { LocalInferenceSettings } from "../components/LocalInferenceSettings.js";
+import { DEFAULT_MAX_VRAM_PERCENT, cappedGpuBytes, effectiveMaxVramPercent } from "@assistant/core/harness-fleet";
 import { InferenceHostingSettings } from "../components/InferenceHostingSettings.js";
 import { LaunchAtLoginSettings } from "../components/LaunchAtLoginSettings.js";
 import { RuntimeInstallationsSettings } from "../components/RuntimeInstallationsSettings.js";
 import { SetupActivity } from "../components/SetupActivity.js";
-import { Button, Disclosure, SelectControl, SettingsRow, SettingsSection, StatusText } from "../design/index.js";
+import { Button, SelectControl, SettingsRow, SettingsSection, StatusText } from "../design/index.js";
 import type { DeviceRuntimeClient } from "./deviceRuntimeClient.js";
-import { LocalEngineCards } from "./LocalEngineCards.js";
+import { OpenCodeSettings } from "./OpenCodeSettings.js";
+import { useDeviceRuntime } from "./useDeviceRuntime.js";
 import { DeviceMemoryMeter, formatBytes } from "./SettingsDeviceSelector.js";
 import { restartOnboarding } from "../onboarding/onboardingPrefs.js";
 
 const VRAM_PERCENTS = [50, 60, 75, 85, 90] as const;
-// This computer's page remounts when its device client changes (for example
-// while a save refreshes Hermes). Start from the last snapshot so sections never
-// go blank; a remote computer already falls back to its synced snapshot.
-const lastSnapshots = new Map<string, DeviceRuntimeSnapshot>();
 const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
 /** GPU memory local models may use on one computer, and what that leaves for other apps. */
@@ -38,85 +32,18 @@ export function vramCapSummary(snapshot: Pick<DeviceRuntimeSnapshot, "hardware" 
   };
 }
 
-export function ThisComputerSettings({ client, replica, onSaved, onRestartOnboarding }: {
+export function ThisComputerSettings({ client, replica, onSaved, onOpenProviders, onRestartOnboarding }: {
   client: DeviceRuntimeClient;
-  replica?: Pick<NativeReplicationStore, "profileTemplates" | "modelConfigs" | "putModelConfig">;
-  /** @deprecated Cloud providers moved to Profiles & models. Kept for call-site compatibility. */
-  sharedKeys?: unknown;
+  replica?: Pick<NativeReplicationStore, "profileTemplates" | "modelConfigs">;
   onSaved?(): void;
+  onOpenProviders?(): void;
   onRestartOnboarding?(): void;
 }) {
-  const [snapshot, setSnapshot] = useState<DeviceRuntimeSnapshot | null>(() => (client.local && lastSnapshots.get(client.deviceId)) || null);
-  const [downloads, setDownloads] = useState<Partial<Record<DeviceRuntimeDownloadProgress["kind"], DeviceRuntimeDownloadProgress>>>({});
-  const [loading, setLoading] = useState(() => !(client.local && lastSnapshots.has(client.deviceId)));
-  const fromCache = useRef(client.local && lastSnapshots.has(client.deviceId));
-  const [error, setError] = useState("");
+  const { snapshot, downloads, loading, error, setError, refresh, saveSnapshot } = useDeviceRuntime(client, onSaved);
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState("");
   const [savingVram, setSavingVram] = useState(false);
   const [vramSaved, setVramSaved] = useState(false);
-  const models = useRef<HTMLDivElement>(null);
-  const revision = useRef(0);
-  const saved = useRef(onSaved);
-  saved.current = onSaved;
-  const harness = useMemo<Pick<HarnessAdapter, "manageModels">>(() => client.online ? { manageModels: client.manageModels } : {}, [client]);
-
-  const applyDownload = useCallback((progress: DeviceRuntimeDownloadProgress) => {
-    setDownloads(previous => (previous[progress.kind]?.updatedAt ?? "") > progress.updatedAt
-      ? previous : { ...previous, [progress.kind]: progress });
-  }, []);
-  const applySnapshot = useCallback((next: DeviceRuntimeSnapshot) => {
-    const seeded = fromCache.current;
-    fromCache.current = false;
-    setSnapshot(previous => {
-      // The cached snapshot only fills the screen until this mount reads its own.
-      const kept = previous && !seeded && previous.updatedAt > next.updatedAt ? previous : next;
-      if (client.local) lastSnapshots.set(kept.deviceId, kept);
-      return kept;
-    });
-    if (next.activeDownload) applyDownload(next.activeDownload);
-    setDownloads(previous => {
-      const current = previous.model;
-      if (!current || current.phase !== "ready" || !current.model) return previous;
-      if (current.updatedAt > next.updatedAt) return previous;
-      const models = next.ollama?.models ?? [];
-      if (models.includes(current.model)) return previous;
-      const { model: _cleared, ...rest } = previous;
-      return rest;
-    });
-  }, [applyDownload, client.local]);
-  const refresh = useCallback(async () => {
-    const observed = revision.current;
-    const next = await client.readSnapshot();
-    if (observed !== revision.current) return;
-    if (next) applySnapshot(next);
-  }, [client, applySnapshot]);
-  useEffect(() => {
-    let active = true;
-    const stop = client.subscribe(event => {
-      if (event.kind === "snapshot") {
-        revision.current++;
-        applySnapshot(event.snapshot);
-        setError("");
-        setLoading(false);
-      } else {
-        applyDownload(event.progress);
-        if (event.progress.phase === "ready" && event.progress.kind === "model") {
-          saved.current?.();
-          void refresh().catch(() => undefined);
-        }
-      }
-    });
-    void refresh().catch(failure => {
-      if (active) setError(String(failure));
-    }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; revision.current++; stop(); };
-  }, [client, refresh, applySnapshot, applyDownload]);
-
-  const saveSnapshot = (next: DeviceRuntimeSnapshot) => {
-    applySnapshot(next);
-    onSaved?.();
-  };
   const setup = snapshot?.setup;
   const component = downloads.component?.phase === "downloading" ? downloads.component : undefined;
   const modelDownload = downloads.model;
@@ -160,26 +87,10 @@ export function ThisComputerSettings({ client, replica, onSaved, onRestartOnboar
             modelDownload={modelDownload?.model && modelDownload.phase === "downloading" ? { ...modelDownload, model: modelDownload.model } : undefined}
             message={loading ? "Reading setup status…" : setup?.state === "idle" ? "Setup has not started" : setup ? undefined : "Setup status unavailable"}
             onRetry={!snapshot?.canManageRuntimes || setup?.state === "ready" ? undefined : () => void retry()}
-            retrying={retrying} retryError={retryError} onConfigureModels={() => models.current?.focus()} />
+            retrying={retrying} retryError={retryError} onConfigureModels={onOpenProviders} />
         </section>
       </fieldset>
-      {/* Outside the fieldset so an offline device's cards still expand; each action checks `client.online`. */}
-      <LocalEngineCards client={client} runtime={snapshot} download={modelDownload} onSnapshot={saveSnapshot} onChanged={onSaved}
-        onAutoSetup={async (plan: QwenAutoSetupPlan) => {
-          if (!replica?.putModelConfig) return;
-          const locals = plan.steps.map(step => ({
-            kind: "local" as const,
-            deviceId: client.deviceId,
-            engine: step.engine,
-            model: step.model,
-          }));
-          await saveComputerModels(replica, client.deviceId, locals);
-        }}
-        llamacppAdvanced={<Disclosure title="Advanced">
-          <LocalInferenceSettings mode="host" embedded harness={harness} onApplied={onSaved} />
-        </Disclosure>} />
       <fieldset disabled={!client.online} className="grid min-w-0 gap-8 border-0 p-0">
-        <div ref={models} tabIndex={-1} role="group" aria-label="Local engines" className="sr-only" />
         <SettingsSection title="Hardware" description="RAM, VRAM, and GPU reported by this computer.">
           <SettingsRow title="Memory" description={`RAM ${formatBytes(hardware?.ramBytes ?? null)} · VRAM ${formatBytes(hardware?.vramBytes ?? null)}`} />
           <SettingsRow title="GPU" description={hardware?.gpu ?? "Unavailable"} />
@@ -197,6 +108,7 @@ export function ThisComputerSettings({ client, replica, onSaved, onRestartOnboar
           </StatusText> : null}
           {snapshot && replica ? <DeviceMemoryMeter deviceId={client.deviceId} view={snapshot} replica={replica} /> : null}
         </SettingsSection>
+        <OpenCodeSettings client={client} runtime={snapshot} onSnapshot={saveSnapshot} />
         {client.local ? <LaunchAtLoginSettings /> : null}
         {client.local ? <InferenceHostingSettings client={client}
           enabled={snapshot?.inferenceHostingEnabled ?? false} /> : null}

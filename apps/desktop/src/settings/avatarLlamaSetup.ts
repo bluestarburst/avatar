@@ -1,10 +1,13 @@
 import type { ModelConfigEntry } from "@assistant/core/conversation";
 import {
+  avatarServeForHardware,
   avatarServeFromDefault,
   curatedVariant,
+  recommendLocalModel,
   type LocalModelDefault,
 } from "@assistant/core/harness-fleet";
 import { fastLlama, isTauriEnvironment, serveFastLlamaVariant, type FastLlamaStatus } from "../tauriBridge.js";
+import { readAvatarLlamaDefault } from "./avatarLlamaDefaults.js";
 import type { DeviceRuntimeClient } from "./deviceRuntimeClient.js";
 
 /** True where Auto set up can run Avatar's own llama.cpp: this computer, in the desktop app. */
@@ -62,15 +65,19 @@ export async function removeAvatarLlama(model: string): Promise<void> {
 /**
  * Avatar llama.cpp serves one model at a time and Hermes lists only that one,
  * so a route to another installed model loads it before the profile binds.
- * Serving is idempotent: the catalog's request keeps a server that already
- * runs it, and relaunches one an older build started with other settings.
+ * Serving is idempotent: the request for this computer keeps a server that
+ * already runs it, and relaunches one started with other settings.
  */
 export async function prepareAvatarLlamaRoute(entry: ModelConfigEntry): Promise<void> {
   if (entry.kind !== "local" || entry.engine !== "avatar-llama") return;
   const status = await avatarLlamaStatus();
-  if (!curatedVariant("avatar-llama", entry.model)?.variant.serve || !status) return;
+  const curated = curatedVariant("avatar-llama", entry.model);
+  if (!curated?.variant.serve || !status) return;
   if (status.server.model !== entry.model && !status.models.some(item => item.model === entry.model)) {
     throw new Error(`${entry.model} is not downloaded to Avatar llama.cpp.`);
   }
-  await loadAvatarLlama(entry.model);
+  const tier = recommendLocalModel(status.hardware)?.tier;
+  const { files: _files, ...request } = avatarServeForHardware(curated.family.familyId, curated.variant.serve, status.hardware,
+    tier ? readAvatarLlamaDefault(tier) : undefined);
+  await fastLlama({ operation: "serve", request });
 }

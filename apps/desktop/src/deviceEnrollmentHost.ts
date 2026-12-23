@@ -31,6 +31,27 @@ export async function loadOrCreateHostDeviceIdentity(
   return created;
 }
 
+const DEVICE_ACCESS_REVOKED = "Device access was revoked. On the host, open Devices and choose Allow access again.";
+
+/** The pairing rows. The native store keeps a device the account revoked as revoked, whatever is stored for it. */
+export interface PairedDeviceRepository {
+  get(deviceId: string): Promise<PairedDeviceRecord | null>;
+  store(record: PairedDeviceRecord): Promise<boolean>;
+}
+
+/** Enroll a signed-in device that asked for it and save its pairing. Throws the reason it is refused. */
+export async function admitUserScopedDevice(
+  input: Omit<Parameters<typeof enrollUserScopedDevice>[0], "current">,
+  devices: PairedDeviceRepository,
+): ReturnType<typeof enrollUserScopedDevice> {
+  const enrolled = await enrollUserScopedDevice({ ...input, current: await devices.get(input.request.senderDeviceId) });
+  if (!await devices.store(enrolled.record)) {
+    throw new Error("The durable device authorization repository is unavailable.");
+  }
+  if ((await devices.get(enrolled.record.deviceId))?.revokedAt) throw new Error(DEVICE_ACCESS_REVOKED);
+  return enrolled;
+}
+
 export async function enrollUserScopedDevice(input: {
   request: ConversationDeviceEnrollmentRequest;
   identity: DeviceSigningIdentity;
@@ -57,7 +78,7 @@ export async function enrollUserScopedDevice(input: {
     throw new Error("Device enrollment wrapper does not match its signed target.");
   }
   if (input.current?.revokedAt) {
-    throw new Error("Device access was revoked. On the host, open Devices and choose Allow access again.");
+    throw new Error(DEVICE_ACCESS_REVOKED);
   }
   const current = input.current;
   const enrollmentEpoch = await derivePairingEpoch(request.clientSigningPublicKey, input.identity.publicKey);

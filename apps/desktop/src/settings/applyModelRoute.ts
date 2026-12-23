@@ -16,7 +16,8 @@ export interface RouteMemory {
 }
 
 export class ModelRouteUnavailableError extends Error {
-  constructor() {
+  /** `onlineOnly`: background work whose only choices are paid online services. */
+  constructor(readonly onlineOnly = false) {
     super("None of this profile’s configured models is available on this computer. Install a model here or update the profile’s model config in Settings.");
   }
 }
@@ -65,6 +66,8 @@ export async function resolveModelRoute(input: {
   const configId = profileModelConfigId(profileId, template?.kind === "profile_template_put" ? template.template : undefined);
   const maxVramGb = template?.kind === "profile_template_put" && typeof template.template.maxVramGb === "number"
     ? { maxVramGb: template.template.maxVramGb } : {};
+  // The shared config is the user's choice for chats. Background work never spends money through it.
+  const localOnly = template?.kind === "profile_template_put" && Boolean(template.template.background) && configId === "default";
   if (!configId) throw new ModelRouteUnavailableError();
   const config = await readProfileModelConfig(input.store, configId);
   if (!config && configId !== "default") throw new ModelRouteUnavailableError();
@@ -80,19 +83,20 @@ export async function resolveModelRoute(input: {
     if (source.kind === "local") {
       const model = await input.resolveLocal(source);
       if (model) reachable.push({ source, entry: { ...source, model } });
-    } else if (!input.canUseCloud || await input.canUseCloud(source)) {
+    } else if (!localOnly && (!input.canUseCloud || await input.canUseCloud(source))) {
       reachable.push({ source, entry: source });
     }
     // Without memory facts there is nothing to weigh: the first reachable entry wins.
     if (!memory && reachable.length) break;
   }
-  if (!reachable.length) throw new ModelRouteUnavailableError();
+  if (!reachable.length) throw new ModelRouteUnavailableError(localOnly && !listed.some(entry => entry.kind === "local"));
   if (!memory) return { profileId, ...reachable[0]!, ...maxVramGb };
   const now = currentRoute(profileId);
   const currentIndex = now ? reachable.findIndex(row => routeKey(row.source) === now.key) : -1;
   const decision = chooseRoute<ModelConfigEntry>({
     candidates: reachable.map(({ entry }): RouteCandidate<ModelConfigEntry> => {
-      if (entry.kind === "cloud") return { entry, needBytes: 0 };
+      // An online model takes no GPU memory, so a full GPU never delays switching to it.
+      if (entry.kind === "cloud") return { entry, needBytes: Number.NEGATIVE_INFINITY };
       const needBytes = memory.needBytes(entry);
       return {
         entry,

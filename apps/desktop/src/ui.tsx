@@ -18,6 +18,7 @@ import { AgentApprovalSettings } from "./components/AgentApprovalSettings.js";
 import { DesktopSettingsPage } from "./components/DesktopSettingsPage.js";
 import { DeveloperApiSettings } from "./components/DeveloperApiSettings.js";
 import { AvatarModeSettings } from "./components/AvatarModeSettings.js";
+import { BackgroundExtrasSettings } from "./components/BackgroundExtrasSettings.js";
 import { useSharedCloudProviders } from "./settings/sharedCloudProviders.js";
 import { ModelConfigsSettings } from "./settings/ModelConfigsSettings.js";
 import { applyModelRoute, ModelRouteUnavailableError, resolveModelRoute, saveProfileModel, type RouteMemory } from "./settings/applyModelRoute.js";
@@ -29,7 +30,7 @@ import { migrateProfileTemplates } from "./settings/migrateProfileTemplates.js";
 import { refillEmptyDefault, seedBuiltinModelConfigs } from "./settings/builtinModelConfigs.js";
 import { backgroundProfileJobs } from "./settings/backgroundProfiles.js";
 import { autoLocalModel } from "./settings/deviceMemoryPlan.js";
-import { DEFAULT_PROFILE_TEMPLATES, seedDefaultProfiles } from "./settings/defaultProfileTemplates.js";
+import { backgroundExtras, DEFAULT_PROFILE_TEMPLATES, seedDefaultProfiles } from "./settings/defaultProfileTemplates.js";
 import { followAvatarMode } from "./settings/avatarCharacter.js";
 import { createLocalDeviceRuntimeClient, createRemoteDeviceRuntimeClient } from "./settings/deviceRuntimeClient.js";
 import { createDeviceRuntimeHost } from "./settings/deviceRuntimeHost.js";
@@ -46,7 +47,8 @@ import { createNativeVoiceSession } from "./nativeVoiceSession.js";
 import { subscribeVoiceLevel } from "./voiceLevel.js";
 import { LocalVoiceSettings } from "./components/LocalVoiceSettings.js";
 import { OverlaySettings } from "./components/OverlaySettings.js";
-import { AiModelsSettings } from "./components/AiModelsSettings.js";
+import { ProviderPages } from "./settings/ProviderPages.js";
+import { ProvidersSettings } from "./settings/ProvidersSettings.js";
 import { OnboardingWalkthrough } from "./components/OnboardingWalkthrough.js";
 import { useOnboarding } from "./onboarding/useOnboarding.js";
 import { setupVisibilityEvent } from "./useNativeSetup.js";
@@ -238,7 +240,7 @@ import { SELF_CONFIG_APPROVAL_PREFIX, selfConfigApproval } from "./selfConfigApp
 import {
   canonicalJwk,
   desktopsToEnroll,
-  enrollUserScopedDevice,
+  admitUserScopedDevice,
   loadOrCreateHostDeviceIdentity,
   refreshPairingEpochs,
   rejectUserScopedDeviceEnrollment,
@@ -351,8 +353,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   const [settingsDeviceId, setSettingsDeviceId] = useState<string>();
   const settingsDeviceCache = useRef(new Map<string, DeviceView>());
   const [providerRecoveryNotice, setProviderRecoveryNotice] = useState<string>();
-  const openApprovalSettings = () => { setSettingsSection(current => ({id: "approvals", revision: (current?.revision ?? 0) + 1})); setPrimaryView("settings"); };
+  const openApprovalSettings = () => { setSettingsSection(current => ({id: "permissions", revision: (current?.revision ?? 0) + 1})); setPrimaryView("settings"); };
   const openModelAccountSettings = () => { setSettingsSection(current => ({id: "account", revision: (current?.revision ?? 0) + 1})); setPrimaryView("settings"); };
+  const openProviderSettings = () => { setSettingsSection(current => ({id: "providers", revision: (current?.revision ?? 0) + 1})); setPrimaryView("settings"); };
   const openModelConfigSettings = () => { setSettingsSection(current => ({id: "models", revision: (current?.revision ?? 0) + 1})); setPrimaryView("settings"); };
   const assistantMode = primaryView === "chat";
   const reducedMotion = useReducedMotion();
@@ -845,6 +848,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           let routeMemory: Promise<RouteMemory> | undefined;
           const canUseCloud = cloudModelAvailability();
           const routeFailures: string[] = [];
+          const withoutLocalModel = new Set<string>();
           for (const row of templates) {
             if (row.kind !== "profile_template_put" || (row.template.spawnDeviceIds.length && !row.template.spawnDeviceIds.includes(localDeviceId))) continue;
             try {
@@ -861,6 +865,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
             } catch (error) {
               // One profile's model must not keep the others, or the teammate routes, from syncing.
               const detail = `${row.template.templateId}: ${error instanceof Error ? error.message : String(error)}`;
+              if (error instanceof ModelRouteUnavailableError && error.onlineOnly) withoutLocalModel.add(row.template.templateId);
               if (error instanceof ModelRouteUnavailableError) console.warn("[Assistant][Profiles] Model route unavailable:", detail);
               else routeFailures.push(detail);
             }
@@ -870,7 +875,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           try {
             const present = (await management.listProfiles()).map(profile => profile.profileId);
             if (stopped) return;
-            await invoke("assistant_desktop_background_profiles_apply", { jobs: backgroundProfileJobs(templates, localDeviceId, present) });
+            await invoke("assistant_desktop_background_profiles_apply", { jobs: backgroundProfileJobs(templates, localDeviceId, present, withoutLocalModel) });
           } catch (error) {
             routeFailures.push(`background profiles: ${error instanceof Error ? error.message : String(error)}`);
           }
@@ -1839,6 +1844,18 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
     return () => { active = false; unsubscribe(); };
   }, [historyReplication]);
 
+  // The user may revoke a device or allow it again on another computer, or with `avatar devices`.
+  useEffect(() => {
+    if (!historyReplication) return;
+    let active = true;
+    const unsubscribe = historyReplication.subscribe(() => {
+      void listNativePairedConversationDevices().then(rows => {
+        if (active && rows) setPairedDevices(current => JSON.stringify(current) === JSON.stringify(rows) ? current : rows);
+      }, () => undefined);
+    });
+    return () => { active = false; unsubscribe(); };
+  }, [historyReplication]);
+
   // Enrollment and revocation change the replicated roster.
   useEffect(() => {
     if (!historyReplication || !isTauriEnvironment()) return;
@@ -2697,20 +2714,14 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
       let response;
       try {
         if (!hostEpoch) throw new Error("Conversation storage is still starting.");
-        const current = await getNativePairedConversationDevice(
-          message.payload.senderDeviceId,
-        );
-        const enrolled = await enrollUserScopedDevice({
+        const enrolled = await admitUserScopedDevice({
           request: message.payload,
           identity,
           hostEpoch,
           harnessAuthorityEpoch: harnessAuthorityEpochRef.current,
-          current,
-        });
-        if (!await pairNativeConversationDevice(enrolled.record)) {
-          throw new Error("The durable device authorization repository is unavailable.");
-        }
-        setPairedDevices(await listNativePairedConversationDevices() ?? [enrolled.record]);
+        }, { get: getNativePairedConversationDevice, store: pairNativeConversationDevice })
+          // A refused device is listed too, so the user can allow it again.
+          .finally(async () => setPairedDevices(await listNativePairedConversationDevices() ?? []));
         response = enrolled.response;
         emitE2eEvent("device-enrollment-accepted", {
           app: "desktop",
@@ -4689,7 +4700,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
               </DialogDescription>
             </DialogHeader>
             <DialogBody>
-              {memoryOpen && isTauriEnvironment() && <PersonalityReview />}
+              {memoryOpen && isTauriEnvironment() && Object.keys(backgroundExtras(profileTemplates.values())).length > 0 && <PersonalityReview />}
               <p className="text-muted-foreground">
                 Memory stays on this host and is managed by the active agent runtime.
               </p>
@@ -4910,6 +4921,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                   deviceRuntimeHost.changed();
                 }}
                 replica={historyReplication?.store}
+                replicaChanged={async () => { await workspaceHostProtocolRef.current?.replicaLocalCommitted(); }}
                 sharedKeys={sharedProviderKeys}
                 accountControl={accountControl}
                 signedIn={Boolean(authSession?.account)}
@@ -4995,9 +5007,22 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
             communications={isTauriEnvironment() ? <DiscordSettings gateway={communicationsManagement?.discord} /> : undefined}
             key={settingsSection?.revision ?? 0}
             initialSection={settingsSection?.id}
-            approvals={<AgentApprovalSettings harness={harnessRef.current!} />}
             onClose={returnToDesktopChat}
-            overlay={isTauriEnvironment() ? <OverlaySettings /> : undefined}
+            providers={<ProviderPages aside={<SettingsDeviceSelector plain devices={settingsDevices} value={selectedSettingsDevice.id} onChange={setSettingsDeviceId} />}>
+              <ProvidersSettings key={`${selectedRuntimeClient.deviceId}:${selectedRuntimeClient.online}`}
+                client={selectedRuntimeClient} replica={historyReplication?.store} sharedKeys={sharedProviderKeys}
+                replicaChanged={async () => {
+                  reconcileProfilesRef.current();
+                  await workspaceHostProtocolRef.current?.replicaLocalCommitted();
+                }}
+                onSaved={() => {
+                  refreshModelAssignments();
+                  if (selectedRuntimeClient.local) {
+                    void refreshHermesStatus();
+                    void refreshOllamaStatus(selectedModelRef.current);
+                  }
+                }} />
+            </ProviderPages>}
             models={<>
               {historyReplication ? <DesktopProfilesSettings ready={state.hermesStatus === "ready"} harnesses={harnessFleet.harnesses}
                 devices={meshSnapshot.connectedDevices.map((device) => ({
@@ -5038,20 +5063,11 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                 deviceName={deviceId => settingsDevices.find(device => device.id === deviceId)?.name ?? deviceId}
                 cloudModels={() => localDeviceId ? loadCloudModelCandidates(localDeviceId, manageLocalModels) : Promise.resolve([])}
               /> : null}
-              {selectedRuntimeClient.online ? <AiModelsSettings harness={{ manageModels: selectedRuntimeClient.manageModels }}
-                sharedKeys={sharedProviderKeys} enginesShownElsewhere
-                onSaved={() => {
-                  refreshModelAssignments();
-                  if (selectedRuntimeClient.local) {
-                    void refreshHermesStatus();
-                    void refreshOllamaStatus(selectedModelRef.current);
-                  }
-                }} /> : null}
             </>}
             runtimes={<>
               <SettingsDeviceSelector devices={settingsDevices} value={selectedSettingsDevice.id} onChange={setSettingsDeviceId} />
               <ThisComputerSettings key={`${selectedRuntimeClient.deviceId}:${selectedRuntimeClient.online}`}
-                client={selectedRuntimeClient} replica={historyReplication?.store}
+                client={selectedRuntimeClient} replica={historyReplication?.store} onOpenProviders={openProviderSettings}
                 onRestartOnboarding={() => {
                   onboarding.restart();
                   returnToDesktopChat();
@@ -5064,14 +5080,17 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                   }
                 }} />
             </>}
-            personality={<>
+            character={<>
               {isTauriEnvironment() ? <AvatarModeSettings onChanged={() => setPersonalityRevision(value => value + 1)}
                 applyCharacter={async enabled => {
                   if (!historyReplication) throw new Error("Saved profiles are unavailable on this computer.");
                   const changed = await followAvatarMode(historyReplication.store, await avatarCharacters(), enabled);
                   if (changed) await avatarCharacterChanged();
                   return changed;
-                }} /> : null}
+                }}><OverlaySettings /></AvatarModeSettings> : null}
+              {historyReplication && isTauriEnvironment() ? <BackgroundExtrasSettings replica={historyReplication.store}
+                subscribeReplica={historyReplication.subscribe} replicaChanged={avatarCharacterChanged}
+                deviceName={deviceId => settingsDevices.find(device => device.id === deviceId)?.name ?? "another computer"} /> : null}
               {historyReplication ? <PersonalitySettings key={personalityRevision} replica={historyReplication.store}
                 characters={avatarCharacters} replicaChanged={avatarCharacterChanged} /> : null}
             </>}
@@ -5096,7 +5115,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
             developerApi={isTauriEnvironment() ? <DeveloperApiSettings hosts={meshSnapshot.connectedDevices.filter(device =>
               device.deviceId !== localDeviceId && pairedDevices.some(p => !p.revokedAt && p.deviceId === device.deviceId)
               && device.capabilities.some(c => c.id === "assistant.inference.v1" && c.kind === "host"))} /> : undefined}
-            workspace={<SettingsSection title="Workspace" description="Avatar handles your conversation and approvals. Manage Hermes profiles, skills, schedules, and detailed execution with the Hermes CLI or desktop app." aria-label="Avatar workspace">
+            permissions={<>
+              <AgentApprovalSettings harness={harnessRef.current} />
+              <SettingsSection title="Workspace" description="The folder Avatar reads and writes when you ask it to work with files." aria-label="Avatar workspace">
                 <SettingsRow aria-label="This desktop's project folder" title="This desktop's project folder"
                   description="New conversations hosted here use this folder for Hermes file and terminal tools. Existing conversations keep their folder."
                   control={<>
@@ -5110,7 +5131,8 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                   </p>
                   {hermesWorkspaceError ? <StatusText role="alert" tone="error">{hermesWorkspaceError}</StatusText> : null}
                 </SettingsRow>
-              </SettingsSection>}
+              </SettingsSection>
+            </>}
             updates={<HostUpdatesSettings hostId="local-app" hostName="this app" connected request={async request => {
               const service = workspaceHostServiceRef.current;
               if (request.action !== "execute") return nativeAppMaintenance(request);

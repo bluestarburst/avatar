@@ -6,6 +6,10 @@ Avatar runs a Hermes assistant on your desktop. Chat with a local model, connect
 
 Download an [official build](https://github.com/bluestarburst/openrtc-avatar-releases/releases). For local use, continue without signing in, select a [model](docs/local-models.md) and start a conversation. Hosted model providers can receive your prompts. Only enroll devices you trust.
 
+## Local or online
+
+Avatar picks and sets up a local model that leaves room for your other apps. Every part can be changed in **Settings → AI providers**, where you can also connect Claude, ChatGPT, Gemini, OpenRouter and other online services. The desktop character, personality and curiosity are optional and off until you turn them on in **Settings → Character**.
+
 ## Model downloads
 
 Model weights are downloaded when a model or voice is selected or set up. Use a local model you already have or choose a download from the catalog. Initial setup may require network access and several GB of storage. Direct downloads contact the upstream host. Review its model card, terms and access requirements. [Third-party notices](THIRD_PARTY_NOTICES.md) explain which runtimes the app ships.

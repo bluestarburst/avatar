@@ -831,14 +831,19 @@ const qwenDense = (
   tierLabel: string,
   familyId: "qwen3.8-27b" | "qwen3.5-4b",
   quantization: string,
+  contextTokens = 128 * K,
 ): LocalModelDefault => ({
-  tier, tierLabel, familyId, quantization, contextTokens: 128 * K, kvCacheType: "q8_0", flashAttention: true,
+  tier, tierLabel, familyId, quantization, contextTokens, kvCacheType: "q8_0", flashAttention: true,
   cpuTensors: [], moeOffloadBeforeSmallerQuant: false,
 });
 
 /**
- * The recommended family and settings for a device's memory tier, or
- * undefined below 8 GB. Pure; the engine still sizes the actual launch.
+ * The recommended family and settings for a device's memory tier, or undefined
+ * when no model leaves the computer usable for other apps. Every pick stays
+ * inside the default share of memory (75% of the graphics card, 70% of RAM).
+ * Measured with 64K context: Qwen3.5 4B takes 3.9 GB on a graphics card or 6 GB
+ * of RAM without one. Qwen4 at 128K takes 8 GB on the card and the rest of its
+ * 15 GB in RAM, at 33 tok/s. Pure; the engine still sizes the actual launch.
  * Auto setup always picks Qwen; other families stay available for manual
  * install or Avatar chat self-modification.
  */
@@ -849,22 +854,28 @@ export function recommendLocalModel(hardware: LocalHardware): LocalModelDefault 
   if (gpu >= 48 || unified >= 48) return qwen4("large-48-64", `${gpu || unified} GB ${gpu ? "GPU" : "unified"}`, "UD-Q4_K_XL", 256 * K);
   if (unified >= 32) return qwen4("unified-32-36", `${unified} GB unified`, "UD-IQ4_XS", 128 * K);
   if (gpu >= 20) return qwen4("gpu-24", `${gpu} GB GPU`, "UD-IQ4_XS", 128 * K);
-  // 16 GB discrete cards can hold Qwen3.8 27B Q4 with a tight KV; 12 GB falls back to 4B.
-  if (gpu >= 16) return qwenDense("gpu-12-16", `${gpu} GB GPU`, "qwen3.8-27b", "UD-Q4_K_M");
-  if (gpu >= 12) return qwenDense("gpu-12-16", `${gpu} GB GPU`, "qwen3.5-4b", "Q4_K_M");
-  if (system < 8) return undefined;
+  // Qwen3.8 27B would fill a 16 GB card. Qwen4 keeps the experts that do not fit in RAM instead.
+  if (gpu >= 12) {
+    return system >= 32 ? qwen4("gpu-12-16", `${gpu} GB GPU`, "UD-IQ4_XS", 128 * K)
+      : qwenDense("gpu-12-16", `${gpu} GB GPU`, "qwen3.5-4b", "Q4_K_M");
+  }
+  if (gpu >= 6 && system >= 8) return qwenDense("small-unified", `${gpu} GB GPU`, "qwen3.5-4b", "Q4_K_M");
+  if (system < 12) return undefined;
   return qwenDense(
     "small-unified",
     `${system} GB ${hardware.memoryKind === "unified" ? "unified" : "memory"}`,
     "qwen3.5-4b",
     "Q4_K_M",
+    sharedMemoryWindow(system),
   );
 }
+
+/** The context window that leaves RAM for other apps when the model has no graphics card of its own. */
+const sharedMemoryWindow = (systemGb: number) => (systemGb < 24 ? 64 : 128) * K;
 
 /** Typical GPU footprint once Hermes places the model (routing / Auto set up). */
 const AUTO_SETUP_NEED_BYTES: Record<string, number> = {
   "qwen4-35b-a3b": 4 * GIB,
-  "qwen3.8-27b": 16 * GIB,
   "qwen3.5-4b": 3.5 * GIB,
 };
 
@@ -878,6 +889,7 @@ export interface AutoSetupStep {
   quantization: string;
   contextTokens: number;
   needBytes: number;
+  downloadBytes?: number;
 }
 
 /** Qwen-only install ladder for a device: primary first, then smaller backups. */
@@ -909,6 +921,7 @@ function autoSetupStep(
     // Avatar catalog windows are per-build; hardware-tier defaults overlay them at serve time.
     contextTokens: preferAvatar && variant.engine === "avatar-llama" ? contextTokens : (variant.serve?.window ?? contextTokens),
     needBytes: AUTO_SETUP_NEED_BYTES[familyId] ?? variant.downloadBytes ?? 4 * GIB,
+    ...(variant.downloadBytes ? { downloadBytes: variant.downloadBytes } : {}),
   };
 }
 
@@ -919,14 +932,15 @@ function strataSetupStep(hardware: LocalHardware): AutoSetupStep | undefined {
     const variant = family.variants.find((item) => item.engine === "strata" && item.strata && !strataGate(item, hardware));
     if (variant) {
       return { role: "primary", familyId: family.familyId, label: family.label, engine: "strata", model: variant.model,
-        quantization: variant.quantization, contextTokens: variant.strata!.window, needBytes: AUTO_SETUP_NEED_BYTES[family.familyId] ?? 4 * GIB };
+        quantization: variant.quantization, contextTokens: variant.strata!.window, needBytes: AUTO_SETUP_NEED_BYTES[family.familyId] ?? 4 * GIB,
+        ...(variant.downloadBytes ? { downloadBytes: variant.downloadBytes } : {}) };
     }
   }
   return undefined;
 }
 
 /**
- * Best available Qwen primary plus smaller Qwen backups for tight GPU memory.
+ * Best available Qwen primary plus Qwen3.5 4B for when other apps need the memory.
  * Non-Qwen families are never included; install those via chat self-modification.
  * On this computer in the desktop app, Strata serves the primary where it runs
  * (`strata`), and Avatar llama.cpp serves the backups and every step elsewhere.
@@ -941,19 +955,9 @@ export function planQwenAutoSetup(hardware: LocalHardware, options: { avatarLlam
     ? { ...tier, familyId: strata.familyId, quantization: strata.quantization, contextTokens: strata.contextTokens } : tier;
   const primary = strata ?? autoSetupStep("primary", recommendation.familyId, recommendation.quantization, recommendation.contextTokens, preferAvatar);
   if (!primary) return undefined;
-  const backupFamilies: Array<{ familyId: string; quantization: string; contextTokens: number }> = [];
-  if (recommendation.familyId === "qwen4-35b-a3b") {
-    backupFamilies.push(
-      { familyId: "qwen3.8-27b", quantization: "UD-Q4_K_M", contextTokens: 128 * K },
-      { familyId: "qwen3.5-4b", quantization: "Q4_K_M", contextTokens: 128 * K },
-    );
-  } else if (recommendation.familyId === "qwen3.8-27b") {
-    backupFamilies.push({ familyId: "qwen3.5-4b", quantization: "Q4_K_M", contextTokens: 128 * K });
-  }
-  const backups = backupFamilies
-    .map((item) => autoSetupStep("backup", item.familyId, item.quantization, item.contextTokens, preferAvatar))
-    .filter((step): step is AutoSetupStep => step != null && step.familyId !== primary.familyId);
-  return { recommendation, steps: [primary, ...backups] };
+  const backup = primary.familyId === "qwen3.5-4b" ? undefined
+    : autoSetupStep("backup", "qwen3.5-4b", "Q4_K_M", 128 * K, preferAvatar);
+  return { recommendation, steps: backup ? [primary, backup] : [primary] };
 }
 
 /** Short summary for the Auto set up control, e.g. `Qwen4 35B-A3B + 2 backups`. */
@@ -961,6 +965,23 @@ export function describeQwenAutoSetup(plan: QwenAutoSetupPlan): string {
   const primary = plan.steps.find((step) => step.role === "primary") ?? plan.steps[0]!;
   const backups = plan.steps.filter((step) => step.role === "backup").length;
   return backups > 0 ? `${primary.label} + ${backups} backup${backups === 1 ? "" : "s"}` : primary.label;
+}
+
+/** What a plan means for someone who has never heard of the parts it is made of. */
+export interface PlainAutoSetup { quality: string; speed?: string; memory: string; downloadGb?: number }
+
+export function explainAutoSetup(plan: QwenAutoSetupPlan, hardware: LocalHardware): PlainAutoSetup {
+  const capable = plan.recommendation.familyId === "qwen4-35b-a3b";
+  const bytes = plan.steps.reduce((total, step) => total + (step.downloadBytes ?? 0), 0);
+  return {
+    quality: capable
+      ? "Your computer can run a capable AI model for everyday questions, writing and longer tasks."
+      : "Your computer can run a small AI model that handles everyday questions and simple tasks.",
+    ...(hardware.memoryKind === "host"
+      ? { speed: "Without a supported graphics card, replies can take a minute or more to start. An online service is faster." } : {}),
+    memory: "It leaves memory free so your other apps keep running smoothly.",
+    ...(bytes ? { downloadGb: Math.ceil(bytes / 1e9) } : {}),
+  };
 }
 
 /** One line describing a default's settings, e.g. `UD-IQ4_XS · 128K · q8_0 KV · MTP draft 2 (Auto) · engram on CPU`. */
@@ -1035,6 +1056,21 @@ export function avatarServeFromDefault(serve: AvatarLlamaServe, recommendation: 
     }
   }
   return next;
+}
+
+/**
+ * The serve request for any curated Avatar llama.cpp build on this hardware, so
+ * a route loads a model the way setup did. A graphics card's own fit sizes the
+ * catalog request; without one the window is held to what RAM can spare. A saved
+ * choice for the hardware tier always wins for the family it was made for.
+ */
+export function avatarServeForHardware(
+  familyId: string, serve: AvatarLlamaServe, hardware: LocalHardware, override?: LocalModelDefaultOverride | null,
+): AvatarLlamaServe {
+  const shared = hardware.memoryKind !== "dedicated";
+  const recommended = resolveLocalModelDefault(hardware, override);
+  if (recommended?.familyId === familyId && (shared || override)) return avatarServeFromDefault(serve, recommended);
+  return shared ? { ...serve, window: Math.min(serve.window, sharedMemoryWindow(gib(hardware.totalMemoryBytes))) } : serve;
 }
 
 /**
