@@ -18,10 +18,11 @@ import { controlSurface, Popover, PopoverPopup, PopoverTrigger, Tooltip, cn } fr
 
 const ALL = "all";
 const MONOGRAMS: Record<string, string> = {
-  anthropic: "A", openai: "O", openrouter: "OR", google: "G", gemini: "G", nous: "N", mistral: "M", groq: "Gq", xai: "X", deepseek: "DS",
+  anthropic: "A", "openai-api": "O", "openai-codex": "O", openrouter: "OR", "assistant-gemini": "G", nous: "N", xai: "X", deepseek: "DS",
+  nvidia: "NV", "assistant-cloudflare": "CF",
 };
 
-function ProviderIcon({ group }: { group: ModelPickerProviderGroup }) {
+export function ProviderIcon({ group }: { group: Pick<ModelPickerProviderGroup, "provider" | "kind"> }) {
   if (group.provider === "ollama") return <HardDrive className="size-4.5" aria-hidden="true" />;
   if (group.kind === "local") return <Cpu className="size-4.5" aria-hidden="true" />;
   const monogram = MONOGRAMS[group.provider.toLowerCase()];

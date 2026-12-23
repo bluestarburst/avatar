@@ -30,15 +30,25 @@ CONNECTIONS = {
     'avatar-llama': ('avatar-llama', 'Avatar llama.cpp', 'local', None),
     'nous': ('nous', 'Nous Portal', 'oauth', None),
     'nvidia': ('nvidia', 'NVIDIA', 'api_key', 'NVIDIA_API_KEY'),
-    'gemini': ('gemini', 'Gemini', 'api_key', 'GEMINI_API_KEY'),
+    # Hermes moved its own Gemini provider into an optional plugin; Google's
+    # OpenAI-compatible endpoint needs none.
+    'gemini': ('assistant-gemini', 'Google Gemini', 'api_key', 'GEMINI_API_KEY'),
     'anthropic': ('anthropic', 'Anthropic', 'api_key', 'ANTHROPIC_API_KEY'),
-    'openai-api': ('openai', 'OpenAI API', 'api_key', 'OPENAI_API_KEY'),
+    'openai-api': ('openai-api', 'OpenAI API', 'api_key', 'OPENAI_API_KEY'),
+    'openrouter': ('openrouter', 'OpenRouter', 'api_key', 'OPENROUTER_API_KEY'),
+    'xai': ('xai', 'xAI', 'api_key', 'XAI_API_KEY'),
+    'deepseek': ('deepseek', 'DeepSeek', 'api_key', 'DEEPSEEK_API_KEY'),
     'openai-codex': ('openai-codex', 'ChatGPT / Codex', 'oauth', None),
     'cloudflare': ('assistant-cloudflare', 'Cloudflare Workers AI', 'api_key', 'ASSISTANT_CLOUDFLARE_API_KEY'),
 }
 # Custom endpoints Avatar itself registers. Anything else (SSH tunnels to a
 # peer desktop, agent-written Edge0 entries, …) is pruned on reconcile.
-MANAGED_CUSTOM_ENDPOINT_IDS = frozenset({'ollama', 'strata', 'avatar-llama', 'assistant-cloudflare'})
+MANAGED_CUSTOM_ENDPOINT_IDS = frozenset({'ollama', 'strata', 'avatar-llama', 'assistant-cloudflare', 'assistant-gemini'})
+# Online services Avatar registers as named endpoints because Hermes has no built-in provider for them.
+ONLINE_ENDPOINT_CONNECTIONS = ('cloudflare', 'gemini')
+GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai'
+GEMINI_DEFAULT_MODEL = 'gemini-flash-latest'
+_NOT_A_GEMINI_CHAT_MODEL = re.compile(r'embedding|image|tts|audio|live|robotics|computer-use|veo|lyria')
 # Built-in provider/connection IDs that a user-added plug-and-play local engine cannot overwrite.
 RESERVED_LOCAL_ENGINE_IDS = frozenset({
     *MANAGED_CUSTOM_ENDPOINT_IDS,
@@ -1384,6 +1394,40 @@ def refresh_cloudflare_catalog():
                 save_config({'providers': {provider: {'models': models, 'models_discovered': True}}}, merge_existing=True)
 
 
+def gemini_models(key):
+    """Gemini chat models this key may use. A key Google refuses raises before anything is saved."""
+    from hermes_cli.models import _get_json
+    try:
+        payload = _get_json(GEMINI_BASE_URL + '/models', timeout=8, headers={'Authorization': 'Bearer ' + key})
+    except Exception as error:
+        status = getattr(error, 'code', None) or getattr(getattr(error, 'response', None), 'status_code', None)
+        if status in (400, 401, 403):
+            raise AdapterValidationError('Google did not accept this key. Check it and try again') from None
+        return []
+    names = [str(row.get('id') or '').removeprefix('models/') for row in payload.get('data') or [] if isinstance(row, dict)]
+    return [name for name in dict.fromkeys(names) if name.startswith('gemini-') and not _NOT_A_GEMINI_CHAT_MODEL.search(name)]
+
+
+def refresh_gemini_catalog():
+    """Update the saved Gemini models; a failed read keeps the last list."""
+    from hermes_cli.config import load_config, load_env, save_config
+    from hermes_cli.web_server_profiles import _config_profile_scope
+    provider, _, _, env_var = CONNECTIONS['gemini']
+    with _LOCK:
+        with _config_profile_scope('default'):
+            key = load_env().get(env_var)
+        models = []
+        if key:
+            with contextlib.suppress(AdapterValidationError):
+                models = gemini_models(key)
+        if not models:
+            return
+        for profile in scoped_profiles():
+            with _config_profile_scope(profile):
+                if (load_config().get('providers') or {}).get(provider):
+                    save_config({'providers': {provider: {'models': models, 'models_discovered': True}}}, merge_existing=True)
+
+
 def _auth_error_fields(status):
     """Nonsecret recovery hints from Hermes auth status or last_auth_error."""
     if not isinstance(status, dict):
@@ -1496,17 +1540,19 @@ def connection_status(refresh=False):
     from hermes_cli.config import load_env
     if refresh:
         refresh_cloudflare_catalog()
+        refresh_gemini_catalog()
     with _config_profile_scope('default'):
         from dataclasses import replace
         context = load_picker_context()
-        provider = CONNECTIONS['cloudflare'][0]
-        entry = context.user_providers.get(provider)
-        if isinstance(entry, dict):
-            # This endpoint's native saved catalog was discovered through its
-            # account API. Generic /v1/models probing (including a cached one-
-            # model response) must not replace it in the picker snapshot.
-            context = replace(context, user_providers={**context.user_providers,
-                              provider: {**entry, 'discover_models': False}})
+        for connection in ONLINE_ENDPOINT_CONNECTIONS:
+            provider = CONNECTIONS[connection][0]
+            entry = context.user_providers.get(provider)
+            if isinstance(entry, dict):
+                # This endpoint's native saved catalog was discovered through its
+                # account API. Generic /v1/models probing (including a cached one-
+                # model response) must not replace it in the picker snapshot.
+                context = replace(context, user_providers={**context.user_providers,
+                                  provider: {**entry, 'discover_models': False}})
         payload = build_model_options_payload(context, explicit_only=True, include_unconfigured=True, refresh=refresh)
         rows = payload.get('providers', [])
         results = []
@@ -1551,7 +1597,7 @@ def connection_status(refresh=False):
                         if field in detailed and detailed[field] is not None:
                             status[field] = detailed[field]
             else:
-                status = get_auth_status(provider) if key != 'cloudflare' else {'configured': bool(load_env().get(env_var))}
+                status = get_auth_status(provider) if key not in ONLINE_ENDPOINT_CONNECTIONS else {'configured': bool(load_env().get(env_var))}
             configured, health, reason, next_action = connection_health(label, auth, status if isinstance(status, dict) else {})
             row = next((row for row in rows if row.get('id', row.get('provider', row.get('slug'))) == provider), {})
             models = [item if isinstance(item, str) else item.get('id', item.get('model', '')) for item in row.get('models', [])]
@@ -1712,6 +1758,7 @@ def save_connection(params, remove=False):
         raise AdapterValidationError('Enter the Cloudflare account ID')
     if key == 'cloudflare' and params.get('gatewayId') and not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', params['gatewayId']):
         raise AdapterValidationError('Invalid Cloudflare gateway ID')
+    catalog = gemini_models(params['apiKey']) if key == 'gemini' and not remove else []
     with _LOCK:
         for profile in profiles_using_connection(key):
             with _config_profile_scope(profile):
@@ -1720,10 +1767,16 @@ def save_connection(params, remove=False):
                     if key == 'cloudflare':
                         for env in ('ASSISTANT_CLOUDFLARE_GATEWAY_TOKEN',):
                             remove_provider_env_credential(env)
+                    if key in ONLINE_ENDPOINT_CONNECTIONS:
                         with contextlib.suppress(Exception):
                             delete_custom_endpoint(spec[0], profile=profile)
                 else:
                     save_provider_env_credential(spec[3], params['apiKey'])
+                    if key == 'gemini':
+                        upsert_custom_endpoint(CustomEndpointUpdate(id=spec[0], name=spec[1], base_url=GEMINI_BASE_URL,
+                            model=GEMINI_DEFAULT_MODEL, api_mode='chat_completions', discover_models=True, make_default=False), profile=profile)
+                        save_config({'providers': {spec[0]: {'key_env': spec[3], 'models': catalog or [GEMINI_DEFAULT_MODEL],
+                                                             'models_discovered': bool(catalog)}}}, merge_existing=True)
                     if key == 'cloudflare':
                         # Named, account-scoped current Workers AI compatible endpoint.
                         upsert_custom_endpoint(CustomEndpointUpdate(id=spec[0], name='Cloudflare Workers AI',

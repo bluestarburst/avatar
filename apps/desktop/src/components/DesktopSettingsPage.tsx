@@ -10,17 +10,17 @@ import { AppearanceSettings } from "./AppearanceSettings.js";
  * Desktop settings assemble host content into the shared Avatar settings catalog
  * so section ids stay aligned with mobile/web controllers.
  */
-export function DesktopSettingsPage({ onClose, models, runtimes, overlay, voice, updates, account, devices, developerApi, initialSection }: {
+export function DesktopSettingsPage({ onClose, providers, models, runtimes, character, voice, updates, account, devices, developerApi, initialSection }: {
   onClose(): void;
   approvals?: ReactNode;
   communications?: ReactNode;
   initialSection?: string;
+  providers?: ReactNode;
   models: ReactNode;
   runtimes: ReactNode;
   /** @deprecated Merged into `models`. */
   configs?: ReactNode;
-  overlay?: ReactNode;
-  personality?: ReactNode;
+  character?: ReactNode;
   voice: ReactNode;
   workspace?: ReactNode;
   developerApi?: ReactNode;
@@ -31,9 +31,10 @@ export function DesktopSettingsPage({ onClose, models, runtimes, overlay, voice,
   const sections = buildAvatarSettingsDestinations("desktop", {
     appearance: <AppearanceSettings />,
     voice,
+    providers: providers ?? undefined,
     models,
     runtimes,
-    overlay: overlay ?? undefined,
+    character: character ?? undefined,
     devices,
     account,
     developerApi: developerApi ?? undefined,

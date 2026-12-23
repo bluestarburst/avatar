@@ -13,11 +13,14 @@ export interface BackgroundProfileJob {
  * Every background profile with a Hermes profile on this desktop. A profile
  * owned elsewhere or switched off is still listed (inactive) so its
  * local job is paused rather than left running beside the new owner's.
+ * `withoutLocalModel` names profiles that could only run on a paid online
+ * service here; they pause too.
  */
 export function backgroundProfileJobs(
   templates: readonly (ProfileTemplatePutEvent | ProfileTemplateRemovedEvent)[],
   localDeviceId: string,
   localProfileIds: readonly string[],
+  withoutLocalModel: ReadonlySet<string> = new Set(),
 ): BackgroundProfileJob[] {
   const local = new Set(localProfileIds);
   const jobs: BackgroundProfileJob[] = [];
@@ -27,7 +30,7 @@ export function backgroundProfileJobs(
     if (!local.has(background.purpose)) continue;
     jobs.push({
       profileId: background.purpose,
-      active: background.enabled && background.ownerDeviceId === localDeviceId,
+      active: background.enabled && background.ownerDeviceId === localDeviceId && !withoutLocalModel.has(background.purpose),
       idleSeconds: background.idleSeconds,
       intervalMinutes: background.intervalMinutes,
     });

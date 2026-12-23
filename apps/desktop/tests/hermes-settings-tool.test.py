@@ -380,6 +380,26 @@ class SettingsToolTest(unittest.TestCase):
         self.addCleanup(os.environ.__setitem__, 'PATH', previous)
         self.assertIn('avatar command is not available', json.loads(load_plugin()['handler']({}))['error'])
 
+    def test_optional_extras_are_hidden_until_they_are_on(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            entry = data / 'hermes/home/profiles/assistant-companion/plugins/assistant-settings/__init__.py'
+            entry.parent.mkdir(parents=True)
+            namespace, ctx = {'__name__': 'assistant_settings_plugin', '__file__': str(entry)}, FakeContext()
+            exec(companion.SETTINGS_PLUGIN_SOURCE, namespace)
+            namespace['register'](ctx)
+            gate = {t['name']: t['check_fn'] for t in ctx.tools if t.get('check_fn')}
+            self.assertEqual(set(gate), {companion.SETTINGS_MOTION_TOOL, companion.SETTINGS_MIND_TOOL})
+            seen = lambda: [gate[companion.SETTINGS_MOTION_TOOL](), gate[companion.SETTINGS_MIND_TOOL]()]
+            self.assertEqual(seen(), [False, False])
+            extras = data / 'hermes/home/runtime/avatar-extras.json'
+            extras.parent.mkdir()
+            extras.write_text('{"curiosity": false, "personality": true}')
+            self.assertEqual(seen(), [False, True])
+            extras.write_text('{"curiosity": false, "personality": false}')
+            (data / 'avatar-mode.json').write_text('{"version": 1, "enabled": true}')
+            self.assertEqual(seen(), [True, False])
+
     def test_motion_tool_plays_by_name_and_lists_choices_on_failure(self):
         self.stub_ctl(json.dumps({'playing': {'name': 'pushups', 'label': 'Pushups', 'seconds': 8,
                                               'deferred': 'She is sitting; it plays once she stands up.'}}))

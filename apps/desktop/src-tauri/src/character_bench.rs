@@ -85,7 +85,7 @@ pub fn run(folder: &Path, args: &[&str], now: u64) -> Result<Value, String> {
             Ok(json!({ "cancel": activity.claim.map(|c| c.profile) }))
         }
         ["mind"] => Ok(load_from(&folder.join(FILE)).public(now)),
-        ["mind", "context"] => Ok(json!({ "context": load_from(&folder.join(FILE)).context(now) })),
+        ["mind", "context"] => Ok(json!({ "context": load_from(&folder.join(FILE)).context(now, true) })),
         ["mind", "interests"] => Ok(load_from(&folder.join(FILE)).interests_packet()),
         ["mind", "conversation", run_id] => {
             held("personality", &json!(run_id))?;

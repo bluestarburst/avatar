@@ -142,6 +142,7 @@ class ProfilesStatusToolTest(unittest.TestCase):
 
     def test_showing_a_step_never_holds_up_the_tool(self):
         plugin, started, release = load_plugin(), threading.Event(), threading.Event()
+        plugin['_character_on'] = lambda: True
         plugin['_ctl'] = lambda *args, **kwargs: (started.set(), release.wait(5))
         begun = time.monotonic()
         for _ in range(40):
@@ -149,6 +150,22 @@ class ProfilesStatusToolTest(unittest.TestCase):
         self.assertLess(time.monotonic() - begun, .5)
         self.assertTrue(started.wait(2))
         release.set()
+
+    def test_steps_reach_the_desktop_only_while_the_character_is_on(self):
+        with tempfile.TemporaryDirectory() as folder:
+            plugin = load_plugin()
+            plugin['__file__'] = str(Path(folder) / 'hermes' / 'home' / 'plugins' / 'status' / '__init__.py')
+            settings, sent = Path(folder) / 'avatar-mode.json', threading.Event()
+            plugin['_ctl'] = lambda *args, **kwargs: sent.set()
+            act = lambda: plugin['pre_tool_call'](tool_name='computer_use', args={'action': 'click'}, session_id='s')
+            for off in (None, '{"enabled": false}', 'not json'):
+                if off:
+                    settings.write_text(off, encoding='utf-8')
+                act()
+                self.assertFalse(sent.wait(.2), off)
+            settings.write_text('{"enabled": true}', encoding='utf-8')
+            act()
+            self.assertTrue(sent.wait(2))
 
     def test_present_summarizes_busy_profiles_and_background_claim(self):
         result = load_plugin()['present'](STATUS)

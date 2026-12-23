@@ -1,4 +1,4 @@
-import { withComputerDefaultEntries, type ModelConfig, type ModelConfigEntry, type NativeReplicationStore } from "@assistant/core/conversation";
+import { DEFAULT_DYNAMIC_FLOORS, withComputerDefaultEntries, type ModelConfig, type ModelConfigEntry, type NativeReplicationStore } from "@assistant/core/conversation";
 
 type Store = Pick<NativeReplicationStore, "modelConfigs" | "putModelConfig">;
 type Local = Extract<ModelConfigEntry, { kind: "local" }>;
@@ -45,6 +45,40 @@ export async function refillEmptyDefault(store: Store, bestLocal: () => Promise<
   if (!entry || !row) return false;
   await store.putModelConfig({ configId: "default", name: row.name, entries: [entry], ...(row.dynamic ? { dynamic: row.dynamic } : {}) });
   return true;
+}
+
+/** How chats use an online service: before this computer's models, only when none of those can run, or not at all. */
+export type OnlineUse = "first" | "backup" | "off";
+
+const isOnline = (provider: string) => (entry: ModelConfigEntry) => entry.kind === "cloud" && entry.provider === provider;
+
+export async function onlineModelUse(store: Pick<Store, "modelConfigs">, provider: string): Promise<{ use: OnlineUse; model?: string }> {
+  const row = (await store.modelConfigs()).find(item => item.configId === "default");
+  const entries = row?.kind === "model_config_put" ? row.entries : [];
+  const index = entries.findIndex(isOnline(provider));
+  const model = entries[index]?.model;
+  if (index < 0 || !model) return { use: "off" };
+  // A dynamic config tries this computer's installed models before any entry.
+  return { use: index === 0 && row?.kind === "model_config_put" && !row.dynamic ? "first" : "backup", model };
+}
+
+/** Changes how the Default config uses one online service; its other entries keep their order. */
+export async function setOnlineModelUse(store: Store, provider: string, use: OnlineUse, model?: string): Promise<void> {
+  const row = (await store.modelConfigs()).find(item => item.configId === "default");
+  const previous = row?.kind === "model_config_put" ? row : undefined;
+  const others = (previous?.entries ?? []).filter(entry => !isOnline(provider)(entry));
+  if (use !== "off" && !model) throw new Error("Choose a model first.");
+  if (use !== "off" && others.length >= 16) throw new Error("The Default list is full. Remove a model from it in Profiles & models first.");
+  const entry = { kind: "cloud" as const, provider, model: model ?? "" };
+  const onlineFirst = use === "first" || (!previous?.dynamic && others[0]?.kind === "cloud");
+  // Only a list that put an online service first had automatic choice switched off here.
+  const dynamic = onlineFirst ? undefined
+    : previous?.dynamic ?? (!previous || previous.entries[0]?.kind === "cloud" ? DEFAULT_DYNAMIC_FLOORS : undefined);
+  await store.putModelConfig({
+    configId: "default", name: previous?.name ?? "Default",
+    entries: use === "first" ? [entry, ...others] : use === "backup" ? [...others, entry] : others,
+    ...(dynamic ? { dynamic } : {}),
+  });
 }
 
 /** Auto setup owns this computer's recommendations. Other computers and explicit fallbacks survive. */

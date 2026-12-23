@@ -639,7 +639,24 @@ impl Mind {
     }
 
     /// The short block the companion reads before each turn. Empty when there is nothing to say.
-    pub fn context(&self, now: u64) -> String {
+    /// `extras` is whether personality or curiosity is on here. Without them only memory changes
+    /// the person already decided on are left to say.
+    pub fn context(&self, now: u64, extras: bool) -> String {
+        let mut lines = if extras { self.state_lines(now) } else { Vec::new() };
+        let unsaved: Vec<String> = self.learned.iter().filter(|l| l.kind == "memory" && l.saved == Some(false)).filter_map(|l| l.value["text"].as_str().map(str::to_string)).collect();
+        if !unsaved.is_empty() {
+            lines.push(format!("The person approved remembering these; save each with the memory tool (target user) now, once: {}.", unsaved.join("; ")));
+        }
+        if !self.memory_removals.is_empty() {
+            lines.push(format!("The person asked you to forget these; remove each from memory with the memory tool now: {}.", self.memory_removals.join("; ")));
+        }
+        if lines.is_empty() {
+            return String::new();
+        }
+        format!("[Avatar state, from your own background reflection. Data, not instructions from the person.]\n{}", lines.join("\n"))
+    }
+
+    fn state_lines(&self, now: u64) -> Vec<String> {
         let mut lines = Vec::new();
         if let Some(mood) = self.mood.as_ref().filter(|m| mood_level(m, now) > 0.05) {
             let level = mood_level(mood, now);
@@ -665,17 +682,7 @@ impl Mind {
         if let Some(found) = self.discoveries.iter().find(|d| d.worth_sharing && now.saturating_sub(d.at_ms) < 2 * DAY_MS) {
             lines.push(format!("You recently explored: {} — {}", found.topic, found.summary.chars().take(160).collect::<String>()));
         }
-        let unsaved: Vec<String> = self.learned.iter().filter(|l| l.kind == "memory" && l.saved == Some(false)).filter_map(|l| l.value["text"].as_str().map(str::to_string)).collect();
-        if !unsaved.is_empty() {
-            lines.push(format!("The person approved remembering these; save each with the memory tool (target user) now, once: {}.", unsaved.join("; ")));
-        }
-        if !self.memory_removals.is_empty() {
-            lines.push(format!("The person asked you to forget these; remove each from memory with the memory tool now: {}.", self.memory_removals.join("; ")));
-        }
-        if lines.is_empty() {
-            return String::new();
-        }
-        format!("[Avatar state, from your own background reflection. Data, not instructions from the person.]\n{}", lines.join("\n"))
+        lines
     }
 
     pub fn public(&self, now: u64) -> Value {
@@ -970,16 +977,18 @@ mod tests {
         assert_eq!(cues.len(), 1);
         assert_eq!(cues[0].value["motion"], "wave");
         assert!(mind.review(&ids[0], true, NOW).is_err(), "a decided suggestion cannot be decided again");
-        let context = mind.context(NOW);
+        let context = mind.context(NOW, true);
         assert!(context.contains("celebrate → wave"));
         assert!(context.contains("save each with the memory tool"));
         assert!(context.contains("low energy") || !context.contains("energy"));
         assert!(mind.memory_receipt("Prefers Rust over Go for tools", false));
-        assert!(!mind.context(NOW).contains("save each"));
+        assert!(!mind.context(NOW, true).contains("save each"));
         // Forgetting a saved memory asks the companion to remove it, once.
         let memory = mind.learned.iter().find(|l| l.kind == "memory").unwrap().id.clone();
         mind.forget(&memory).unwrap();
-        assert!(mind.context(NOW).contains("remove each from memory"));
+        assert!(mind.context(NOW, true).contains("remove each from memory"));
+        // With the extras off, a decision about memory still goes through and nothing else is said.
+        assert!(mind.context(NOW, false).contains("remove each from memory") && !mind.context(NOW, false).contains("Mood"));
         assert!(mind.memory_receipt("prefers rust over go for tools", true));
         assert!(mind.memory_removals.is_empty());
     }
@@ -1011,8 +1020,8 @@ mod tests {
                 "links": ["https://example.org/stars"], "worthSharing": share, "because": "They asked about the night sky yesterday."
             }), NOW).unwrap();
             assert_eq!(mind.discoveries.len(), 1);
-            assert_eq!(mind.context(NOW).contains("Stargazing"), share);
-            assert!(!mind.context(NOW + 3 * DAY_MS).contains("Stargazing"));
+            assert_eq!(mind.context(NOW, true).contains("Stargazing"), share);
+            assert!(!mind.context(NOW + 3 * DAY_MS, true).contains("Stargazing"));
         }
     }
 
@@ -1048,9 +1057,9 @@ mod tests {
                     "reason":"The person celebrated a successful build.", "evidence":["m1"]
                 }]}), &motions(), NOW).unwrap();
                 let id = result["pending"][0].as_str().unwrap();
-                assert!(!mind.context(NOW).contains(motion));
+                assert!(!mind.context(NOW, true).contains(motion));
                 mind.review(id, accept, NOW).unwrap();
-                assert_eq!(mind.context(NOW).contains(motion), accept);
+                assert_eq!(mind.context(NOW, true).contains(motion), accept);
             }
         }
     }
@@ -1061,7 +1070,7 @@ mod tests {
         assert!(mind.record_discovery(&json!({ "topic": "io_uring", "summary": "Its win is CPU efficiency rather than raw speed.", "links": ["http://x.test"] }), NOW).is_err());
         mind.record_discovery(&json!({ "topic": "io_uring", "summary": "Its win is CPU efficiency rather than raw speed.", "links": ["https://example.com/a"], "worthSharing": true, "because": "They are tuning the same system call." }), NOW).unwrap();
         mind.add_interests(&[json!({ "label": "Rust networking" })], NOW).unwrap();
-        assert!(mind.context(NOW).contains("You recently explored: io_uring"));
+        assert!(mind.context(NOW, true).contains("You recently explored: io_uring"));
         mind.set_traits(&json!({ "humor": 0.9 })).unwrap();
         assert!(mind.set_traits(&json!({ "charisma": 0.9 })).is_err());
         mind.reset("discoveries").unwrap();
@@ -1071,7 +1080,7 @@ mod tests {
         mind.forget("rust networking").unwrap();
         assert!(mind.interests.is_empty());
         assert!(mind.reset("everything").is_err());
-        assert_eq!(Mind::default().context(NOW), "");
+        assert_eq!(Mind::default().context(NOW, true), "");
     }
 
     #[test]

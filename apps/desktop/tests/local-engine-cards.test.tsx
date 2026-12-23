@@ -5,6 +5,8 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { HermesModelsCommand, HermesModelsResult } from "@assistant/adapters/browser";
 import { LocalEngineCards } from "../src/settings/LocalEngineCards.js";
+import { ProviderPages } from "../src/settings/ProviderPages.js";
+import { backToProviders, openProvider } from "./providerPagesHarness.js";
 import type { DeviceRuntimeClient } from "../src/settings/deviceRuntimeClient.js";
 import { contextRange, modelProvider, variantView } from "../src/settings/engineCards.js";
 
@@ -28,8 +30,7 @@ function hermesStatus(row: Record<string, unknown>, jobs: HermesModelsResult["jo
 }
 
 async function openLlamacpp() {
-  await userEvent.setup().click(await screen.findByRole("button", { name: /^Hermes built-in b9000/ }));
-  return screen.findByRole("listitem", { name: "Qwen3.6 27B" });
+  return within(await openProvider("Hermes built-in")).findByRole("listitem", { name: "Qwen3.6 27B" });
 }
 
 it("downloads with progress, pauses and resumes, and shows the model installed without selecting it", async () => {
@@ -50,7 +51,7 @@ it("downloads with progress, pauses and resumes, and shows the model installed w
     }
   });
   const user = userEvent.setup();
-  render(<LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} />);
+  render(<ProviderPages><LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} /></ProviderPages>);
   const row = await openLlamacpp();
   expect(within(row).getByText("Available")).toBeTruthy();
   expect(within(row).getByText("64K–256K")).toBeTruthy();
@@ -76,7 +77,7 @@ it("shows a failed download with Hermes' reason and starts it again only on Retr
     : command.operation === "local_runtime_download" ? { status: "ok", jobId: "dl2" }
       : command.operation === "local_runtime_job" ? { status: "ok", jobId: "dl2", state: "running", doneBytes: 0, totalBytes: 17 * GB, modelId }
         : { status: "ok" });
-  render(<LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} />);
+  render(<ProviderPages><LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} /></ProviderPages>);
   const row = await openLlamacpp();
   expect(within(row).getByText("Failed")).toBeTruthy();
   expect(within(row).getByText("Hermes could not reach Hugging Face")).toBeTruthy();
@@ -89,8 +90,9 @@ it("shows a failed download with Hermes' reason and starts it again only on Retr
 it("offers Install in the header when Hermes has no llama.cpp engine yet", async () => {
   const manage = vi.fn(async (command: HermesModelsCommand): Promise<HermesModelsResult> => command.operation === "local_runtime_status"
     ? { ...hermesStatus({}), installedBackends: [], running: false } : { status: "ok", jobId: null });
-  render(<LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} />);
-  const card = await screen.findByRole("group", { name: "Hermes built-in engine" });
+  render(<ProviderPages><LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} /></ProviderPages>);
+  await openProvider("Hermes built-in");
+  const card = screen.getByRole("group", { name: "Hermes built-in settings" });
   expect(await within(card).findByText("Not installed")).toBeTruthy();
   await userEvent.setup().click(within(card).getByRole("button", { name: "Install" }));
   expect(manage).toHaveBeenCalledWith({ operation: "local_runtime_install", backend: "cuda" });
@@ -100,8 +102,9 @@ it("offers Update when the engine is older than the qualified build and updates 
   const manage = vi.fn(async (command: HermesModelsCommand): Promise<HermesModelsResult> => command.operation === "local_runtime_status"
     ? { ...hermesStatus({}), engineTag: "b12144", updateAvailable: true }
     : command.operation === "local_runtime_update_engine" ? { status: "ok", jobId: null } : { status: "ok" });
-  render(<LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} />);
-  const card = await screen.findByRole("group", { name: "Hermes built-in engine" });
+  render(<ProviderPages><LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} /></ProviderPages>);
+  await openProvider("Hermes built-in");
+  const card = screen.getByRole("group", { name: "Hermes built-in settings" });
   await userEvent.setup().click(await within(card).findByRole("button", { name: "Update" }));
   expect(manage).toHaveBeenCalledWith({ operation: "local_runtime_update_engine" });
   expect(manage.mock.calls.filter(([command]) => command.operation === "local_runtime_install")).toHaveLength(0);
@@ -125,21 +128,21 @@ it("marks the 24 GB GPU default and lists Qwen4 as needing an engine update on a
     ? { ...hermesStatus({}), host: { os: "windows", arch: "x86_64", memoryKind: "dedicated", totalRamBytes: 64 * 1024 ** 3, availableRamBytes: 40 * GB,
       reservedRamBytes: 0, totalVramBytes: 25_756_696_576, availableVramBytes: 20 * GB, accelerator: "RTX 4090", driver: null } }
     : { status: "ok" });
-  render(<LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} />);
-  await openLlamacpp();
+  render(<ProviderPages><LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} /></ProviderPages>);
+  const advanced = await openProvider("Hermes built-in");
   expect((await screen.findByRole("note", { name: "Recommended default" })).textContent)
     .toBe("Recommended for this 24 GB GPU: Qwen4 35B-A3B");
-  const qwen4 = screen.getByRole("listitem", { name: "Qwen4 35B-A3B" });
+  const qwen4 = within(advanced).getByRole("listitem", { name: "Qwen4 35B-A3B" });
   expect(within(qwen4).getByText("Recommended")).toBeTruthy();
   expect(within(qwen4).getByText("Needs update")).toBeTruthy();
   expect(within(qwen4).getByText(/b12969 or newer/)).toBeTruthy();
-  expect(screen.getByRole("button", { name: /Auto set up Qwen4 35B-A3B \+ 2 backups/ })).toBeTruthy();
-  expect(screen.getByText(/Plan: Qwen4 35B-A3B \+ 2 backups/)).toBeTruthy();
+  await backToProviders();
+  expect(screen.getByRole("button", { name: /Auto set up Qwen4 35B-A3B \+ 1 backup/ })).toBeTruthy();
+  expect(screen.getByText(/Plan: Qwen4 35B-A3B \+ 1 backup/)).toBeTruthy();
 });
 
 it("runs Auto set up for the Qwen ladder and reports the Dynamic backup plan", async () => {
   const qwen4Model = "Qwen4-35B-A3B-UD-IQ4_XS";
-  const qwen38Model = "Qwen3.8-27B-UD-Q4_K_M";
   const qwen35Model = "Qwen3.5-4B-Q4_K_M";
   const downloaded = new Set<string>();
   const manage = vi.fn(async (command: HermesModelsCommand): Promise<HermesModelsResult> => {
@@ -154,15 +157,12 @@ it("runs Auto set up for the Qwen ladder and reports the Dynamic backup plan", a
         catalogModels: [
           { id: "qwen4", label: "Qwen4", modelId: qwen4Model, quantization: "UD-IQ4_XS", sizeBytes: 32 * GB, startWindow: 65536, nativeContext: 262144, fits: true,
             ...(downloaded.has(qwen4Model) ? { downloadedModelId: qwen4Model } : {}) },
-          { id: "qwen3.8-27b", label: "Qwen3.8 27B", modelId: qwen38Model, quantization: "UD-Q4_K_M", sizeBytes: 17 * GB, startWindow: 65536, nativeContext: 262144, fits: true,
-            ...(downloaded.has(qwen38Model) ? { downloadedModelId: qwen38Model } : {}) },
         ],
       };
     }
     if (command.operation === "local_runtime_download" || command.operation === "local_runtime_download_browsed") {
       const modelId = command.operation === "local_runtime_download" ? command.modelId! : (command.paths?.[0]?.includes("Qwen3.5") ? qwen35Model : qwen4Model);
       downloaded.add(modelId);
-      if (command.operation === "local_runtime_download_browsed" && command.paths?.some(path => path.includes("Qwen3.8"))) downloaded.add(qwen38Model);
       if (command.operation === "local_runtime_download_browsed" && command.paths?.some(path => path.includes("Qwen3.5"))) downloaded.add(qwen35Model);
       if (command.operation === "local_runtime_download_browsed" && command.paths?.some(path => path.includes("Qwen4"))) downloaded.add(qwen4Model);
       return { status: "ok", jobId: `job-${modelId}` };
@@ -177,13 +177,13 @@ it("runs Auto set up for the Qwen ladder and reports the Dynamic backup plan", a
   });
   const onAutoSetup = vi.fn(async () => undefined);
   const user = userEvent.setup();
-  render(<LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} onAutoSetup={onAutoSetup} />);
-  await screen.findByRole("button", { name: /Auto set up Qwen4 35B-A3B \+ 2 backups/ });
-  await user.click(screen.getByRole("button", { name: /Auto set up Qwen4 35B-A3B \+ 2 backups/ }));
-  expect(await screen.findByText(/Auto set up ready: Qwen4 35B-A3B \+ 2 backups/, {}, { timeout: 10_000 })).toBeTruthy();
+  render(<ProviderPages><LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} onAutoSetup={onAutoSetup} /></ProviderPages>);
+  await screen.findByRole("button", { name: /Auto set up Qwen4 35B-A3B \+ 1 backup/ });
+  await user.click(screen.getByRole("button", { name: /Auto set up Qwen4 35B-A3B \+ 1 backup/ }));
+  expect(await screen.findByText(/Auto set up ready: Qwen4 35B-A3B \+ 1 backup/, {}, { timeout: 10_000 })).toBeTruthy();
   expect(onAutoSetup).toHaveBeenCalledOnce();
   expect(onAutoSetup.mock.calls[0]![0].steps.map((step: { familyId: string }) => step.familyId))
-    .toEqual(["qwen4-35b-a3b", "qwen3.8-27b", "qwen3.5-4b"]);
+    .toEqual(["qwen4-35b-a3b", "qwen3.5-4b"]);
 }, 15_000);
 
 it("shows Strata as not installed with a link to its own install, and lists what a running server serves without downloads", async () => {
@@ -195,18 +195,21 @@ it("shows Strata as not installed with a link to its own install, and lists what
       : { state: "not-installed", installUrl: "https://github.com/Niko1221/Strata#install" } }
     : hermesStatus({}));
   const user = userEvent.setup();
-  const view = render(<LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} />);
-  const card = await screen.findByRole("group", { name: "Strata engine" });
+  const view = render(<ProviderPages><LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} /></ProviderPages>);
+  await openProvider("Strata");
+  const card = screen.getByRole("group", { name: "Strata settings" });
   expect(await within(card).findByText("Not installed")).toBeTruthy();
   expect(within(card).getByRole("link", { name: "Install Strata" }).getAttribute("href")).toBe("https://github.com/Niko1221/Strata#install");
   view.unmount();
 
   running = true;
-  render(<LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} />);
-  await user.click(await screen.findByRole("button", { name: /^Strata/ }));
-  const strata = screen.getByRole("group", { name: "Strata engine" });
-  expect(within(strata).getByText("Running")).toBeTruthy();
-  expect(within(strata).queryByRole("link", { name: "Install Strata" })).toBeNull();
+  render(<ProviderPages><LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} /></ProviderPages>);
+  const strata = await openProvider("Strata");
+  const page = within(screen.getByRole("group", { name: "Strata settings" }));
+  expect(page.getByText("Running")).toBeTruthy();
+  expect(page.queryByRole("link", { name: "Install Strata" })).toBeNull();
+  // The plain list names only what is there to use.
+  expect(within(page.getByRole("list", { name: "Your Strata models" })).getAllByRole("listitem")).toHaveLength(1);
   expect(within(within(strata).getByRole("listitem", { name: "Inkling 2 Mini" })).getByText("Installed")).toBeTruthy();
   const ling = within(strata).getByRole("listitem", { name: "Ling-3.2-Air" });
   expect(within(ling).getByText("Run in Strata")).toBeTruthy();
@@ -248,16 +251,16 @@ it("lets users bring their own local OpenAI-compatible engine, detect it, connec
   });
   const onChanged = vi.fn();
   const user = userEvent.setup();
-  render(<LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} onChanged={onChanged} />);
-  await user.click(await screen.findByRole("button", { name: "Add local engine" }));
-  await user.click(screen.getByRole("button", { name: "Detect" }));
+  render(<ProviderPages><LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} onChanged={onChanged} /></ProviderPages>);
+  await user.click(await screen.findByRole("button", { name: /^Add your own/ }));
+  await user.click(screen.getByRole("button", { name: "Check" }));
   expect(await screen.findByText(/Detected 1 model · 256K context · vision/)).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Connect to Hermes" }));
+  await user.click(screen.getByRole("button", { name: "Connect" }));
   expect(await screen.findByText(/Connected qwengine to Hermes/)).toBeTruthy();
   expect(onChanged).toHaveBeenCalled();
-  const card = await screen.findByRole("group", { name: "qwengine engine" });
+  const card = await screen.findByRole("group", { name: "qwengine settings" });
   expect(within(card).getByText("Running")).toBeTruthy();
-  await user.click(within(card).getByRole("button", { name: "Remove" }));
+  await user.click(within(card).getAllByRole("button", { name: "Remove" })[0]!);
   expect(manage).toHaveBeenCalledWith({ operation: "local_engine_remove", engineId: "qwengine" });
 });
 
@@ -266,7 +269,7 @@ it("shows the window Hermes granted a loaded model and whether weights spilled t
     ? { ...hermesStatus({ downloadedModelId: modelId }),
       models: [{ modelId, sizeBytes: 17 * GB, loaded: true, placement: { grantedContextTokens: 131072, spilled: true } }] }
     : { status: "ok" });
-  render(<LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} />);
+  render(<ProviderPages><LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} /></ProviderPages>);
   const row = await openLlamacpp();
   expect(within(row).getByText(/loaded at 128K context · some weights in system RAM/)).toBeTruthy();
 });
@@ -293,24 +296,24 @@ it("lists Avatar llama.cpp's tuned builds on this computer and loads or removes 
       version: 1, deviceId: "pc", updatedAt: new Date().toISOString(), installations: [], engines: [],
       hardware: { ramBytes: 64 * 1024 ** 3, vramBytes: 24 * 1024 ** 3, gpu: "RTX 4090", memoryKind: "dedicated" },
     } as never;
-    render(<LocalEngineCards client={local} runtime={runtime} onSnapshot={() => undefined} />);
-    await user.click(await screen.findByRole("button", { name: /^Avatar llama\.cpp b12969/ }));
-    const card = screen.getByRole("group", { name: "Avatar llama.cpp engine" });
+    render(<ProviderPages><LocalEngineCards client={local} runtime={runtime} onSnapshot={() => undefined} /></ProviderPages>);
+    const advanced = await openProvider("Avatar llama.cpp");
+    const card = screen.getByRole("group", { name: "Avatar llama.cpp settings" });
     expect(within(card).getByText("Running")).toBeTruthy();
     expect(within(card).getByText("Default")).toBeTruthy();
     expect(within(card).getByRole("group", { name: "Avatar llama.cpp launch settings" })).toBeTruthy();
     expect((await within(card).findByRole("note", { name: "Recommended default" })).textContent)
       .toContain("UD-IQ4_XS · 128K · q8_0 KV · MTP draft 2 (Auto) · engram on CPU");
-    const qwen = within(card).getByRole("listitem", { name: "Qwen4 35B-A3B" });
+    const qwen = within(advanced).getByRole("listitem", { name: "Qwen4 35B-A3B" });
     expect(within(qwen).getByText(/loaded at 256K context/)).toBeTruthy();
-    const gemma = within(card).getByRole("listitem", { name: "Gemma 4 12B" });
+    const gemma = within(advanced).getByRole("listitem", { name: "Gemma 4 12B" });
     await user.click(within(gemma).getByRole("button", { name: "Load Gemma 4 12B" }));
     const serveCall = calls.find(call => call.operation === "serve") as { request: Record<string, unknown> };
     expect(serveCall.request).toMatchObject({ file: `${other}.gguf`, fitWindow: true, window: 131072, kv: "q8_0" });
     expect(serveCall.request.spec).toBeUndefined();
     await user.click(within(gemma).getByRole("button", { name: "Remove Gemma 4 12B" }));
     expect(calls).toContainEqual({ operation: "remove", model: other });
-    expect(within(within(card).getByRole("listitem", { name: "Qwen3.6 35B-A3B" })).getByText("Available")).toBeTruthy();
+    expect(within(within(advanced).getByRole("listitem", { name: "Qwen3.6 35B-A3B" })).getByText("Available")).toBeTruthy();
   } finally {
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     vi.mocked(invoke).mockImplementation(async () => null);
@@ -345,15 +348,15 @@ it("makes Strata the default on a supported PC, prepares and serves its build, a
       hardware: { ramBytes: 64 * 1024 ** 3, vramBytes: 24 * 1024 ** 3, gpu: "RTX 4090", memoryKind: "dedicated" },
     } as never;
     const plans: string[] = [];
-    render(<LocalEngineCards client={local} runtime={runtime} onSnapshot={() => undefined}
-      onAutoSetup={plan => { plans.push(plan.steps[0]!.engine); }} />);
-    const card = await screen.findByRole("group", { name: "Strata engine" });
-    await within(card).findByText("Default");
-    expect(within(screen.getByRole("group", { name: "Avatar llama.cpp engine" })).queryByText("Default")).toBeNull();
-    await user.click(within(card).getByRole("button", { name: /^Strata/ }));
+    render(<ProviderPages><LocalEngineCards client={local} runtime={runtime} onSnapshot={() => undefined}
+      onAutoSetup={plan => { plans.push(plan.steps[0]!.engine); }} /></ProviderPages>);
+    expect(await screen.findByRole("button", { name: /^Strata.*Default$/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Avatar llama\.cpp.*Default$/ })).toBeNull();
+    const card = await openProvider("Strata");
     expect(within(within(card).getByRole("listitem", { name: "Qwen4 35B-A3B" })).getByRole("button", { name: "Download Qwen4 35B-A3B" })).toBeTruthy();
     // Avatar cannot fetch Strata's other models.
     expect(within(within(card).getByRole("listitem", { name: "Ling-3.2-Air" })).queryByRole("button", { name: /Download/ })).toBeNull();
+    await backToProviders();
 
     await user.click(screen.getByRole("button", { name: /^Auto set up/ }));
     await screen.findByText(/Auto set up ready/);
@@ -390,8 +393,8 @@ it("persists Avatar llama.cpp launch overrides per hardware tier and keeps them 
       version: 1, deviceId: "pc", updatedAt: new Date().toISOString(), installations: [], engines: [],
       hardware: { ramBytes: 64 * 1024 ** 3, vramBytes: 24 * 1024 ** 3, gpu: "RTX 4090", memoryKind: "dedicated" },
     } as never;
-    const view = render(<LocalEngineCards client={local} runtime={runtime} onSnapshot={() => undefined} />);
-    await user.click(await screen.findByRole("button", { name: /^Avatar llama\.cpp b12969/ }));
+    const view = render(<ProviderPages><LocalEngineCards client={local} runtime={runtime} onSnapshot={() => undefined} /></ProviderPages>);
+    await openProvider("Avatar llama.cpp");
     const settings = await screen.findByRole("group", { name: "Avatar llama.cpp launch settings" });
     await user.click(within(settings).getByRole("combobox", { name: "Context window" }));
     await user.click(await screen.findByRole("option", { name: "64K" }));
@@ -404,8 +407,8 @@ it("persists Avatar llama.cpp launch overrides per hardware tier and keeps them 
     expect((await screen.findByRole("note", { name: "Recommended default" })).textContent)
       .not.toContain("MTP draft");
     view.unmount();
-    render(<LocalEngineCards client={local} runtime={runtime} onSnapshot={() => undefined} />);
-    await user.click(await screen.findByRole("button", { name: /^Avatar llama\.cpp b12969/ }));
+    render(<ProviderPages><LocalEngineCards client={local} runtime={runtime} onSnapshot={() => undefined} /></ProviderPages>);
+    await openProvider("Avatar llama.cpp");
     expect(within(await screen.findByRole("group", { name: "Avatar llama.cpp launch settings" }))
       .getByText(/your saved choice/)).toBeTruthy();
     expect((await screen.findByRole("note", { name: "Recommended default" })).textContent).toContain("64K");

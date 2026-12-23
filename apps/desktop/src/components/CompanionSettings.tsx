@@ -103,7 +103,7 @@ export function CompanionSettings({ harness, accountDisplayName, onStatus, model
         control={<div className="w-60 min-w-0"><LiveModelPicker variant="field" ariaLabel="Companion model" models={options} selectedModel={configuration.companionModel} disabled={busy || !status} onSelect={model => void selectModel("companionModel", model)} /></div>} />
       <SettingsRow title="Worker model" description="For tools, research, and coding. Models are installed before switching."
         control={<div className="w-60 min-w-0"><LiveModelPicker variant="field" ariaLabel="Worker model" models={options} selectedModel={configuration.workerModel} disabled={busy || !status} onSelect={model => void selectModel("workerModel", model)} /></div>} />
-    </> : <SettingsRow title="Models" description="Choose conversation and worker models in AI models." />}
+    </> : <SettingsRow title="Models" description="Choose conversation and worker models in Profiles & models." />}
     <Field label="Confirmed relationship summary" description="Facts and preferences you want the companion to remember. Seeds the new profile once; later memory stays with Hermes.">
       <Textarea rows={3} maxLength={4096} disabled={busy} value={configuration.relationshipSummary ?? ""} onChange={event => setConfiguration({ ...configuration, relationshipSummary: event.target.value })} />
     </Field>

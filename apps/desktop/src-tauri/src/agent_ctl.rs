@@ -421,7 +421,7 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
         ControlRequest::MindPropose { proposal } => crate::avatar_activity::commit_result("personality", proposal["runId"].as_str().unwrap_or_default(), || crate::avatar_mind::propose(&app, &proposal)),
         ControlRequest::MindDiscovery { discovery } => crate::avatar_activity::commit_result("curiosity", discovery["runId"].as_str().unwrap_or_default(), || crate::avatar_mind::update(&app, |mind, now| mind.record_discovery(&discovery, now))),
         ControlRequest::MindInterests => crate::avatar_mind::interests(&app),
-        ControlRequest::MindContext => crate::avatar_mind::read(&app).map(|mind| json!({ "context": mind.context(crate::avatar_mind::now_ms()) })),
+        ControlRequest::MindContext => crate::avatar_mind::read(&app).map(|mind| json!({ "context": mind.context(crate::avatar_mind::now_ms(), crate::hermes_backend::background_extras_on()) })),
         ControlRequest::MindMemorySaved { text, removed } => {
             crate::avatar_mind::update(&app, |mind, _| Ok(json!({ "matched": mind.memory_receipt(&text, removed) })))
         }

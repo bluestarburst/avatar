@@ -6978,12 +6978,19 @@ fn apply_background_profiles_at(paths: &HermesPaths, jobs: &[BackgroundProfileJo
     Ok(ids)
 }
 
+/// The background jobs last applied by this run of the app.
+static BACKGROUND_JOBS: std::sync::Mutex<Option<Vec<BackgroundProfileJob>>> = std::sync::Mutex::new(None);
+
+/// Whether an optional extra (personality or curiosity) runs on this desktop.
+pub(crate) fn background_extras_on() -> bool {
+    BACKGROUND_JOBS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|jobs| jobs.iter().any(|job| job.active))
+}
+
 /// Applies the background profiles once per change; the materializer calls this on every reconcile.
 #[tauri::command]
 pub(crate) async fn assistant_desktop_background_profiles_apply(app: tauri::AppHandle, jobs: Vec<BackgroundProfileJob>) -> Result<Value, String> {
-    static LAST: std::sync::Mutex<Option<Vec<BackgroundProfileJob>>> = std::sync::Mutex::new(None);
     check_background_jobs(&jobs)?;
-    if LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() == Some(&jobs) {
+    if BACKGROUND_JOBS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() == Some(&jobs) {
         return Ok(json!({ "changed": false }));
     }
     let paths = hermes_paths(&app);
@@ -6991,7 +6998,7 @@ pub(crate) async fn assistant_desktop_background_profiles_apply(app: tauri::AppH
     let ids = tauri::async_runtime::spawn_blocking(move || apply_background_profiles_at(&paths, &applied))
         .await.map_err(|e| e.to_string())??;
     crate::avatar_activity::set_jobs(ids.clone());
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(jobs);
+    *BACKGROUND_JOBS.lock().unwrap_or_else(|e| e.into_inner()) = Some(jobs);
     Ok(json!({ "changed": true, "jobs": ids }))
 }
 

@@ -346,6 +346,27 @@ MIND_DESCRIPTION = (
 MIND_SCHEMA = {'name': MIND_TOOL, 'description': MIND_DESCRIPTION, 'parameters': {'type': 'object', 'properties': {}}}
 
 
+def _setting(path):
+    """A small state file Avatar keeps in one of the folders above this plugin; {} when absent."""
+    for folder in Path(__file__).resolve().parents:
+        if (folder / path).is_file():
+            try:
+                value = json.loads((folder / path).read_text(encoding='utf-8'))
+                return value if isinstance(value, dict) else {}
+            except (OSError, ValueError):
+                return {}
+    return {}
+
+
+# The character, personality and curiosity are optional. Without them the model never sees their tools.
+def character_on():
+    return _setting('avatar-mode.json').get('enabled') is True
+
+
+def mind_on():
+    return any(_setting('runtime/avatar-extras.json').get(name) is True for name in ('personality', 'curiosity'))
+
+
 def mind_handler(args=None, **kwargs):
     try:
         mind = _ctl('mind')
@@ -627,9 +648,9 @@ def register(ctx):
     _context = ctx
     ctx.register_tool(name=TOOL, toolset=TOOLSET, schema=SCHEMA, handler=handler,
                       description=DESCRIPTION)
-    ctx.register_tool(name=MOTION_TOOL, toolset=TOOLSET, schema=MOTION_SCHEMA, handler=motion_handler,
+    ctx.register_tool(name=MOTION_TOOL, toolset=TOOLSET, schema=MOTION_SCHEMA, handler=motion_handler, check_fn=character_on,
                       description=MOTION_DESCRIPTION)
-    ctx.register_tool(name=MIND_TOOL, toolset=TOOLSET, schema=MIND_SCHEMA, handler=mind_handler,
+    ctx.register_tool(name=MIND_TOOL, toolset=TOOLSET, schema=MIND_SCHEMA, handler=mind_handler, check_fn=mind_on,
                       description=MIND_DESCRIPTION)
     ctx.register_tool(name=HISTORY_READ_TOOL, toolset=TOOLSET, schema=HISTORY_READ_SCHEMA, handler=history_read_handler,
                       description=HISTORY_READ_DESCRIPTION)
@@ -640,7 +661,7 @@ def register(ctx):
     ctx.register_hook('post_tool_call', post_tool_call)
     ctx.register_hook('post_llm_call', post_llm_call)
 '''
-SETTINGS_PLUGIN_MANIFEST = {'name': SETTINGS_PLUGIN, 'version': '1.5.0',
+SETTINGS_PLUGIN_MANIFEST = {'name': SETTINGS_PLUGIN, 'version': '1.6.0',
     'description': "Avatar's read-only settings tool, avatar motions, background state and chat history cleanup for the conversation profile",
     'provides_tools': [SETTINGS_TOOL, SETTINGS_MOTION_TOOL, SETTINGS_MIND_TOOL,
                        SETTINGS_HISTORY_READ_TOOL, SETTINGS_HISTORY_REMOVE_TOOL],
@@ -659,6 +680,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 TOOL = 'avatar_profiles_status'
 TOOLSET = 'assistant_status'
@@ -742,9 +764,22 @@ _steps = queue.Queue(maxsize=16)
 _worker = None
 
 
+def _character_on():
+    """The desktop character is optional; without it there is nobody to act a step out."""
+    for folder in Path(__file__).resolve().parents:
+        if (folder / 'avatar-mode.json').is_file():
+            try:
+                return json.loads((folder / 'avatar-mode.json').read_text(encoding='utf-8')).get('enabled') is True
+            except (OSError, ValueError, AttributeError):
+                return False
+    return False
+
+
 def _show(step):
     """Hand one step to the avatar without holding up the tool."""
     global _worker
+    if not _character_on():
+        return
 
     def run():
         while True:
@@ -855,7 +890,7 @@ def register(ctx):
     ctx.register_hook('post_tool_call', post_tool_call)
     ctx.register_hook('on_session_end', on_session_end)
 '''
-STATUS_PLUGIN_MANIFEST = {'name': STATUS_PLUGIN, 'version': '1.1.0',
+STATUS_PLUGIN_MANIFEST = {'name': STATUS_PLUGIN, 'version': '1.2.0',
     'description': "Live cross-profile busy and progress, and the avatar acting out computer use, for every Avatar profile",
     'provides_tools': [STATUS_TOOL], 'provides_hooks': ['pre_tool_call', 'post_tool_call', 'on_session_end']}
 
@@ -1107,10 +1142,10 @@ Keep the tone natural, like talking or texting a friend.
    Changing settings goes to @builder via message_agent.
    Who is working / what is running / open background work: call avatar_profiles_status every
    time, then reply from its summary only — never invent busy state from settings.
-   Asked to do, show or act out something with your body (pushups, read a book, a gesture):
-   call avatar_motion with the motion name, then reply in one short sentence.
-   Asked what you have been up to, exploring or thinking about: call avatar_mind_read, then
-   answer in your own voice in 1–3 sentences, with a link only if they want one.
+   If you have avatar_motion and are asked to do, show or act out something with your body
+   (pushups, read a book, a gesture): call it with the motion name, then reply in one short sentence.
+   If you have avatar_mind_read and are asked what you have been up to, exploring or thinking
+   about: call it, then answer in your own voice in 1–3 sentences, with a link only if they want one.
    Asked to delete or clean up messages in this chat: call avatar_history_read, then
    avatar_history_remove with the exact messageIds they meant; ask first if it is unclear which.
 5. Never say you sent, forwarded, queued, or messaged anyone unless this turn already has a
@@ -2363,6 +2398,10 @@ def configure_background_profiles(jobs):
                 atomic_write_text(gate, source)
             with use_cron_store(home):
                 result[purpose] = reconcile_background_job(purpose, interval, bool(entry['active']))
+    # The conversation's plugin offers its tools for these extras only while one runs here.
+    extras = root_home() / 'runtime' / 'avatar-extras.json'
+    extras.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(extras, json.dumps({job['profileId']: bool(job['active']) for job in jobs}))
     if any(job['profileId'] == 'curiosity' and job['active'] for job in jobs) and 'curiosity' in result:
         retire_conversation_curiosity()
     return result

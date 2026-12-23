@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Dialog, DialogBody, DialogDescription, DialogHeader, DialogPopup, DialogTitle } from "../design/index.js";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { AiModelsSettings } from "./AiModelsSettings.js";
+import { OnlineProviders } from "../settings/OnlineProviders.js";
+import { ProviderPages } from "../settings/ProviderPages.js";
 import { SetupNotifications } from "./SetupNotifications.js";
 import { AppToastRegion } from "../appToasts.js";
 import { SetupActivity } from "./SetupActivity.js";
@@ -11,9 +12,13 @@ import { setupVisibilityEvent, useNativeSetup } from "../useNativeSetup.js";
 /** Observes one native owner; mounting a UI or signing in never starts an installer. */
 export function NativeSetupNotice({ onConfigureModels }: { onConfigureModels?(): void } = {}) {
   const [modelsOpen, setModelsOpen] = useState(false);
-  const [harness, setHarness] = useState<TauriHermesHarnessAdapter>();
+  const [harness, setHarness] = useState<{ manageModels: TauriHermesHarnessAdapter["manageModels"] }>();
   const openModels = () => {
-    setHarness(current => current ?? new TauriHermesHarnessAdapter(() => undefined));
+    setHarness(current => {
+      if (current) return current;
+      const adapter = new TauriHermesHarnessAdapter(() => undefined);
+      return { manageModels: command => adapter.manageModels(command) };
+    });
     setModelsOpen(true);
   };
   // Avatar opens this existing settings surface in the main window, where its
@@ -49,12 +54,12 @@ export function NativeSetupNotice({ onConfigureModels }: { onConfigureModels?():
         outside-press / focus-out must not dismiss while choosing a provider or model.
         Escape and the close button still close. */}
     <Dialog open={modelsOpen} disablePointerDismissal onOpenChange={setModelsOpen}>
-      <DialogPopup size="lg" closeLabel="Close AI models">
+      <DialogPopup size="lg" closeLabel="Close online services">
         <DialogHeader>
-          <DialogTitle>AI models</DialogTitle>
-          <DialogDescription>Connect a provider and choose a model in Profiles, then retry setup. Cloud models may incur charges.</DialogDescription>
+          <DialogTitle>Online services</DialogTitle>
+          <DialogDescription>Connect a service, then retry setup. Most services charge for use.</DialogDescription>
         </DialogHeader>
-        <DialogBody className="min-w-0">{harness ? <AiModelsSettings harness={harness} /> : null}</DialogBody>
+        <DialogBody className="min-w-0">{harness ? <ProviderPages><OnlineProviders manageModels={harness.manageModels} /></ProviderPages> : null}</DialogBody>
       </DialogPopup>
     </Dialog>
   </>;

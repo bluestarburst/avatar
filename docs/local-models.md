@@ -2,18 +2,27 @@
 
 ## Auto set up (Qwen ladder)
 
-On **Settings → This computer → Local engines**, **Auto set up** downloads the
-best available **Qwen** models for the machine: a powerful primary plus smaller
-Qwen backups Dynamic mode can fall back to when GPU memory is tight. The plan
-comes from `planQwenAutoSetup` in
-`packages/core/src/harness-fleet/localModelFamilies.ts` (for example Qwen4 on
-24 GB+ with Qwen3.8 and Qwen3.5 4B backups; Qwen3.8 on 16 GB GPUs; Qwen3.5 4B
-alone on smaller hosts). On this computer in the desktop app, **Strata** serves
+On **Settings → AI providers**, **Auto set up** downloads a **Qwen** setup meant
+to run next to your other apps on a laptop or PC. The plan comes from
+`recommendLocalModel` and `planQwenAutoSetup` in
+`packages/core/src/harness-fleet/localModelFamilies.ts`:
+
+| Computer | Model |
+|---|---|
+| Graphics memory of 48 GB, or 48 GB unified | Qwen4 35B-A3B, 256K window |
+| Graphics memory of 20 GB, 32 GB unified, or 12 GB with 32 GB of RAM | Qwen4 35B-A3B, 128K window |
+| Graphics memory of 6 GB | Qwen3.5 4B, 128K window |
+| No such GPU, 24 GB of RAM or more | Qwen3.5 4B, 128K window |
+| No such GPU, 12–24 GB of RAM | Qwen3.5 4B, 64K window |
+| Less memory | None; Avatar suggests an online service |
+
+Qwen4 setups also download Qwen3.5 4B, which Dynamic mode falls back to when
+other apps need the graphics memory. Without an NVIDIA GPU the engine runs at a
+lower process priority, so other apps stay responsive. Qwen3.8 27B and the other
+families are there to download by hand. On this computer in the desktop app, **Strata** serves
 the primary on a Windows or Linux PC with an NVIDIA GPU of 20 GB or more, and
 **Avatar llama.cpp** serves everything else, including the whole plan when
-Strata cannot start. Other computers keep Hermes built-in or Ollama. It also enables Dynamic floors on the Default model config. Non-Qwen
-families stay in the engine cards for manual download, or via Avatar chat
-self-modification when the owner asks for them.
+Strata cannot start. Other computers keep Hermes built-in or Ollama. It also enables Dynamic floors on the Default model config.
 
 ## Strata (default on NVIDIA PCs)
 
@@ -45,23 +54,23 @@ a release has the fix in
 not pick it. Inkling 2 Mini works but slows to about 10 tok/s per profile with
 four at once.
 
-## Bring your own engine
+## Add your own
 
-**Bring your own engine** under Local engines connects any OpenAI-compatible
+**Add your own** in AI providers connects any OpenAI-compatible
 server on this computer or your network (Ollama, LM Studio, vLLM, SGLang,
-qwengine, your own llama.cpp). Detect reads its models, context window and
+qwengine, your own llama.cpp). Check reads its models, context window and
 vision support, Connect adds it to every Hermes profile, and Test runs a
 streamed reply and a tool call through Hermes. Hermes needs a 64K window.
 
 ## Avatar llama.cpp (default without an NVIDIA GPU of 20 GB)
 
-Avatar owns a second llama.cpp engine (`avatar-llama`) shown first under Local
-engines with a **Default** badge. Launch settings (context window, KV cache,
+Avatar owns a second llama.cpp engine (`avatar-llama`), marked **Default** in AI
+providers where it serves the primary model. Launch settings (context window, KV cache,
 MTP draft) follow the hardware-tier recommendation from `recommendLocalModel`,
-and can be customized and saved per tier on the Avatar card. An explicit saved
+and can be customized and saved per tier under Advanced on its page. An explicit saved
 choice is preserved across Auto set up and remounts until the person resets it.
 Load and Auto set up overlay those settings onto the curated serve request
-(`avatarServeFromDefault`).
+(`avatarServeForHardware`).
 
 ## Hermes built-in
 

@@ -38,7 +38,7 @@ const nudgeActions = [
 ] as const;
 
 /**
- * Desktop avatar overlay controls: opt-in overlay, internal VRM storage, tray placement mirrors, and TTS auto-response.
+ * Desktop avatar overlay controls, shown while the character is on: internal VRM storage, tray placement mirrors, and TTS auto-response.
  */
 export function OverlaySettings() {
   const [status, setStatus] = useState<OverlaySettingsStatus | null>(null);
@@ -63,7 +63,7 @@ export function OverlaySettings() {
 
   // Say what is happening instead of leaving the page blank while the status loads or fails.
   if (!status) {
-    return <SettingsSection title="Desktop overlay" description="Avatar window placement, model, and speech on this computer.">
+    return <SettingsSection title="Look and position" description="The character's 3D model, place and speech on this computer.">
       <StatusText role="status" tone={message ? "error" : "muted"}>{message || "Loading overlay settings…"}</StatusText>
     </SettingsSection>;
   }
@@ -81,23 +81,12 @@ export function OverlaySettings() {
     }
   }
 
-  const overlayDescription = status.overlaySupported
-    ? "Off by default. When on, the desktop avatar window and tray controls are available on this computer."
-    : "The desktop avatar overlay is not available on this platform yet.";
-
   const vrmDescription = status.customModelInstalled
-    ? "Your VRM is stored inside Assistant. Missing or invalid files fall back to the bundled default model."
+    ? "Your VRM is stored inside Avatar. Missing or invalid files fall back to the bundled default model."
     : "Upload a self-contained VRM up to 32 MiB. It is copied into app storage on this computer.";
 
-  return <SettingsSection title="Desktop overlay" description="Avatar window placement, model, and speech on this computer." aria-busy={busy}>
+  return <SettingsSection title="Look and position" description="The character's 3D model, place and speech on this computer." aria-busy={busy}>
     <SettingsGroup>
-      <ToggleField
-        label="Enable desktop overlay"
-        selected={status.enabled}
-        disabled={busy || !status.overlaySupported}
-        description={overlayDescription}
-        onChange={enabled => void run(() => updateOverlaySettings({ enabled }), setStatus)}
-      />
       <ToggleField
         label="Use custom VRM"
         selected={status.vrmEnabled}

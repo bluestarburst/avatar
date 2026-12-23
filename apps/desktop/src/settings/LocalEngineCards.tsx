@@ -1,5 +1,3 @@
-import { Collapsible } from "@base-ui/react/collapsible";
-import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import {
   LlamacppEngineAdapter,
@@ -22,9 +20,9 @@ import {
 } from "./avatarLlamaSetup.js";
 import { loadStrata, managedStrataStatus, planLocalSetup, removeStrata, setUpStrata, startStrataPrimary } from "./strataSetup.js";
 import { readAvatarLlamaDefault, writeAvatarLlamaDefault } from "./avatarLlamaDefaults.js";
-import { Badge, Button, Input, SelectControl, SettingsGroup, StatusText, ToggleField, cn } from "../design/index.js";
+import { Badge, Button, Disclosure, Field, Input, SelectControl, SettingsGroup, StatusText, ToggleField, cn } from "../design/index.js";
+import { ProviderCard, ProviderGrid, useProviderPages, type ProviderBadge } from "./ProviderPages.js";
 import { ollamaInventorySnapshot } from "../localModelCatalog.js";
-import { invoke } from "@tauri-apps/api/core";
 import { fastLlama, listOllamaModelDetails, type FastLlamaStatus, type ManagedStrataStatus, type NativeOllamaModelDetail } from "../tauriBridge.js";
 import type { DeviceRuntimeClient } from "./deviceRuntimeClient.js";
 import {
@@ -80,7 +78,7 @@ interface EngineActions {
   header?: { label: string; run(): Promise<void> };
 }
 
-/** One collapsible card per local engine on the selected device. */
+/** The engines that run models on the selected device: one card each, with its settings behind it. */
 export function LocalEngineCards({ client, runtime, download, onSnapshot, onChanged, onAutoSetup, llamacppAdvanced }: {
   client: DeviceRuntimeClient;
   runtime: DeviceRuntimeSnapshot | null;
@@ -155,7 +153,7 @@ export function LocalEngineCards({ client, runtime, download, onSnapshot, onChan
       }
       await onAutoSetup?.(plan);
       onChanged?.();
-      setAutoMessage(`Auto set up ready: ${describeQwenAutoSetup(plan)}${strataError ? ` on Avatar llama.cpp, because Strata did not start (${strataError})` : ""}. Dynamic mode will fall back to smaller Qwen backups when memory is tight.`);
+      setAutoMessage(`Auto set up ready: ${describeQwenAutoSetup(plan)}${strataError ? ` on Avatar llama.cpp, because Strata did not start (${strataError})` : ""}. Avatar switches to the smaller model when other apps need the memory.`);
     } catch (failure) {
       setAutoError(failure instanceof Error ? failure.message : String(failure));
       setAutoMessage("");
@@ -165,21 +163,13 @@ export function LocalEngineCards({ client, runtime, download, onSnapshot, onChan
     }
   }
 
-  return <section aria-label="Local engines" className="grid min-w-0 gap-2.5">
-    <header className="grid gap-2 px-1">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
-        <div className="grid min-w-0 gap-0.5">
-          <h2 className="text-base font-semibold leading-6 text-foreground">Local engines</h2>
-          <p className="text-xs text-muted-foreground">
-            Auto set up picks the best Qwen models for this computer: a powerful primary on Strata where the graphics card supports it, and Avatar llama.cpp for smaller backups and other hardware. Hermes built-in remains for other computers and its Advanced path. Other families stay available for manual download or Avatar chat.
-          </p>
-        </div>
-        {autoPlan ? <Button size="sm" disabled={!client.online || autoBusy}
-          onClick={() => void runAutoSetup()}
-          aria-label={`Auto set up ${describeQwenAutoSetup(autoPlan)}`}>
-          {autoBusy ? "Setting up…" : "Auto set up"}
-        </Button> : null}
-      </div>
+  return <ProviderGrid title={client.local ? "On this computer" : "On that computer"}
+    description="Private and free to use. Auto set up picks the best one for this computer and leaves memory for your other apps."
+    action={autoPlan ? <Button size="sm" disabled={!client.online || autoBusy} onClick={() => void runAutoSetup()}
+      aria-label={`Auto set up ${describeQwenAutoSetup(autoPlan)}`}>
+      {autoBusy ? "Setting up…" : "Auto set up"}
+    </Button> : null}
+    status={<>
       {autoPlan && !autoBusy && !autoMessage ? <p role="note" className="text-xs text-muted-foreground">
         Plan: {describeQwenAutoSetup(autoPlan)}
         {autoPlan.steps.filter((step) => step.role === "backup").length
@@ -188,7 +178,7 @@ export function LocalEngineCards({ client, runtime, download, onSnapshot, onChan
       </p> : null}
       {autoMessage ? <StatusText role="status">{autoMessage}</StatusText> : null}
       {autoError ? <StatusText role="alert" tone="error">{autoError}</StatusText> : null}
-    </header>
+    </>}>
     <StrataCard client={client} hardware={hardware} managed={strata} onManagedChanged={reloadStrata} onChanged={onChanged}
       recommendation={autoPlan?.steps[0]?.engine === "strata" ? autoPlan.recommendation : undefined} />
     <AvatarLlamaCard client={client} onChanged={onChanged} recommendation={recommendation}
@@ -197,9 +187,8 @@ export function LocalEngineCards({ client, runtime, download, onSnapshot, onChan
     <OllamaCard client={client} runtime={runtime} download={download} onSnapshot={onSnapshot} onChanged={onChanged} recommendation={recommendation} />
     <LlamacppCard client={client} onChanged={onChanged} onHost={setHost} recommendation={recommendation}
       apiRef={llamacppRef}>{llamacppAdvanced}</LlamacppCard>
-    <OpenCodeCard client={client} runtime={runtime} onSnapshot={onSnapshot} />
-    <CustomLocalEnginesSection client={client} onChanged={onChanged} />
-  </section>;
+    <CustomLocalEngines client={client} onChanged={onChanged} />
+  </ProviderGrid>;
 }
 
 function OllamaCard({ client, runtime, download, onSnapshot, onChanged, recommendation }: {
@@ -243,7 +232,7 @@ function OllamaCard({ client, runtime, download, onSnapshot, onChanged, recommen
         if (result.snapshot) onSnapshot(result.snapshot);
       } } : undefined,
   };
-  return <EngineCard title="Ollama" snapshot={snapshot} endpoint={endpoint} actions={actions} providerFallback="Ollama library"
+  return <EngineCard id="ollama" title="Ollama" description="A popular app with a large model library" snapshot={snapshot} endpoint={endpoint} actions={actions} providerFallback="Ollama library"
     recommendation={recommendation}
     disabled={!client.online || !runtime?.canManageRuntimes}
     note={!runtime ? "Reading this device…" : external ? "This device uses an external model server. Manage its models on that server."
@@ -253,47 +242,6 @@ function OllamaCard({ client, runtime, download, onSnapshot, onChanged, recommen
       onChange={value => void client.mutate({ keepModelReady: value }).then(onSnapshot).catch(() => undefined)}
       description="Load Avatar’s Ollama model at launch and keep it in memory. When off, Ollama releases the model after 10 idle minutes." /> : null}
   </EngineCard>;
-}
-
-function OpenCodeCard({ client, runtime, onSnapshot }: {
-  client: DeviceRuntimeClient;
-  runtime: DeviceRuntimeSnapshot | null;
-  onSnapshot(snapshot: DeviceRuntimeSnapshot): void;
-}) {
-  const installation = runtime?.installations?.find(item => item.runtime === "opencode");
-  const managed = installation?.selected?.ownership === "managed";
-  const [status, setStatus] = useState<{ installed: boolean; version?: string | null; acpReady?: boolean } | null>(null);
-  useEffect(() => {
-    if (!client.local) return;
-    void Promise.resolve(invoke<{ installed: boolean; version?: string | null; acpReady: boolean }>("assistant_desktop_opencode_status"))
-      .then(setStatus).catch(() => setStatus(null));
-  }, [client.local, installation?.selected]);
-  const actions: EngineActions = {
-    header: !installation?.selected && client.local ? {
-      label: "Install",
-      async run() {
-        await invoke("assistant_desktop_managed_opencode_update").catch(() => undefined);
-        const next = await client.mutate({ selectInstallation: { runtime: "opencode", selection: { ownership: "managed" } } });
-        onSnapshot(next);
-      },
-    } : managed ? {
-      label: "Update",
-      async run() {
-        await invoke("assistant_desktop_managed_opencode_update");
-        onSnapshot(await client.readSnapshot() ?? nextSnapshot(runtime));
-      },
-    } : undefined,
-  };
-  return <EngineCard title="OpenCode" snapshot={undefined} actions={actions} providerFallback="OpenCode"
-    disabled={!client.online || !runtime?.canManageRuntimes}
-    note={status?.installed
-      ? `OpenCode ${status.version ?? ""}${status.acpReady ? " · ACP qualified for Builder" : " · install the managed version for Builder ACP"}`.trim()
-      : "Optional coding runtime for the Builder profile. When installed, Builder prefers OpenCode ACP over Hermes ACP."} />;
-}
-
-function nextSnapshot(runtime: DeviceRuntimeSnapshot | null): DeviceRuntimeSnapshot {
-  if (!runtime) throw new Error("Runtime snapshot unavailable.");
-  return runtime;
 }
 
 function LlamacppCard({ client, onChanged, onHost, recommendation, apiRef, children }: {
@@ -414,7 +362,7 @@ function LlamacppCard({ client, onChanged, onHost, recommendation, apiRef, child
       : snapshot?.state === "needs-update" ? { label: "Update", async run() { track(await adapter.update()); await reload(); } }
         : undefined,
   };
-  return <EngineCard title="Hermes built-in" snapshot={snapshot} actions={actions} providerFallback="Hermes catalog"
+  return <EngineCard id="llamacpp" title="Hermes built-in" description="The model runner that comes with Hermes" snapshot={snapshot} actions={actions} providerFallback="Hermes catalog"
     recommendation={recommendation}
     disabled={!client.online} note={error || (!snapshot && client.online ? "Reading Hermes’ local models…" : undefined)}
     noteTone={error ? "error" : undefined}>
@@ -508,7 +456,10 @@ function StrataCard({ client, hardware, managed, onManagedChanged, onChanged, re
   ].filter(Boolean).join(" · ");
 
   const failure = error || (runs?.server.state !== "ready" ? runs?.error : undefined);
-  const note = progress || failure || (!status ? (client.online ? "Looking for Strata…" : undefined)
+  const note = progress || failure || (status?.state === "not-installed"
+    ? runs ? "Avatar installs and runs Strata for you. Download a model to start." : "Install Strata yourself on this device; Avatar finds it on its own."
+    : undefined);
+  const detail = (!status ? (client.online ? "Looking for Strata…" : undefined)
     : status.state === "not-installed"
       ? runs
         ? "Avatar installs and runs Strata for you: download a model, or use Auto set up. It serves one model at a time, and Avatar llama.cpp stops while it runs."
@@ -517,9 +468,9 @@ function StrataCard({ client, hardware, managed, onManagedChanged, onChanged, re
         ? `Qualified for concurrent multi-profile Hermes serving${runtimeDetails ? ` (${runtimeDetails})` : ""}. Select its model under Strata in Model configs or Profiles.`
         : `Running${runtimeDetails ? ` (${runtimeDetails})` : ""}. Start Qwen4 35B-A3B in Strata for qualified multi-profile concurrency; other Strata models remain experimental.`));
 
-  return <EngineCard title="Strata" snapshot={snapshot} endpoint={status?.endpoint} actions={actions} providerFallback="Strata"
+  return <EngineCard id="strata" title="Strata" description="Fastest for large models on NVIDIA graphics cards" snapshot={snapshot} endpoint={status?.endpoint} actions={actions} providerFallback="Strata"
     recommendation={recommendation} defaultEngine={recommendation !== undefined}
-    availableLabel="Run in Strata" disabled={!client.online} note={note} noteTone={!progress && failure ? "error" : undefined}
+    availableLabel="Run in Strata" disabled={!client.online} note={note} detail={detail} noteTone={!progress && failure ? "error" : undefined}
     link={status?.state === "not-installed" && !runs ? { label: "Install Strata", href: status.installUrl } : undefined}>
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <Input className="w-60" placeholder="Custom Strata URL (e.g. http://127.0.0.1:8090)"
@@ -544,18 +495,13 @@ const PRESET_OPTIONS = LOCAL_ENGINE_PRESET_DEFAULTS.map(preset => ({
   description: preset.description,
 }));
 
-/**
- * Plug-and-play BYOE (Bring Your Own Engine) section: lets users connect any
- * local or LAN OpenAI-compatible engine (qwengine, LM Studio, vLLM, SGLang,
- * external Ollama, custom llama.cpp, MLX-LM, custom Strata port, etc.) so
- * Hermes discovers its models, context window, and vision support cleanly.
- */
-function CustomLocalEnginesSection({ client, onChanged }: {
+/** Engines the user runs themselves (LM Studio, vLLM, another llama.cpp, …), and the card that adds one. */
+function CustomLocalEngines({ client, onChanged }: {
   client: DeviceRuntimeClient;
   onChanged?(): void;
 }) {
+  const pages = useProviderPages();
   const [engines, setEngines] = useState<HermesCustomLocalEngineStatus[]>([]);
-  const [adding, setAdding] = useState(false);
   const [preset, setPreset] = useState<HermesCustomLocalEngineKind>("qwengine");
   const [name, setName] = useState("qwengine");
   const [baseUrl, setBaseUrl] = useState("http://127.0.0.1:8000/v1");
@@ -633,7 +579,7 @@ function CustomLocalEnginesSection({ client, onChanged }: {
       }
       if (Array.isArray(result.engines)) setEngines(result.engines);
       else await reload();
-      setAdding(false);
+      pages.setOpen(result.engine ? `custom:${result.engine.id}` : undefined);
       setApiKey("");
       setDefaultModel("");
       setProbe(undefined);
@@ -655,6 +601,7 @@ function CustomLocalEnginesSection({ client, onChanged }: {
     }
     if (Array.isArray(result.engines)) setEngines(result.engines);
     else await reload();
+    pages.setOpen(undefined);
     onChanged?.();
   }
 
@@ -668,18 +615,23 @@ function CustomLocalEnginesSection({ client, onChanged }: {
     setStatusMessage(`Hermes check passed for ${engineId} · ${model} (streaming + tool calling verified).`);
   }
 
-  return <div className="grid min-w-0 gap-2.5" aria-label="Custom local engines">
+  const messages = <>
+    {statusMessage ? <StatusText role="status">{statusMessage}</StatusText> : null}
+    {error ? <StatusText role="alert" tone="error">{error}</StatusText> : null}
+  </>;
+  return <>
     {engines.map(engine => {
-      const snapshot = customLocalEngineSnapshot(engine);
       const firstModel = engine.models[0];
-      const note = [
+      const detail = [
         `${engine.kind.toUpperCase()} · ${engine.baseUrl}`,
         engine.contextTokens ? `${formatTokens(engine.contextTokens)} context` : undefined,
         engine.supportsVision ? "vision" : undefined,
-        engine.meetsHermes64k === false ? "Warning: context is below Hermes' 64K minimum" : undefined,
       ].filter(Boolean).join(" · ");
-      return <EngineCard key={engine.id} title={engine.name} snapshot={snapshot} endpoint={engine.endpoint}
-        providerFallback={engine.name} disabled={!client.online} note={note}
+      return <EngineCard key={engine.id} id={`custom:${engine.id}`} title={engine.name} description="A server you added"
+        snapshot={customLocalEngineSnapshot(engine)} endpoint={engine.endpoint}
+        providerFallback={engine.name} disabled={!client.online} detail={detail}
+        noteTone={error ? "error" : undefined}
+        note={error || statusMessage ? error || statusMessage : engine.meetsHermes64k === false ? "This server's memory for a conversation is too small for reliable work. Raise its context window to 64K or more." : undefined}
         actions={{
           header: { label: "Remove", run: () => removeEngine(engine.id) },
           ...(firstModel ? { load: (modelId) => testEngine(engine.id, modelId) } : {}),
@@ -695,54 +647,36 @@ function CustomLocalEnginesSection({ client, onChanged }: {
         </div>
       </EngineCard>;
     })}
-    <SettingsGroup role="group" aria-label="Bring your own local engine">
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <div className="grid min-w-0 gap-0.5">
-          <span className="text-sm font-medium text-foreground">Bring your own engine</span>
-          <span className="text-xs text-muted-foreground">
-            Connect any OpenAI-compatible local server (qwengine, LM Studio, vLLM, SGLang, external Ollama, custom llama.cpp, MLX-LM) directly to Hermes.
-          </span>
+    <ProviderCard id="add-engine" provider="custom" kind="local" name="Add your own" description="Use another AI app or server you already run">
+      <SettingsGroup>
+        <div className="grid gap-3">
+          <SelectControl label="App or server" value={preset} onChange={selectPreset} options={PRESET_OPTIONS} />
+          <Field label="Address" description="Where it runs. The suggested address is the app's usual one.">
+            <Input value={baseUrl} onChange={event => setBaseUrl(event.target.value)} placeholder="http://127.0.0.1:8000/v1" />
+          </Field>
+          <Disclosure title="Advanced">
+            <Field label="Name"><Input value={name} onChange={event => setName(event.target.value)} /></Field>
+            <Field label="API key" description="Only if the server asks for one. It stays on this computer.">
+              <Input type="password" autoComplete="off" value={apiKey} onChange={event => setApiKey(event.target.value)} />
+            </Field>
+            <Field label="Model ID" description="Only if the server does not list its models.">
+              <Input value={defaultModel} onChange={event => setDefaultModel(event.target.value)} />
+            </Field>
+          </Disclosure>
+          {probe?.meetsHermes64k === false ? <StatusText role="alert" tone="error">
+            This server reported {formatTokens(probe.contextTokens ?? 0)} context, below Hermes’ 64K minimum. Increase its context window for reliable agent work.
+          </StatusText> : null}
+          {messages}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="outline" disabled={!client.online || busy || !baseUrl.trim()} onClick={() => void detect()}>
+              {busy ? "Checking…" : "Check"}
+            </Button>
+            <Button disabled={!client.online || busy || !name.trim() || !baseUrl.trim()} onClick={() => void saveEngine()}>Connect</Button>
+          </div>
         </div>
-        <Button size="sm" variant="outline" disabled={!client.online} onClick={() => { setAdding(v => !v); setError(""); }}>
-          {adding ? "Cancel" : "Add local engine"}
-        </Button>
-      </div>
-      {adding ? <div className="mt-3 grid gap-2.5 rounded-md border border-border bg-muted/30 p-3">
-        <div className="flex flex-wrap items-end gap-2">
-          <SelectControl size="sm" className="w-52" label="Engine preset" value={preset} onChange={selectPreset} options={PRESET_OPTIONS} />
-          <label className="grid gap-1 text-xs text-muted-foreground">
-            Display name
-            <Input className="w-44" aria-label="Local engine name" value={name} onChange={e => setName(e.target.value)} />
-          </label>
-          <label className="grid min-w-[16rem] flex-1 gap-1 text-xs text-muted-foreground">
-            Endpoint URL
-            <Input aria-label="Local engine URL" value={baseUrl} onChange={e => setBaseUrl(e.target.value)} placeholder="http://127.0.0.1:8000/v1" />
-          </label>
-        </div>
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="grid w-56 gap-1 text-xs text-muted-foreground">
-            API key (optional, stored only in Hermes .env)
-            <Input type="password" aria-label="Local engine API key" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder="Leave blank if none" />
-          </label>
-          <label className="grid w-56 gap-1 text-xs text-muted-foreground">
-            Model ID (optional if auto-discovered)
-            <Input aria-label="Local engine model ID" value={defaultModel} onChange={e => setDefaultModel(e.target.value)} placeholder="Auto-detected from /v1/models" />
-          </label>
-          <Button size="sm" variant="outline" disabled={!client.online || busy || !baseUrl.trim()} onClick={() => void detect()}>
-            {busy ? "Checking…" : "Detect"}
-          </Button>
-          <Button size="sm" disabled={!client.online || busy || !name.trim() || !baseUrl.trim()} onClick={() => void saveEngine()}>
-            Connect to Hermes
-          </Button>
-        </div>
-        {probe?.meetsHermes64k === false ? <StatusText role="alert" tone="error">
-          This server reported {formatTokens(probe.contextTokens ?? 0)} context, below Hermes’ 64K minimum. Increase its context window for reliable agent work.
-        </StatusText> : null}
-      </div> : null}
-      {statusMessage ? <StatusText role="status">{statusMessage}</StatusText> : null}
-      {error ? <StatusText role="alert" tone="error">{error}</StatusText> : null}
-    </SettingsGroup>
-  </div>;
+      </SettingsGroup>
+    </ProviderCard>
+  </>;
 }
 
 /** Avatar's own llama.cpp on this computer, with launch settings per hardware tier. */
@@ -775,12 +709,11 @@ function AvatarLlamaCard({ client, onChanged, recommendation, defaultEngine, sto
     header: status && !status.installed
       ? { label: "Install", run: () => after(async () => { await fastLlama({ operation: "install" }); }) } : undefined,
   };
-  const note = progress || status?.error
-    || (!status ? "Reading Avatar llama.cpp…"
+  const detail = (!status ? "Reading Avatar llama.cpp…"
       : `${defaultEngine ? "Default local engine on this computer" : "Runs the smaller backups and models you tune yourself; Strata stops while it runs"}. It serves one model at a time; loading another replaces it, and profiles on Avatar llama.cpp use the loaded one.`);
-  return <EngineCard title="Avatar llama.cpp" snapshot={snapshot} endpoint={status?.server.endpoint} actions={actions}
+  return <EngineCard id="avatar-llama" title="Avatar llama.cpp" description="Runs on almost any computer, tuned by Avatar" snapshot={snapshot} endpoint={status?.server.endpoint} actions={actions}
     providerFallback="Avatar" recommendation={recommendation} recommendSettings defaultEngine={defaultEngine}
-    disabled={!client.online} note={note} noteTone={!progress && status?.error ? "error" : undefined}>
+    disabled={!client.online} note={progress || status?.error || undefined} detail={detail} noteTone={!progress && status?.error ? "error" : undefined}>
     {recommendation && stockRecommendation ? <AvatarLlamaSettings
       recommendation={recommendation} stock={stockRecommendation} onChanged={onDefaultsChanged} /> : null}
   </EngineCard>;
@@ -835,7 +768,7 @@ function mergeJobs(current: readonly EngineJob[] = [], updates: readonly EngineJ
   return [...byId.values()].slice(-32);
 }
 
-const STATE_BADGES: Record<string, { label: string; variant: "success" | "info" | "secondary" | "warning" | "error" }> = {
+const STATE_BADGES: Record<string, ProviderBadge> = {
   ready: { label: "Running", variant: "success" },
   starting: { label: "Starting", variant: "info" },
   stopped: { label: "Stopped", variant: "secondary" },
@@ -844,8 +777,12 @@ const STATE_BADGES: Record<string, { label: string; variant: "success" | "info" 
   unsupported: { label: "Unsupported", variant: "secondary" },
 };
 
-function EngineCard({ title, snapshot, endpoint, actions, providerFallback, recommendation, recommendSettings, defaultEngine, disabled, note, noteTone, availableLabel, link, children }: {
+/** An engine's card and page: the recommended and installed models first, everything else under Advanced. */
+function EngineCard({ id, title, description, snapshot, endpoint, actions, providerFallback, recommendation, recommendSettings, defaultEngine, disabled, note, detail, noteTone, availableLabel, link, children }: {
+  id: string;
   title: string;
+  /** One plain sentence for people who do not know the engine. */
+  description: string;
   /** The device tier's default; marked on its family row and summarised above the models. */
   recommendation?: LocalModelDefault;
   /** Show the build and launch settings (Avatar llama.cpp); Hermes built-in keeps its own presets. */
@@ -858,11 +795,14 @@ function EngineCard({ title, snapshot, endpoint, actions, providerFallback, reco
   providerFallback: string;
   disabled: boolean;
   note?: string;
+  /** Technical status, under Advanced. */
+  detail?: string;
   noteTone?: "error";
   /** Pill for a model the engine can run but Avatar cannot fetch (Strata). */
   availableLabel?: string;
   /** An external page in the header, e.g. an engine's own install instructions. */
   link?: { label: string; href: string };
+  /** Settings under Advanced. */
   children?: ReactNode;
 }) {
   const [busy, setBusy] = useState<string>();
@@ -882,50 +822,46 @@ function EngineCard({ title, snapshot, endpoint, actions, providerFallback, reco
   const recommendedFamily = recommendation && snapshot?.families.some(family => family.familyId === recommendation.familyId)
     ? CURATED_MODEL_FAMILIES.find(family => family.familyId === recommendation.familyId) : undefined;
   const installing = (snapshot?.jobs ?? []).find(job => (job.kind === "install" || job.kind === "update") && job.state === "running");
-  return <Collapsible.Root className="min-w-0">
-    <SettingsGroup role="group" aria-label={`${title} engine`}>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-        <Collapsible.Trigger className="group flex min-w-0 flex-[1_1_14rem] cursor-pointer items-center gap-2 rounded-md text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
-          <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-data-[panel-open]:rotate-90 motion-reduce:transition-none" />
-          <span className="grid min-w-0 gap-0.5">
-            <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium leading-5 text-foreground">
-              <span>{title}{snapshot?.engineVersion ? <span className="ms-1.5 font-normal text-muted-foreground">{snapshot.engineVersion}</span> : null}</span>
-              {defaultEngine ? <Badge variant="info">Default</Badge> : null}
-            </span>
-            {health ? <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{health}</span> : null}
-          </span>
-        </Collapsible.Trigger>
-        <div className="ms-auto flex shrink-0 items-center gap-2">
-          {state ? <Badge variant={state.variant}>{state.label}</Badge> : null}
-          {link ? <a className="text-sm font-medium text-foreground underline underline-offset-2" href={link.href} target="_blank" rel="noreferrer">{link.label}</a> : null}
-          {actions.header ? <Button size="sm" variant="outline" disabled={disabled || Boolean(busy) || Boolean(installing)}
-            onClick={() => void run("header", actions.header!.run)}>
-            {busy === "header" || installing ? `${actions.header.label === "Install" ? "Installing" : "Updating"}…` : actions.header.label}
-          </Button> : null}
-        </div>
-      </div>
-      <Collapsible.Panel className="grid min-w-0 gap-3">
-        {note ? <StatusText role={noteTone === "error" ? "alert" : "status"} tone={noteTone}>{note}</StatusText> : null}
-        {snapshot?.reason ? <StatusText>{snapshot.reason}</StatusText> : null}
-        {recommendation && recommendedFamily ? <p role="note" aria-label="Recommended default"
-          className="rounded-md border border-border bg-muted/50 px-2.5 py-1.5 text-xs text-foreground [overflow-wrap:anywhere]">
+  const rows = (families: readonly ModelFamily[], simple = false) => families.map(family => <FamilyRow key={family.familyId} family={family}
+    jobs={snapshot?.jobs ?? []} simple={simple} recommended={family.familyId === recommendation?.familyId ? recommendation : undefined}
+    availableLabel={availableLabel} actions={actions} disabled={disabled || Boolean(busy)} busy={busy} run={run} />);
+  const jobs = new Set((snapshot?.jobs ?? []).map(job => job.variantId));
+  const shown = (snapshot?.families ?? []).filter(family => family.familyId === recommendation?.familyId
+    || family.variants.some(variant => ["installed", "downloading", "paused"].includes(variant.status) || jobs.has(variant.variantId)));
+  shown.sort((left, right) => Number(right.familyId === recommendation?.familyId) - Number(left.familyId === recommendation?.familyId));
+  const header = actions.header;
+  return <ProviderCard id={id} provider={id} kind="local" name={title} description={description} badge={state} isDefault={defaultEngine}
+    action={<div className="flex shrink-0 items-center gap-2">
+      {link ? <a className="text-sm font-medium text-foreground underline underline-offset-2" href={link.href} target="_blank" rel="noreferrer">{link.label}</a> : null}
+      {header ? <Button size="sm" variant="outline" disabled={disabled || Boolean(busy) || Boolean(installing)}
+        onClick={() => void run("header", header.run)}>
+        {busy === "header" || installing ? `${{ Install: "Installing", Update: "Updating" }[header.label] ?? "Working"}…` : header.label}
+      </Button> : null}
+    </div>}>
+    <SettingsGroup>
+      {note ? <StatusText role={noteTone === "error" ? "alert" : "status"} tone={noteTone}>{note}</StatusText> : null}
+      {snapshot?.reason ? <StatusText>{snapshot.reason}</StatusText> : null}
+      {error ? <StatusText role="alert" tone="error">{error}</StatusText> : null}
+      {shown.length ? <ul className="divide-y divide-border" aria-label={`Your ${title} models`}>{rows(shown, true)}</ul>
+        : snapshot ? <StatusText>No model installed here yet. Auto set up picks one for you, or choose one under Advanced.</StatusText> : null}
+    </SettingsGroup>
+    <Disclosure title="Advanced" keepMounted={false}>
+      <SettingsGroup role="group" aria-label={`${title} advanced settings`}>
+        {health || snapshot?.engineVersion ? <StatusText>{[snapshot?.engineVersion && `Version ${snapshot.engineVersion}`, health].filter(Boolean).join(" · ")}</StatusText> : null}
+        {detail ? <StatusText>{detail}</StatusText> : null}
+        {recommendation && recommendedFamily ? <p role="note" aria-label="Recommended default" className="text-xs text-foreground [overflow-wrap:anywhere]">
           <span className="font-medium">Recommended for this {recommendation.tierLabel}:</span> {recommendedFamily.label}
           {recommendSettings ? ` · ${describeLocalModelDefault(recommendation)}` : ""}
         </p> : null}
-        {children}
+        {children ? <div className="grid min-w-0 gap-3">{children}</div> : null}
         {groups.map(group => <div key={group.provider} className="grid gap-1">
           <h4 className="text-xs font-medium text-muted-foreground">{group.provider}</h4>
-          <ul className="divide-y divide-border" aria-label={`${title} models from ${group.provider}`}>
-            {group.families.map(family => <FamilyRow key={family.familyId} family={family} jobs={snapshot?.jobs ?? []}
-              recommended={family.familyId === recommendation?.familyId ? recommendation : undefined}
-              availableLabel={availableLabel} actions={actions} disabled={disabled || Boolean(busy)} busy={busy} run={run} />)}
-          </ul>
+          <ul className="divide-y divide-border" aria-label={`${title} models from ${group.provider}`}>{rows(group.families)}</ul>
         </div>)}
         {snapshot && !snapshot.families.length ? <StatusText>No models to show.</StatusText> : null}
-        {error ? <StatusText role="alert" tone="error">{error}</StatusText> : null}
-      </Collapsible.Panel>
-    </SettingsGroup>
-  </Collapsible.Root>;
+      </SettingsGroup>
+    </Disclosure>
+  </ProviderCard>;
 }
 
 /** The tag after `:` (Ollama sizes such as `4b`), else the quantization. */
@@ -965,8 +901,10 @@ function pillText(view: VariantView, availableLabel = "Available"): string {
   }
 }
 
-function FamilyRow({ family, jobs, recommended, availableLabel, actions, disabled, busy, run }: {
+function FamilyRow({ family, jobs, simple, recommended, availableLabel, actions, disabled, busy, run }: {
   family: ModelFamily;
+  /** Leave out builds, windows and memory facts. */
+  simple?: boolean;
   availableLabel?: string;
   recommended?: LocalModelDefault;
   jobs: readonly EngineJob[];
@@ -997,7 +935,8 @@ function FamilyRow({ family, jobs, recommended, availableLabel, actions, disable
           : view.kind === "paused" && view.jobId && actions.resume ? button("resume", "Resume", () => actions.resume!(view.jobId!))
             : view.kind === "paused" && download ? button("download", "Resume", () => download(variant.variantId))
               : null;
-  const detail = view.kind === "failed" ? view.reason : view.kind === "blocked" && view.reason ? view.reason : variantFacts(variant);
+  const detail = view.kind === "failed" ? view.reason : view.kind === "blocked" && view.reason ? view.reason
+    : simple ? ((size) => size ? formatSize(size) : "")(variant.installedBytes ?? variant.downloadBytes) : variantFacts(variant);
   const progress = view.kind === "downloading" || view.kind === "paused" ? view.percent : undefined;
   return <li className="grid gap-1.5 py-2" aria-label={name}>
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
@@ -1008,8 +947,8 @@ function FamilyRow({ family, jobs, recommended, availableLabel, actions, disable
         {detail ? <p className={cn("text-xs [overflow-wrap:anywhere]", view.kind === "failed" ? "text-destructive-foreground" : "text-muted-foreground")}>{detail}</p> : null}
       </div>
       <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-        {context ? <Badge variant="outline" title="Context window">{context}</Badge> : null}
-        {family.variants.length > 1
+        {context && !simple ? <Badge variant="outline" title="Context window">{context}</Badge> : null}
+        {simple ? null : family.variants.length > 1
           ? <SelectControl size="sm" className="w-44" label={`${name} variant`} value={variant.variantId} onChange={setChosen}
             options={family.variants.map(item => ({ id: item.variantId, label: variantName(item), description: variantFacts(item) || undefined }))} />
           : <span className="text-xs text-muted-foreground">{variantName(variant)}</span>}

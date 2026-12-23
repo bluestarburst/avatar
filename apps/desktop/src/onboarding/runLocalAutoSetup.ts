@@ -30,7 +30,7 @@ async function waitForJob(adapter: LlamacppEngineAdapter, job: EngineJob) {
 }
 
 /**
- * Hardware-aware local model setup used by first-run onboarding and Computer & runtimes.
+ * Hardware-aware local model setup used by first-run onboarding.
  * Writes the default model config when a replica is available.
  */
 export async function runLocalAutoSetup(input: {
@@ -48,10 +48,10 @@ export async function runLocalAutoSetup(input: {
     totalMemoryBytes: hardware.ramBytes ?? 0,
   };
   const planned = planLocalSetup(memory, input.client, input.client.local ? await managedStrataStatus() : undefined);
-  if (!planned) throw new Error("No local model fits this computer yet. Connect a cloud provider instead.");
+  if (!planned) throw new Error("This computer doesn’t have enough memory to run an AI model next to your other apps. Use an online service instead.");
 
   const adapter = new LlamacppEngineAdapter(command => input.client.manageModels(command));
-  input.onProgress?.(`Setting up ${describeQwenAutoSetup(planned)}…`);
+  input.onProgress?.("Setting up your AI…");
   const { plan, strataError } = await startStrataPrimary({ plan: planned, hardware: memory, client: input.client, onProgress: input.onProgress });
   if (strataError) input.onProgress?.(`${strataError} Using Avatar llama.cpp instead…`);
   const needsHermes = plan.steps.some(step => step.engine === "llamacpp");
@@ -105,7 +105,7 @@ export async function runLocalAutoSetup(input: {
   }
 
   if (input.replica?.putModelConfig) {
-    input.onProgress?.("Saving the default model config…");
+    input.onProgress?.("Saving…");
     await saveComputerModels(input.replica, input.client.deviceId, plan.steps.map(step => ({
       kind: "local" as const, deviceId: input.client.deviceId, engine: step.engine, model: step.model,
     })));

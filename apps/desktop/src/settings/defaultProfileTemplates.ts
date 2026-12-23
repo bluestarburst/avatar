@@ -1,4 +1,4 @@
-import { BACKGROUND_IDLE_SECONDS, DEFAULT_AGENT_ID, type NativeReplicationStore, type ProfileBackgroundPurpose, type ProfileTemplate } from "@assistant/core/conversation";
+import { BACKGROUND_IDLE_SECONDS, DEFAULT_AGENT_ID, PROFILE_BACKGROUND_PURPOSES, type NativeReplicationStore, type ProfileBackgroundPurpose, type ProfileTemplate } from "@assistant/core/conversation";
 
 /**
  * Built-in profiles every account has. Avatar is the user-facing
@@ -44,6 +44,32 @@ const BACKGROUND_TEXT: Record<ProfileBackgroundPurpose, Pick<ProfileTemplate, "d
   },
 };
 
+/**
+ * Turns one optional extra on or off. A new account has neither profile; the
+ * first "on" creates it. Switching on an extra that is off moves it to this
+ * desktop, and switching it off keeps its settings and what it learned.
+ */
+export async function setBackgroundExtra(
+  store: Pick<NativeReplicationStore, "profileTemplates" | "putProfileTemplate" | "localDeviceId">,
+  purpose: ProfileBackgroundPurpose, enabled: boolean,
+): Promise<void> {
+  const row = (await store.profileTemplates()).find(item => item.kind === "profile_template_put" && item.template.templateId === purpose);
+  const current = row?.kind === "profile_template_put" ? row.template : undefined;
+  if (Boolean(current?.background?.enabled) === enabled) return;
+  const template = current?.background ? current : backgroundProfileTemplate(purpose, store.localDeviceId);
+  const ownerDeviceId = enabled ? store.localDeviceId : template.background!.ownerDeviceId;
+  await store.putProfileTemplate({ ...template, spawnDeviceIds: [ownerDeviceId], background: { ...template.background!, enabled, ownerDeviceId } });
+}
+
+/** The optional extras that are on, and the desktop each runs on. */
+export function backgroundExtras(templates: Iterable<ProfileTemplate>): Partial<Record<ProfileBackgroundPurpose, string>> {
+  const known = new Map([...templates].map(template => [template.templateId, template]));
+  return Object.fromEntries(PROFILE_BACKGROUND_PURPOSES.flatMap(purpose => {
+    const background = known.get(purpose)?.background;
+    return background?.enabled ? [[purpose, background.ownerDeviceId]] : [];
+  }));
+}
+
 /** A background profile owned by one desktop. Its owner is its only spawn device. */
 export function backgroundProfileTemplate(purpose: ProfileBackgroundPurpose, ownerDeviceId: string): ProfileTemplate {
   const { intervalMinutes, ...text } = BACKGROUND_TEXT[purpose];
@@ -54,21 +80,19 @@ export function backgroundProfileTemplate(purpose: ProfileBackgroundPurpose, own
 }
 
 /**
- * Seed the built-in profiles this replica does not know. This runs before any
+ * Seed the built-in profiles this replica does not know. Curiosity and
+ * Personality are optional extras and are never seeded. This runs before any
  * peer has synced, so a seed is only ever a migration import, the lowest
  * register: an edit or a tombstone from another device always wins. A profile
  * that is already known here is left alone. This device owns Avatar's Hermes
  * profile so edits reach the chat personality.
  */
 export async function seedDefaultProfiles(
-  store: Pick<NativeReplicationStore, "profileTemplates" | "importProfileTemplate" | "materializedProfileIds" | "markProfileMaterialized" | "localDeviceId">,
+  store: Pick<NativeReplicationStore, "profileTemplates" | "importProfileTemplate" | "materializedProfileIds" | "markProfileMaterialized">,
 ): Promise<boolean> {
   const known = new Set((await store.profileTemplates()).map(row => row.kind === "profile_template_put" ? row.template.templateId : row.templateId));
   let changed = false;
-  // Background profiles are owned by the desktop that seeds them. When two desktops
-  // seed, the imports race as the lowest register and one owner wins everywhere.
-  const background = (["curiosity", "personality"] as const).map(purpose => backgroundProfileTemplate(purpose, store.localDeviceId));
-  for (const template of [...DEFAULT_PROFILE_TEMPLATES, ...background]) {
+  for (const template of DEFAULT_PROFILE_TEMPLATES) {
     if (known.has(template.templateId)) continue;
     await store.importProfileTemplate(template);
     changed = true;

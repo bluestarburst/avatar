@@ -27,7 +27,7 @@ describe("OnboardingWalkthrough", () => {
   it("shows install progress and continues when Hermes is ready", () => {
     const onComplete = vi.fn();
     render(<OnboardingWalkthrough
-      step="install" index={0} total={6} canContinue
+      step="install" index={0} total={5} canContinue
       setup={{ version: 1, stage: "checking", state: "ready", model: null, automaticModel: true,
         message: "Ready", completedStages: ["preparing", "components", "model", "checking"], findings: [], verification: null }}
       setupRetrying={false} onRetrySetup={() => undefined}
@@ -43,9 +43,9 @@ describe("OnboardingWalkthrough", () => {
     expect(onComplete).toHaveBeenCalledWith("install");
   });
 
-  it("offers local and cloud model paths", () => {
+  it("offers one recommended setup in plain words, with an online service as the other choice", () => {
     render(<OnboardingWalkthrough
-      step="models" index={1} total={6} canContinue={false}
+      step="models" index={1} total={5} canContinue={false}
       setup={null} setupRetrying={false} onRetrySetup={() => undefined}
       client={client()} runtime={{
         version: 1, deviceId: "this-computer", updatedAt: new Date().toISOString(),
@@ -60,14 +60,16 @@ describe("OnboardingWalkthrough", () => {
       onApplyDefaults={async () => undefined}
       onCompleteStep={() => undefined} onSkipStep={() => undefined} onFinished={() => undefined}
     />);
-    expect(screen.getByRole("button", { name: "Set up local models" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Connect a cloud provider" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Set it up for me" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Use an online service instead" })).toBeTruthy();
+    expect(screen.getByRole("note").textContent).toMatch(/capable AI model.*other apps.*Downloads about \d+ GB once/s);
+    expect(screen.getByRole("note").textContent).not.toMatch(/qwen|llama|strata|vram|context/i);
   });
 
   it("can continue locally when this build has no account sign-in", () => {
     const onSkip = vi.fn();
     render(<OnboardingWalkthrough
-      step="account" index={3} total={6} canContinue
+      step="account" index={3} total={5} canContinue
       setup={null} setupRetrying={false} onRetrySetup={() => undefined}
       client={client()} runtime={null}
       signedIn={false} ttsModel="omnivoice" ttsAutoRead={false} installationAllowed

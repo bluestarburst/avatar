@@ -1,5 +1,5 @@
 import { HermesProfileRevisionConflictError } from "@assistant/adapters/browser";
-import { harnessEditableProfileSchema, type StrataBuild } from "@assistant/core/harness-fleet";
+import { harnessEditableProfileSchema, type LocalHardware, type StrataBuild } from "@assistant/core/harness-fleet";
 import { hostMaintenanceResultSchema, type HostMaintenanceRequest, type HostMaintenanceResult, type PairedDeviceRecord as MaintenanceDevice } from "@assistant/core/conversation";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -747,6 +747,7 @@ export interface FastLlamaStatus {
   engineId: "avatar-llama";
   build: string;
   installed: boolean;
+  hardware: LocalHardware;
   server: { state: "not-installed" | "stopped" | "starting" | "ready"; endpoint?: string; model?: string; contextTokens?: number };
   models: Array<{ file: string; model: string; bytes: number }>;
   governor?: { action: string; reason: string; atUnix: number } | null;
