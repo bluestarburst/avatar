@@ -1,8 +1,8 @@
 # Local model choices
 
-## Auto set up (Qwen ladder)
+## Set it up for me (Qwen ladder)
 
-On **Settings → AI providers**, **Auto set up** downloads a **Qwen** setup meant
+On **Settings → AI providers**, **Set it up for me** downloads a **Qwen** setup meant
 to run next to your other apps on a laptop or PC. The plan comes from
 `recommendLocalModel` and `planQwenAutoSetup` in
 `packages/core/src/harness-fleet/localModelFamilies.ts`:
@@ -50,7 +50,7 @@ to 32 GB of disk for this.
 Muse Glimmer 1.5 30B is fast for one conversation (262–358 tok/s) but keeps no
 cache between turns with more than one slot, and concurrent requests fail until
 a release has the fix in
-[Strata#10917](https://github.com/Niko1221/Strata/pull/10917). Auto set up does
+[Strata#10917](https://github.com/Niko1221/Strata/pull/10917). Automatic setup does
 not pick it. Inkling 2 Mini works but slows to about 10 tok/s per profile with
 four at once.
 
@@ -68,8 +68,8 @@ Avatar owns a second llama.cpp engine (`avatar-llama`), marked **Default** in AI
 providers where it serves the primary model. Launch settings (context window, KV cache,
 MTP draft) follow the hardware-tier recommendation from `recommendLocalModel`,
 and can be customized and saved per tier under Advanced on its page. An explicit saved
-choice is preserved across Auto set up and remounts until the person resets it.
-Load and Auto set up overlay those settings onto the curated serve request
+choice is preserved across automatic setup and remounts until the person resets it.
+Load and automatic setup overlay those settings onto the curated serve request
 (`avatarServeForHardware`).
 
 ## Hermes built-in

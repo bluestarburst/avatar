@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { HermesModelsCommand, HermesModelsResult } from "@assistant/adapters/browser";
-import { LocalEngineCards } from "../src/settings/LocalEngineCards.js";
+import { LocalEngineCards, type ChatsUse } from "../src/settings/LocalEngineCards.js";
 import { ProviderPages } from "../src/settings/ProviderPages.js";
 import { backToProviders, openProvider } from "./providerPagesHarness.js";
 import type { DeviceRuntimeClient } from "../src/settings/deviceRuntimeClient.js";
@@ -137,11 +137,10 @@ it("marks the 24 GB GPU default and lists Qwen4 as needing an engine update on a
   expect(within(qwen4).getByText("Needs update")).toBeTruthy();
   expect(within(qwen4).getByText(/b12969 or newer/)).toBeTruthy();
   await backToProviders();
-  expect(screen.getByRole("button", { name: /Auto set up Qwen4 35B-A3B \+ 1 backup/ })).toBeTruthy();
-  expect(screen.getByText(/Plan: Qwen4 35B-A3B \+ 1 backup/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Set it up for me" })).toBeTruthy();
 });
 
-it("runs Auto set up for the Qwen ladder and reports the Dynamic backup plan", async () => {
+it("runs setup for the Qwen ladder and reports the Dynamic backup plan", async () => {
   const qwen4Model = "Qwen4-35B-A3B-UD-IQ4_XS";
   const qwen35Model = "Qwen3.5-4B-Q4_K_M";
   const downloaded = new Set<string>();
@@ -178,9 +177,9 @@ it("runs Auto set up for the Qwen ladder and reports the Dynamic backup plan", a
   const onAutoSetup = vi.fn(async () => undefined);
   const user = userEvent.setup();
   render(<ProviderPages><LocalEngineCards client={client(manage)} runtime={null} onSnapshot={() => undefined} onAutoSetup={onAutoSetup} /></ProviderPages>);
-  await screen.findByRole("button", { name: /Auto set up Qwen4 35B-A3B \+ 1 backup/ });
-  await user.click(screen.getByRole("button", { name: /Auto set up Qwen4 35B-A3B \+ 1 backup/ }));
-  expect(await screen.findByText(/Auto set up ready: Qwen4 35B-A3B \+ 1 backup/, {}, { timeout: 10_000 })).toBeTruthy();
+  await screen.findByRole("button", { name: "Set it up for me" });
+  await user.click(screen.getByRole("button", { name: "Set it up for me" }));
+  expect(await screen.findByText(/^Qwen4 runs on that computer\. A smaller model takes over/, {}, { timeout: 10_000 })).toBeTruthy();
   expect(onAutoSetup).toHaveBeenCalledOnce();
   expect(onAutoSetup.mock.calls[0]![0].steps.map((step: { familyId: string }) => step.familyId))
     .toEqual(["qwen4-35b-a3b", "qwen3.5-4b"]);
@@ -358,8 +357,8 @@ it("makes Strata the default on a supported PC, prepares and serves its build, a
     expect(within(within(card).getByRole("listitem", { name: "Ling-3.2-Air" })).queryByRole("button", { name: /Download/ })).toBeNull();
     await backToProviders();
 
-    await user.click(screen.getByRole("button", { name: /^Auto set up/ }));
-    await screen.findByText(/Auto set up ready/);
+    await user.click(screen.getByRole("button", { name: "Set it up for me" }));
+    await screen.findByText("All set");
     expect(plans).toEqual(["strata"]);
     const prepared = calls.filter(([engine, call]) => engine === "strata" && call.operation !== "status").map(([, call]) => call);
     expect(prepared.map(call => call.operation)).toEqual(["prepare", "serve"]);
@@ -368,7 +367,7 @@ it("makes Strata the default on a supported PC, prepares and serves its build, a
     expect(calls.some(([engine, call]) => engine === "llama" && call.operation === "serve")).toBe(false);
 
     serveError = "Strata could not load the model.";
-    await user.click(screen.getByRole("button", { name: /^Auto set up/ }));
+    await user.click(screen.getByRole("button", { name: "Set up again" }));
     await screen.findByText(/because Strata did not start \(Strata could not load the model\.\)/);
     expect(plans).toEqual(["strata", "avatar-llama"]);
     expect(calls.some(([engine, call]) => engine === "llama" && call.operation === "serve")).toBe(true);
@@ -417,4 +416,21 @@ it("persists Avatar llama.cpp launch overrides per hardware tier and keeps them 
     window.localStorage.clear();
     vi.mocked(invoke).mockImplementation(async () => null);
   }
+});
+
+it("opens by saying what answers chats, and offers setup only when nothing does", async () => {
+  const manage = async (command: HermesModelsCommand): Promise<HermesModelsResult> => command.operation === "local_runtime_status"
+    ? hermesStatus({ downloadedModelId: modelId }) : { status: "ok" };
+  const cards = (chats?: ChatsUse) => <ProviderPages><LocalEngineCards client={client(manage)} runtime={null} chats={chats} onSnapshot={() => undefined} /></ProviderPages>;
+  const view = render(cards({ local: { engine: "llamacpp", model: modelId } }));
+  expect(await screen.findByRole("heading", { name: "Your AI is ready" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Set it up for me" })).toBeNull();
+  view.rerender(cards({ online: "Anthropic" }));
+  expect(screen.getByText(/^Anthropic answers your chats/)).toBeTruthy();
+  view.unmount();
+  // A running engine with no model in it is not a working AI.
+  render(<ProviderPages><LocalEngineCards client={client(async command => command.operation === "local_runtime_status" ? hermesStatus({}) : { status: "ok" })}
+    runtime={null} chats={{ local: { engine: "llamacpp", model: modelId } }} onSnapshot={() => undefined} /></ProviderPages>);
+  await screen.findByRole("button", { name: /^Hermes built-in.*Running/ });
+  expect(screen.queryByRole("heading", { name: "Your AI is ready" })).toBeNull();
 });

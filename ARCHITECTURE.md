@@ -476,11 +476,15 @@ To retire or rename a profile:
   Simulator has no in-call UI host, so CallKit ends outgoing calls there.
   The production archive and device debug build both install the Tao scene
   manifest and main.mm workaround before XcodeGen for iOS 27.
-- **AI providers.** Settings → AI providers is a grid of cards in two groups:
+- **AI providers.** Settings → AI providers opens with one statement of what
+  answers chats (`ProviderStatement`), read from the Default config and the
+  engine's state; setup is offered there. Below it are two shelves of tiles:
   engines on the selected computer (`settings/LocalEngineCards.tsx`), then
-  online services (`settings/OnlineProviders.tsx`). A card opens the provider's
-  page (`settings/ProviderPages.tsx`); the card and its page are one mounted
-  component, so downloads keep reporting while the grid shows. A page starts
+  online services (`settings/OnlineProviders.tsx`). A tile shows only a mark and
+  a name, and lights up when the provider is ready; its description and state
+  appear on hover or focus and are in its accessible name. A tile opens the
+  provider's page (`settings/ProviderPages.tsx`); the two are one mounted
+  component, so downloads keep reporting while the shelf shows. A page starts
   with what a non-technical user needs. Everything else is under **Advanced**.
 - **Online services.** A service's page takes an API key or a sign-in, checks
   that a model answers (`validate`), and sets **Use in chats** on the Default
@@ -522,18 +526,18 @@ To retire or rename a profile:
   GPU → Qwen3.5 4B Q4_K_M; 16 GB GPU → Qwen3.8 27B UD-Q4_K_M with a 4B
   backup; 24 GB GPU or 32–36 GB unified → Qwen4 UD-IQ4_XS with Qwen3.8 and
   4B backups; 48 GB and up → Qwen4 UD-Q4_K_XL at 256K with the same backups.
-  Auto set up on this computer in the desktop app serves the primary with
+  Automatic setup on this computer in the desktop app serves the primary with
   **Strata** on a Windows or Linux PC with an NVIDIA GPU: Qwen4 GSQ-RCO
   IQ3_XXS from 20 GB, Q4_K_S from 30 GB, both at 256K with four slots. Avatar
   llama.cpp serves the backups, every step on other hardware, and the whole
   plan when Strata cannot start (`startStrataPrimary`). Other computers keep
   Hermes built-in / Ollama. The card of the engine that runs the primary shows
   a **Default** badge. The Avatar llama.cpp card has editable launch settings per hardware tier (context, KV, draft), persisted
-  until the person resets them; Load and Auto set up apply
+  until the person resets them; Load and automatic setup apply
   `avatarServeFromDefault` over the curated serve request.
   Every default uses q8_0 KV and flash attention at 128K unless noted, and
   Qwen4 keeps its engram on the CPU with a two-token MTP draft (Auto). Local
-  engines expose **Auto set up** to download that ladder and enable Dynamic
+  engines expose **Set it up for me** to download that ladder and enable Dynamic
   routing; non-Qwen families stay manual or via Avatar chat self-modification.
 - **Strata, run by Avatar** (`strata_engine.rs`). Avatar downloads a pinned
   official Strata Control package, runs Strata's own installer for a catalog
@@ -568,7 +572,7 @@ To retire or rename a profile:
   99.9% multi-turn KV reuse (262–358 tok/s) at `--parallel 1` (multi-slot
   `--parallel > 1` lacks persistent per-slot KV caching in `strata-glimmer`
   0.1.91, and concurrent requests fail until a release has the `BYIELD` fix in
-  Niko1221/Strata#10917, so Auto set up does not pick it); other Strata
+  Niko1221/Strata#10917, so automatic setup does not pick it); other Strata
   models remain experimental (`docs/local-models.md`).
 - **Plug-and-play local engines (BYOE).** Users can connect any local or LAN
   OpenAI-compatible engine (`qwengine`, LM Studio, vLLM, SGLang, external

@@ -7892,6 +7892,7 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
         name: "assistant-self-config",
         source: ASSISTANT_SELF_CONFIG_SKILL,
         releases: &[
+            ("0.8.1", "e705364586ba32b0e936e787ddcf3aae44dbaf84026f5032bc9065f8e8ed3d6a"),
             ("0.8.0", "b93270626ee0277c096ef8d7afbfd0642e1e7a7eec4b06c4d75af9fb6fd3491d"),
             ("0.7.1", "7ee92d2b8bb26282f7126f612a974a5e96f74f5b9606e2006d92c2d2c5c3c396"),
             ("0.7.0", "aa534303b401a9b79daeb96dc9eb47a177bb9220de83e7ff1f77c841a232425e"),

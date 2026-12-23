@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import {
   LlamacppEngineAdapter,
   type HermesCustomLocalEngineKind,
@@ -10,7 +10,7 @@ import {
 import type { DeviceRuntimeDownloadProgress, DeviceRuntimeSnapshot } from "@assistant/core/browser";
 import {
   CURATED_MODEL_FAMILIES, LOCAL_ENGINE_PRESET_DEFAULTS, avatarLlamaEngineSnapshot, customLocalEngineSnapshot,
-  describeLocalModelDefault, describeQwenAutoSetup, loadOptionsFromRecommendation,
+  describeLocalModelDefault, explainAutoSetup, loadOptionsFromRecommendation,
   recommendLocalModel, resolveLocalModelDefault, strataBuild, strataEngineSnapshot,
   type EngineJob, type EngineSnapshot, type LocalHardware, type LocalModelDefault, type LocalModelDefaultOverride,
   type ModelFamily, type ModelVariant, type QwenAutoSetupPlan,
@@ -21,7 +21,7 @@ import {
 import { loadStrata, managedStrataStatus, planLocalSetup, removeStrata, setUpStrata, startStrataPrimary } from "./strataSetup.js";
 import { readAvatarLlamaDefault, writeAvatarLlamaDefault } from "./avatarLlamaDefaults.js";
 import { Badge, Button, Disclosure, Field, Input, SelectControl, SettingsGroup, StatusText, ToggleField, cn } from "../design/index.js";
-import { ProviderCard, ProviderGrid, useProviderPages, type ProviderBadge } from "./ProviderPages.js";
+import { ProviderCard, ProviderGrid, ProviderStatement, useProviderPages, type ProviderBadge } from "./ProviderPages.js";
 import { ollamaInventorySnapshot } from "../localModelCatalog.js";
 import { fastLlama, listOllamaModelDetails, type FastLlamaStatus, type ManagedStrataStatus, type NativeOllamaModelDetail } from "../tauriBridge.js";
 import type { DeviceRuntimeClient } from "./deviceRuntimeClient.js";
@@ -78,10 +78,23 @@ interface EngineActions {
   header?: { label: string; run(): Promise<void> };
 }
 
+/** Lets each engine's card tell the page's opening statement how that engine is doing. */
+const EngineStates = createContext<(engine: string, state?: string) => void>(() => undefined);
+
+/** A model's name without its size: `Qwen4 35B-A3B` is Qwen4. */
+function plainModelName(model: string): string {
+  const label = CURATED_MODEL_FAMILIES.find(family => family.variants.some(variant => variant.model === model))?.label;
+  return label?.replace(/ (E?\d[\d.]*B)\b.*$/, "") ?? "Your AI model";
+}
+
+/** What the Default list sends chats to first. */
+export interface ChatsUse { online?: string; local?: { engine: string; model: string }; dynamic?: boolean }
+
 /** The engines that run models on the selected device: one card each, with its settings behind it. */
-export function LocalEngineCards({ client, runtime, download, onSnapshot, onChanged, onAutoSetup, llamacppAdvanced }: {
+export function LocalEngineCards({ client, runtime, chats, download, onSnapshot, onChanged, onAutoSetup, llamacppAdvanced }: {
   client: DeviceRuntimeClient;
   runtime: DeviceRuntimeSnapshot | null;
+  chats?: ChatsUse;
   download?: DeviceRuntimeDownloadProgress;
   onSnapshot(snapshot: DeviceRuntimeSnapshot): void;
   onChanged?(): void;
@@ -93,6 +106,8 @@ export function LocalEngineCards({ client, runtime, download, onSnapshot, onChan
   const [autoBusy, setAutoBusy] = useState(false);
   const [autoMessage, setAutoMessage] = useState("");
   const [autoError, setAutoError] = useState("");
+  const [states, setStates] = useState<Record<string, string | undefined>>({});
+  const reportState = useCallback((engine: string, state?: string) => setStates(current => current[engine] === state ? current : { ...current, [engine]: state }), []);
   const [defaultsRevision, setDefaultsRevision] = useState(0);
   const hardware = useMemo(() => hardwareFromSources(host, runtime), [host, runtime]);
   const stockRecommendation = useMemo(() => hardware ? recommendLocalModel(hardware) : undefined, [hardware]);
@@ -116,7 +131,7 @@ export function LocalEngineCards({ client, runtime, download, onSnapshot, onChan
     if (!autoPlan || !hardware || autoBusy || !client.online) return;
     setAutoBusy(true);
     setAutoError("");
-    setAutoMessage(`Setting up ${describeQwenAutoSetup(autoPlan)}…`);
+    setAutoMessage(`Getting ${plainModelName(autoPlan.steps[0]!.model)} ready…`);
     try {
       const { plan, strataError } = await startStrataPrimary({ plan: autoPlan, hardware, client, onProgress: setAutoMessage });
       const actions = llamacppRef.current;
@@ -153,7 +168,7 @@ export function LocalEngineCards({ client, runtime, download, onSnapshot, onChan
       }
       await onAutoSetup?.(plan);
       onChanged?.();
-      setAutoMessage(`Auto set up ready: ${describeQwenAutoSetup(plan)}${strataError ? ` on Avatar llama.cpp, because Strata did not start (${strataError})` : ""}. Avatar switches to the smaller model when other apps need the memory.`);
+      setAutoMessage(`${plainModelName(primary.model)} runs on ${client.local ? "this computer" : "that computer"}${plan.steps.some(step => step.role === "backup") ? ". A smaller model takes over when your other apps need the memory" : ""}.${strataError ? ` It uses Avatar llama.cpp, because Strata did not start (${strataError})` : ""}`);
     } catch (failure) {
       setAutoError(failure instanceof Error ? failure.message : String(failure));
       setAutoMessage("");
@@ -163,22 +178,36 @@ export function LocalEngineCards({ client, runtime, download, onSnapshot, onChan
     }
   }
 
-  return <ProviderGrid title={client.local ? "On this computer" : "On that computer"}
-    description="Private and free to use. Auto set up picks the best one for this computer and leaves memory for your other apps."
-    action={autoPlan ? <Button size="sm" disabled={!client.online || autoBusy} onClick={() => void runAutoSetup()}
-      aria-label={`Auto set up ${describeQwenAutoSetup(autoPlan)}`}>
-      {autoBusy ? "Setting up…" : "Auto set up"}
-    </Button> : null}
-    status={<>
-      {autoPlan && !autoBusy && !autoMessage ? <p role="note" className="text-xs text-muted-foreground">
-        Plan: {describeQwenAutoSetup(autoPlan)}
-        {autoPlan.steps.filter((step) => step.role === "backup").length
-          ? ` · ${autoPlan.steps.filter((step) => step.role === "backup").map((step) => step.label).join(", ")} when memory is tight`
-          : ""}
-      </p> : null}
-      {autoMessage ? <StatusText role="status">{autoMessage}</StatusText> : null}
-      {autoError ? <StatusText role="alert" tone="error">{autoError}</StatusText> : null}
-    </>}>
+  const here = client.local ? "this computer" : "that computer";
+  const setup = (label: string, variant: "default" | "ghost-muted") => autoPlan && client.online
+    ? <Button variant={variant} size={variant === "default" ? "default" : "sm"} className={variant === "default" ? undefined : "-ms-2.5"} disabled={autoBusy} onClick={() => void runAutoSetup()}>{label}</Button> : null;
+  const primary = chats?.local ?? autoPlan?.steps[0];
+  const state = primary && states[primary.engine];
+  // Without a saved choice, only an engine that is running shows that this computer is set up.
+  const isSetUp = state === "ready" || (Boolean(chats?.local) && (state === "starting" || state === "stopped"));
+  const model = primary ? plainModelName(primary.model) : undefined;
+  const statement = autoBusy ? <ProviderStatement title="Setting things up">{autoMessage}</ProviderStatement>
+    : autoError ? <ProviderStatement title="Setup didn’t finish" action={setup("Try again", "default")}><span role="alert">{autoError}</span></ProviderStatement>
+      : autoMessage ? <ProviderStatement title="All set" lit action={setup("Set up again", "ghost-muted")}>{autoMessage}</ProviderStatement>
+        : chats?.online ? <ProviderStatement title="Your AI is ready" lit>
+          {chats.online} answers your chats. Background work stays on {here}.
+        </ProviderStatement>
+          : !client.online ? <ProviderStatement title={client.local ? "Avatar is offline" : "That computer is offline"} />
+            : isSetUp ? <ProviderStatement lit={state === "ready"} action={setup("Set up again", "ghost-muted")}
+              title={state === "ready" ? "Your AI is ready" : state === "starting" ? "Your AI is starting" : "Your AI isn’t running"}>
+              {model} {state === "ready" ? "runs" : "is set up"} on {here}. It’s private and free{chats?.dynamic ? ", and makes room when your other apps need it" : ""}.
+            </ProviderStatement>
+              : !hardware || (primary && !state) ? <ProviderStatement title="One moment">Looking at what {here} can do.</ProviderStatement>
+                : autoPlan ? <ProviderStatement title="Let Avatar handle it" action={setup("Set it up for me", "default")}>
+                  {explainAutoSetup(autoPlan, hardware).quality} It’s private and free, and leaves room for your other apps.
+                </ProviderStatement>
+                  : <ProviderStatement title="Choose an online service">
+                    {client.local ? "This" : "That"} computer doesn’t have enough memory to run an AI well. Connect a service below instead.
+                  </ProviderStatement>;
+
+  return <EngineStates.Provider value={reportState}>
+    {statement}
+    <ProviderGrid title={client.local ? "On this computer" : "On that computer"} description="Private and free.">
     <StrataCard client={client} hardware={hardware} managed={strata} onManagedChanged={reloadStrata} onChanged={onChanged}
       recommendation={autoPlan?.steps[0]?.engine === "strata" ? autoPlan.recommendation : undefined} />
     <AvatarLlamaCard client={client} onChanged={onChanged} recommendation={recommendation}
@@ -188,7 +217,8 @@ export function LocalEngineCards({ client, runtime, download, onSnapshot, onChan
     <LlamacppCard client={client} onChanged={onChanged} onHost={setHost} recommendation={recommendation}
       apiRef={llamacppRef}>{llamacppAdvanced}</LlamacppCard>
     <CustomLocalEngines client={client} onChanged={onChanged} />
-  </ProviderGrid>;
+    </ProviderGrid>
+  </EngineStates.Provider>;
 }
 
 function OllamaCard({ client, runtime, download, onSnapshot, onChanged, recommendation }: {
@@ -362,7 +392,7 @@ function LlamacppCard({ client, onChanged, onHost, recommendation, apiRef, child
       : snapshot?.state === "needs-update" ? { label: "Update", async run() { track(await adapter.update()); await reload(); } }
         : undefined,
   };
-  return <EngineCard id="llamacpp" title="Hermes built-in" description="The model runner that comes with Hermes" snapshot={snapshot} actions={actions} providerFallback="Hermes catalog"
+  return <EngineCard id="llamacpp" title="Hermes built-in" label="Hermes" description="The model runner that comes with Hermes" snapshot={snapshot} actions={actions} providerFallback="Hermes catalog"
     recommendation={recommendation}
     disabled={!client.online} note={error || (!snapshot && client.online ? "Reading Hermes’ local models…" : undefined)}
     noteTone={error ? "error" : undefined}>
@@ -462,7 +492,7 @@ function StrataCard({ client, hardware, managed, onManagedChanged, onChanged, re
   const detail = (!status ? (client.online ? "Looking for Strata…" : undefined)
     : status.state === "not-installed"
       ? runs
-        ? "Avatar installs and runs Strata for you: download a model, or use Auto set up. It serves one model at a time, and Avatar llama.cpp stops while it runs."
+        ? "Avatar installs and runs Strata for you: download a model, or use Set it up for me. It serves one model at a time, and Avatar llama.cpp stops while it runs."
         : "Install and run Strata yourself on this device. Avatar detects it on 127.0.0.1:8080 (or a custom port below) and registers it across all Hermes profiles."
       : status.reason ?? (status.qualified
         ? `Qualified for concurrent multi-profile Hermes serving${runtimeDetails ? ` (${runtimeDetails})` : ""}. Select its model under Strata in Model configs or Profiles.`
@@ -647,7 +677,7 @@ function CustomLocalEngines({ client, onChanged }: {
         </div>
       </EngineCard>;
     })}
-    <ProviderCard id="add-engine" provider="custom" kind="local" name="Add your own" description="Use another AI app or server you already run">
+    <ProviderCard id="add-engine" provider="add-engine" kind="local" name="Add your own" description="Use another AI app or server you already run">
       <SettingsGroup>
         <div className="grid gap-3">
           <SelectControl label="App or server" value={preset} onChange={selectPreset} options={PRESET_OPTIONS} />
@@ -711,7 +741,7 @@ function AvatarLlamaCard({ client, onChanged, recommendation, defaultEngine, sto
   };
   const detail = (!status ? "Reading Avatar llama.cpp…"
       : `${defaultEngine ? "Default local engine on this computer" : "Runs the smaller backups and models you tune yourself; Strata stops while it runs"}. It serves one model at a time; loading another replaces it, and profiles on Avatar llama.cpp use the loaded one.`);
-  return <EngineCard id="avatar-llama" title="Avatar llama.cpp" description="Runs on almost any computer, tuned by Avatar" snapshot={snapshot} endpoint={status?.server.endpoint} actions={actions}
+  return <EngineCard id="avatar-llama" title="Avatar llama.cpp" label="llama.cpp" description="Runs on almost any computer, tuned by Avatar" snapshot={snapshot} endpoint={status?.server.endpoint} actions={actions}
     providerFallback="Avatar" recommendation={recommendation} recommendSettings defaultEngine={defaultEngine}
     disabled={!client.online} note={progress || status?.error || undefined} detail={detail} noteTone={!progress && status?.error ? "error" : undefined}>
     {recommendation && stockRecommendation ? <AvatarLlamaSettings
@@ -750,7 +780,7 @@ function AvatarLlamaSettings({ recommendation, stock, onChanged }: {
   return <div className="grid gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2" role="group" aria-label="Avatar llama.cpp launch settings">
     <p className="text-xs text-muted-foreground">
       Launch settings for this {stock.tierLabel}
-      {explicit ? " (your saved choice)" : " (recommended default)"}. Load and Auto set up use these for Avatar llama.cpp.
+      {explicit ? " (your saved choice)" : " (recommended default)"}. Load and automatic setup use these for Avatar llama.cpp.
     </p>
     <div className="flex min-w-0 flex-wrap items-end gap-2">
       <SelectControl size="sm" className="w-28" label="Context window" value={contextTokens} onChange={setContextTokens} options={CONTEXT_OPTIONS} />
@@ -778,9 +808,11 @@ const STATE_BADGES: Record<string, ProviderBadge> = {
 };
 
 /** An engine's card and page: the recommended and installed models first, everything else under Advanced. */
-function EngineCard({ id, title, description, snapshot, endpoint, actions, providerFallback, recommendation, recommendSettings, defaultEngine, disabled, note, detail, noteTone, availableLabel, link, children }: {
+function EngineCard({ id, title, label, description, snapshot, endpoint, actions, providerFallback, recommendation, recommendSettings, defaultEngine, disabled, note, detail, noteTone, availableLabel, link, children }: {
   id: string;
   title: string;
+  /** A shorter name for the tile. */
+  label?: string;
   /** One plain sentence for people who do not know the engine. */
   description: string;
   /** The device tier's default; marked on its family row and summarised above the models. */
@@ -805,6 +837,10 @@ function EngineCard({ id, title, description, snapshot, endpoint, actions, provi
   /** Settings under Advanced. */
   children?: ReactNode;
 }) {
+  const reportState = useContext(EngineStates);
+  // An engine that runs with no model in it cannot answer anyone.
+  const usable = snapshot && (snapshot.families.some(family => family.variants.some(variant => variant.status === "installed")) ? snapshot.state : "empty");
+  useEffect(() => reportState(id, usable), [reportState, id, usable]);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState("");
   async function run(key: string, operation: () => Promise<void>) {
@@ -830,7 +866,7 @@ function EngineCard({ id, title, description, snapshot, endpoint, actions, provi
     || family.variants.some(variant => ["installed", "downloading", "paused"].includes(variant.status) || jobs.has(variant.variantId)));
   shown.sort((left, right) => Number(right.familyId === recommendation?.familyId) - Number(left.familyId === recommendation?.familyId));
   const header = actions.header;
-  return <ProviderCard id={id} provider={id} kind="local" name={title} description={description} badge={state} isDefault={defaultEngine}
+  return <ProviderCard id={id} provider={id} kind="local" name={title} label={label} description={description} badge={state} isDefault={defaultEngine}
     action={<div className="flex shrink-0 items-center gap-2">
       {link ? <a className="text-sm font-medium text-foreground underline underline-offset-2" href={link.href} target="_blank" rel="noreferrer">{link.label}</a> : null}
       {header ? <Button size="sm" variant="outline" disabled={disabled || Boolean(busy) || Boolean(installing)}
@@ -843,7 +879,7 @@ function EngineCard({ id, title, description, snapshot, endpoint, actions, provi
       {snapshot?.reason ? <StatusText>{snapshot.reason}</StatusText> : null}
       {error ? <StatusText role="alert" tone="error">{error}</StatusText> : null}
       {shown.length ? <ul className="divide-y divide-border" aria-label={`Your ${title} models`}>{rows(shown, true)}</ul>
-        : snapshot ? <StatusText>No model installed here yet. Auto set up picks one for you, or choose one under Advanced.</StatusText> : null}
+        : snapshot ? <StatusText>No model installed here yet. “Set it up for me” picks one, or choose one under Advanced.</StatusText> : null}
     </SettingsGroup>
     <Disclosure title="Advanced" keepMounted={false}>
       <SettingsGroup role="group" aria-label={`${title} advanced settings`}>

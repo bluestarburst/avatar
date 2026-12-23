@@ -10,18 +10,20 @@ import { forgetRoutes } from "./routeState.js";
 import type { SharedProviderKeys } from "./sharedCloudProviders.js";
 
 /** Plain descriptions and where to get a key, in display order. A service missing here still gets a card. */
-const SERVICES: Record<string, { description: string; keyUrl?: string }> = {
-  "openai-codex": { description: "Use your ChatGPT plan by signing in" },
-  anthropic: { description: "Claude models, paid by use", keyUrl: "https://platform.claude.com/settings/keys" },
-  "openai-api": { description: "GPT models, paid by use", keyUrl: "https://platform.openai.com/api-keys" },
-  gemini: { description: "Google's models, with a free allowance", keyUrl: "https://aistudio.google.com/apikey" },
-  openrouter: { description: "Models from many companies with one key", keyUrl: "https://openrouter.ai/settings/keys" },
-  xai: { description: "Grok models, paid by use", keyUrl: "https://console.x.ai" },
-  deepseek: { description: "Low-cost DeepSeek models", keyUrl: "https://platform.deepseek.com/api_keys" },
-  nous: { description: "Nous Research's service; sign in to use it" },
-  nvidia: { description: "Open models hosted by NVIDIA", keyUrl: "https://build.nvidia.com/settings/api-keys" },
-  cloudflare: { description: "Open models on your Cloudflare account", keyUrl: "https://dash.cloudflare.com/profile/api-tokens" },
+const SERVICES: Record<string, { label: string; description: string; keyUrl?: string }> = {
+  "openai-codex": { label: "ChatGPT", description: "Use your ChatGPT plan by signing in" },
+  anthropic: { label: "Anthropic", description: "Claude models, paid by use", keyUrl: "https://platform.claude.com/settings/keys" },
+  "openai-api": { label: "OpenAI", description: "GPT models, paid by use", keyUrl: "https://platform.openai.com/api-keys" },
+  gemini: { label: "Gemini", description: "Google's models, with a free allowance", keyUrl: "https://aistudio.google.com/apikey" },
+  openrouter: { label: "OpenRouter", description: "Models from many companies with one key", keyUrl: "https://openrouter.ai/settings/keys" },
+  xai: { label: "xAI", description: "Grok models, paid by use", keyUrl: "https://console.x.ai" },
+  deepseek: { label: "DeepSeek", description: "Low-cost DeepSeek models", keyUrl: "https://platform.deepseek.com/api_keys" },
+  nous: { label: "Nous", description: "Nous Research's service; sign in to use it" },
+  nvidia: { label: "NVIDIA", description: "Open models hosted by NVIDIA", keyUrl: "https://build.nvidia.com/settings/api-keys" },
+  cloudflare: { label: "Cloudflare", description: "Open models on your Cloudflare account", keyUrl: "https://dash.cloudflare.com/profile/api-tokens" },
 };
+/** What people call the service, for a sentence. */
+export const serviceLabel = (id: string) => SERVICES[id]?.label ?? "An online service";
 const ORDER = Object.keys(SERVICES);
 const rank = (id: string) => (ORDER.indexOf(id) + 1) || ORDER.length + 1;
 
@@ -134,18 +136,18 @@ export function OnlineProviders({ manageModels, sharedKeys, replica, replicaChan
   const recovery = status && primaryProviderRecovery(status);
   const broken = recovery && services.some(item => item.id === recovery.connectionId) ? recovery : undefined;
   const connected = (item: HermesConnection) => item.configured || item.health === "signed_in";
-  return <ProviderGrid title="Online services" description="Stronger models that run on a company's computers. Your messages are sent to them, and most charge for use."
+  return <ProviderGrid title="Online services" loading={status || message ? 0 : ORDER.length}
+    description="Stronger models. Your messages go to the service, and most charge for use."
     status={<>
       {broken ? <Notice variant="error" title={providerRecoveryMessage(broken)}
         action={<Button size="sm" onClick={() => setOpen(broken.connectionId)}>Fix it</Button>} /> : null}
       {message && !message.id ? <StatusText role={message.error ? "alert" : "status"} tone={message.error ? "error" : undefined}>{message.text}</StatusText> : null}
-      {!status && !message ? <StatusText role="status">Looking up online services…</StatusText> : null}
     </>}>
     {services.map(item => {
       const service = SERVICES[item.id];
       const own = message?.id === item.id ? message : undefined;
       const signing = oauth?.connectionId === item.id ? oauth : undefined;
-      return <ProviderCard key={item.id} id={item.id} provider={item.provider} kind="cloud" name={item.name}
+      return <ProviderCard key={item.id} id={item.id} provider={item.provider} kind="cloud" name={item.name} label={service?.label}
         description={service?.description ?? "Connected through Hermes"}
         badge={signing ? { label: "Waiting for sign-in", variant: "info" }
           : connected(item) ? { label: "Connected", variant: "success" }

@@ -5003,8 +5003,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
             initialSection={settingsSection?.id}
             approvals={<AgentApprovalSettings harness={harnessRef.current!} />}
             onClose={returnToDesktopChat}
-            providers={<ProviderPages>
-              <SettingsDeviceSelector devices={settingsDevices} value={selectedSettingsDevice.id} onChange={setSettingsDeviceId} />
+            providers={<ProviderPages aside={<SettingsDeviceSelector plain devices={settingsDevices} value={selectedSettingsDevice.id} onChange={setSettingsDeviceId} />}>
               <ProvidersSettings key={`${selectedRuntimeClient.deviceId}:${selectedRuntimeClient.online}`}
                 client={selectedRuntimeClient} replica={historyReplication?.store} sharedKeys={sharedProviderKeys}
                 replicaChanged={async () => {
