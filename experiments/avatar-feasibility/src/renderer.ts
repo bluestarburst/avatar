@@ -22,7 +22,7 @@ import { createMotionLayer, builtinMotion, createTravel, driveMotion, looseMotio
 import { createDrive, createDriveMarks, driveAct, TOUCH_INSET, type DriveStep, type Errand } from './driveStage.js';
 import { AIR_FLOURISHES, activityMotion, airborne, createFlourishes, normalizeMotion } from './motionScript.mjs';
 import { personality, moodWeight } from "./personality.js";
-import { approach, autonomousScaleTarget, autonomyEnergy, classifyTouch, createMouth, createSpeechTrack, finishedRun, VISEMES, createBlinker, createExpressionMixer, createIdleTracker, createLookAround, createPanelInertia, createSaccades, EXPRESSIONS } from './liveliness.mjs';
+import { adoptSurprise, approach, autonomousScaleTarget, autonomyEnergy, classifyTouch, createMouth, createSpeechTrack, finishedRun, VISEMES, createBlinker, createExpressionMixer, createIdleTracker, createLookAround, createPanelInertia, createSaccades, EXPRESSIONS } from './liveliness.mjs';
 
 export type AvatarPhase = 'idle' | 'thinking' | 'working' | 'approval' | 'error';
 export interface LocomotionState { kind:'ready'|'float'|'dash'|'hover'|'stand'|'fall'|'thrown'; facing:number; progress:number; duration:number }
@@ -1192,6 +1192,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const gltf = await loader.parseAsync(bytes, '');
       const next = gltf.userData.vrm as VRM | undefined;
       if (!next) { VRMUtils.deepDispose(gltf.scene); throw new Error('This file contains no supported VRM avatar.'); }
+      adoptSurprise(next.expressionManager);
       // Damaged drawings never block a usable model.
       const nextLook = await createDrawnLook(gltf,next).catch(()=>null);
       if (!fence.accepts(token)) { nextLook?.dispose(); VRMUtils.deepDispose(next.scene); return false; }

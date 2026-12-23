@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { seededRandom, createBlinker, createSaccades, createExpressionMixer, classifyTouch, createIdleTracker, autonomousScaleTarget, createPanelInertia, createLookAround, autonomyEnergy, finishedRun, createMouth, createSpeechTrack, VISEMES } from '../src/liveliness.mjs';
+import { VRMExpression, VRMExpressionManager } from '@pixiv/three-vrm';
+import { adoptSurprise, seededRandom, createBlinker, createSaccades, createExpressionMixer, classifyTouch, createIdleTracker, autonomousScaleTarget, createPanelInertia, createLookAround, autonomyEnergy, finishedRun, createMouth, createSpeechTrack, VISEMES } from '../src/liveliness.mjs';
 
 const run=(seconds,step,fn)=>{for(let t=0;t<=seconds;t+=step)fn(t);};
 
@@ -138,4 +139,19 @@ test('the speech track plays envelopes on its own clock, follows live levels, an
 test('speaking keeps her put and leans her in', () => {
   assert.equal(autonomyEnergy('idle',{speaking:true}),0);
   assert.ok(autonomousScaleTarget('idle',{speaking:true})>autonomousScaleTarget('idle'));
+});
+
+test('a VRM 0 custom Surprised face answers to surprised, and a real preset is kept', () => {
+  const manager=new VRMExpressionManager(),custom=new VRMExpression('Surprised');
+  manager.registerExpression(custom);adoptSurprise(manager);
+  manager.setValue('surprised',.7);
+  assert.equal(custom.weight,.7);
+  assert.equal(manager.expressions.length,1);
+
+  const modern=new VRMExpressionManager(),preset=new VRMExpression('surprised');
+  modern.registerExpression(preset);modern.registerExpression(new VRMExpression('Surprised'));adoptSurprise(modern);
+  assert.equal(modern.getExpression('surprised'),preset);
+
+  const plain=new VRMExpressionManager();adoptSurprise(plain);adoptSurprise(undefined);
+  assert.equal(plain.getExpression('surprised'),null);
 });
