@@ -113,6 +113,11 @@ test('invalid fields identify the broken channel before playback', () => {
   assert.throws(() => normalizeMotion({ ...base, props: [{ kind: 'constructor' }] }), /props\[0\].kind/);
 });
 
+test('scripts name whole anime faces, and only one-sided ones go below zero', () => {
+  const { keys } = normalizeMotion({ name: 'faces', duration: 1, keys: [{ t: 0, face: { wink: -3, love: -1, star: 2 } }] });
+  assert.deepEqual(keys[0].face, { wink: -1, love: 0, star: 1 });
+});
+
 test('elbow poles blend continuously and yaw takes the short arc', () => {
   const keys = [170, -170].map((yaw, t) => ({
     t, root: { yaw }, bones: { hips: [0, yaw, 0] },

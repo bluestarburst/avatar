@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import type { VRM } from '@pixiv/three-vrm';
 import { createFaceDirector, type DrawnFaceState } from './drawnFace.js';
+import { createLookLayers, glsl, hidden, inkUniforms, inkVertex, isOutline, strip, vec, type LookMesh } from './lookLayers.js';
 
 /** Optional drawings carried inside a VRM as a glTF extension. Nothing is generated at runtime. */
 export const DRAWN_LOOK_EXTENSION = 'AVATAR_drawn_look';
@@ -23,11 +24,6 @@ interface DrawnPack {
   geometry: Array<{ position: number; hair?: number; depth?: number }>;
 }
 const VIEWS = 7;
-
-const glsl = (value: number) => value.toFixed(5);
-const vec = (value: RGB) => `vec3(${value.map(glsl).join(',')})`;
-const isOutline = (material: THREE.Material) => /outline/i.test(material.name) || Boolean((material as { isOutline?: boolean }).isOutline);
-const hidden = () => new THREE.MeshBasicMaterial({ visible: false });
 
 /** Fragment helper shared by the face and the eye layer over the fringe. */
 function faceSource(face: DrawnPack['face']) {
@@ -86,10 +82,11 @@ export async function createDrawnLook(gltf: GLTF, vrm: VRM): Promise<DrawnLook |
   ]);
   const drawings = Object.fromEntries(names.map((name, index) => [name, faceTextures[index]]));
 
+  const lines = inkUniforms();
   const uniforms: Record<string, THREE.IUniform> = {
     faceA: { value: drawings.neutral }, faceB: { value: drawings.neutral }, mouthA: { value: drawings.neutral }, mouthB: { value: drawings.neutral },
     faceBlink: { value: drawings.blink }, faceMix: { value: 0 }, mouthMix: { value: 0 }, mouthOn: { value: 0 }, blinkOn: { value: 0 },
-    faceGaze: { value: new THREE.Vector2() }, eyesOverHair: { value: .85 }, inkViewport: { value: new THREE.Vector2(1, 1) }, inkPixels: { value: 1 },
+    faceGaze: { value: new THREE.Vector2() }, eyesOverHair: { value: .85 }, ...lines,
   };
   hairTextures.forEach((value, index) => { uniforms[`hairView${index}`] = { value }; });
 
@@ -97,7 +94,6 @@ export async function createDrawnLook(gltf: GLTF, vrm: VRM): Promise<DrawnLook |
   const rest = `vec3 p=(restPosition-${vec(origin)})/${glsl(extent)};`;
   const faceUV = `vec2((p.x-${glsl(face.window.x)})/${glsl(face.window.size)},1.-(p.y-${glsl(face.window.y)})/${glsl(face.window.size)})`;
   const inWindow = `(p.z<${glsl(face.maxZ)}||p.y<${glsl(face.minY)})`;
-  const strip = (source: string) => source.replace('#include <opaque_fragment>', '').replace('#include <tonemapping_fragment>', '').replace('#include <premultiplied_alpha_fragment>', '');
   const attributesGLSL = 'attribute float drawnDepth;varying vec3 restPosition;';
   const place = '#include <begin_vertex>\nrestPosition=position;transformed.z+=drawnDepth;';
   const settings = (name: string) => pack.materials[name.replace(/ \(Instance\).*$/, '')];
@@ -158,16 +154,7 @@ vec3 c;if(o.a<1e-20){vec3 b=${original};c=min(b.r,min(b.g,b.b))>.55?vec3(.90,.89
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>\n${attributesGLSL}uniform vec2 inkViewport;uniform float inkPixels;`)
         .replace('#include <begin_vertex>', place)
-        .replace('#include <project_vertex>', `#include <project_vertex>
-#ifdef USE_SKINNING
-vec3 inkNormal=normalize(transformedNormal);
-#else
-vec3 inkNormal=normalize(normalMatrix*normal);
-#endif
-#ifdef FLIP_SIDED
-inkNormal=-inkNormal;
-#endif
-{vec4 far=projectionMatrix*(mvPosition+vec4(inkNormal*.0011*length(modelViewMatrix[0].xyz),0.));vec2 d=(far.xy/far.w-gl_Position.xy/gl_Position.w)*inkViewport*.5;float s=length(d);if(s>1e-5)gl_Position.xy+=d/s*max(s,inkPixels)*2./inkViewport*gl_Position.w;}`);
+        .replace('#include <project_vertex>', inkVertex(.0011));
       shader.fragmentShader = strip(shader.fragmentShader).replace('#include <colorspace_fragment>', `gl_FragColor=vec4(${vec(style.ink!)},1.);`);
     });
   }
@@ -200,21 +187,14 @@ inkNormal=-inkNormal;
     });
   }
 
-  type Skinned = THREE.Mesh | THREE.SkinnedMesh;
-  const entries: Array<{ mesh: Skinned; model: THREE.Material | THREE.Material[]; drawn: THREE.Material | THREE.Material[]; layers: Skinned[] }> = [];
-  const meshes: Skinned[] = [];
-  vrm.scene.traverse((node) => { if ((node as THREE.Mesh).isMesh) meshes.push(node as Skinned); });
-  const seen = new Map<THREE.Material, Map<string, THREE.Material>>();
-  const convert = (value: THREE.Material | THREE.Material[], kind: string, make: (source: THREE.MeshBasicMaterial) => THREE.Material) => {
-    const one = (source: THREE.Material) => {
-      const cache = seen.get(source) ?? new Map<string, THREE.Material>();
-      seen.set(source, cache);
-      if (!cache.has(kind)) cache.set(kind, make(source as THREE.MeshBasicMaterial));
-      return cache.get(kind)!;
-    };
-    return Array.isArray(value) ? value.map(one) : one(value);
+  // One material per source, however many parts of the model share it.
+  const once = (make: (source: THREE.MeshBasicMaterial) => THREE.Material) => {
+    const cache = new Map<THREE.Material, THREE.Material>();
+    return (source: THREE.MeshBasicMaterial) => { if (!cache.has(source)) cache.set(source, make(source)); return cache.get(source)!; };
   };
-  for (const mesh of meshes) {
+  vrm.scene.traverse((node) => {
+    const mesh = node as LookMesh;
+    if (!mesh.isMesh) return;
     const link = parser.associations.get(mesh) as { meshes?: number; primitives?: number } | undefined;
     const position = link?.meshes === undefined ? undefined : parser.json.meshes[link.meshes].primitives[link.primitives ?? 0].attributes.POSITION as number;
     const extra = attributes.find((entry) => entry.position === position);
@@ -225,47 +205,21 @@ inkNormal=-inkNormal;
       const buffer = new THREE.InterleavedBuffer(extra.hair, 24);
       ['hairA', 'hairB', 'hairC', 'hairD', 'hairE', 'hairF'].forEach((name, index) => mesh.geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(buffer, 4, index * 4, true)));
     }
-    const model = mesh.material;
-    const layer = (kind: string, order: number, make: (source: THREE.MeshBasicMaterial) => THREE.Material) => {
-      const materials = convert(model, kind, make);
-      if ([materials].flat().every((entry) => !entry.visible)) return [];
-      const skinned = mesh as THREE.SkinnedMesh;
-      const copy = skinned.isSkinnedMesh ? new THREE.SkinnedMesh(mesh.geometry, materials) : new THREE.Mesh(mesh.geometry, materials);
-      if (skinned.isSkinnedMesh) (copy as THREE.SkinnedMesh).bind(skinned.skeleton, skinned.bindMatrix);
-      copy.name = `${mesh.name}-${kind}`; copy.renderOrder = order; copy.frustumCulled = false;
-      copy.position.copy(mesh.position); copy.quaternion.copy(mesh.quaternion); copy.scale.copy(mesh.scale);
-      // Another surface may draw this scene at its own size, so measure per draw.
-      if (kind === 'ink') copy.onBeforeRender = (renderer) => {
-        const target = renderer.getCurrentViewport(viewport);
-        uniforms.inkViewport.value.set(target.z, target.w);
-        uniforms.inkPixels.value = Math.min(1.5, .62 * renderer.getPixelRatio());
-      };
-      copy.visible = false;
-      return [copy as Skinned];
-    };
-    const layers = [...layer('ink', 0, ink), ...layer('fringe', 1, fringeShadow), ...layer('eyes', 2, eyesOverFringe)];
-    entries.push({ mesh, model, drawn: convert(model, 'painted', painted), layers });
-  }
-  for (const { mesh, layers } of entries) for (const copy of layers) mesh.parent!.add(copy);
+  });
+  const layers = createLookLayers(vrm, once(painted), [
+    { kind: 'ink', order: 0, make: once(ink) }, { kind: 'fringe', order: 1, make: once(fringeShadow) }, { kind: 'eyes', order: 2, make: once(eyesOverFringe) },
+  ], lines);
 
-  const viewport = new THREE.Vector4();
   const director = createFaceDirector(names);
   // The iris moves inside the drawing, so the modelled eyeballs stay still.
   const eyeballs = (['leftEye', 'rightEye'] as const).flatMap((name) => {
     const node = vrm.humanoid.getRawBoneNode(name);
     return node ? [{ node, rest: node.quaternion.clone() }] : [];
   });
-  let enabled = false;
-  const look: DrawnLook = {
-    get enabled() { return enabled; },
-    get materials() { return [...seen.values()].flatMap((cache) => [...cache.values()]); },
-    setEnabled(value) {
-      enabled = value;
-      for (const entry of entries) {
-        entry.mesh.material = value ? entry.drawn : entry.model;
-        for (const copy of entry.layers) copy.visible = value;
-      }
-    },
+  return {
+    get enabled() { return layers.enabled; },
+    get materials() { return layers.materials; },
+    setEnabled: layers.setEnabled,
     react: (kind, elapsed) => director.react(kind, elapsed),
     update(elapsed, state) {
       const values: Record<string, number> = {};
@@ -278,19 +232,13 @@ inkNormal=-inkNormal;
       return frame.face;
     },
     settle() {
-      if (!enabled) return;
+      if (!layers.enabled) return;
       for (const { node, rest } of eyeballs) node.quaternion.copy(rest);
-      for (const { mesh, layers } of entries) if (mesh.morphTargetInfluences) {
-        mesh.morphTargetInfluences.fill(0);
-        for (const copy of layers) copy.morphTargetInfluences?.fill(0);
-      }
+      for (const mesh of layers.meshes) mesh.morphTargetInfluences?.fill(0);
     },
     dispose() {
-      look.setEnabled(false);
-      for (const { layers } of entries) for (const copy of layers) copy.removeFromParent();
-      for (const cache of seen.values()) for (const value of cache.values()) value.dispose();
+      layers.dispose();
       for (const value of textures) { (value.image as ImageBitmap | null)?.close?.(); value.dispose(); }
     },
   };
-  return look;
 }

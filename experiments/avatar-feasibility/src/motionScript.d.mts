@@ -30,6 +30,7 @@ export const HAND_ANCHORS: string[];
 export const HAND_SHAPES: Record<HandShape, number[]>;
 export const PROP_KINDS: string[];
 export const FACE_NAMES: string[];
+export const FACES: readonly string[];
 export const EASES: string[];
 export function normalizeMotion(input: unknown): Motion;
 export function ease(kind: string, f: number): number;

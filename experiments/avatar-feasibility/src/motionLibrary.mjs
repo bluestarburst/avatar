@@ -20,6 +20,15 @@ const wave=(x,tilt)=>({right:hand('shoulder',[x,.059,.088],'open',[tilt,1,.1],'f
 const release={left:null,right:null};
 /** Parts that move to their own time are written apart and put in order here. */
 const timed=keys=>keys.sort((a,b)=>a.t-b.t);
+/** Anime faces held for part of a motion: name, from, to, how strongly. */
+const FELT={
+  wave:[['wink',.46,.76,1]],shrug:[['deadpan',.2,.78,1]],present:[['smug',.26,.8,1]],phone:[['smile',.48,.7,1]],
+  story:[['gasp',.16,.27,.9],['star',.32,.42,.9],['smug',.72,.88,.9]],investigate:[['deadpan',.5,.74,.7]],
+  wiggle:[['love',.14,.86,1]],cheer:[['star',.3,.74,1]],peer:[['star',.3,.58,.8],['smug',.64,.9,-1]],swoop:[['wink',.4,.6,-1]],
+  'drive-oops':[['gasp',.16,.46,1],['shy',.6,.88,.8]],
+};
+const felt=motion=>FELT[motion.name]?{...motion,keys:timed([...motion.keys,...FELT[motion.name].flatMap(([face,from,to,by])=>
+  [[from,0],[from+.02,by],[to,by],[to+.02,0]].map(([t,value])=>({t,face:{[face]:value}})))])}:motion;
 // Legs in the air: each side as [thigh, knee], thigh up and knee back in degrees.
 const legs=(left,right,feet=25)=>({
   leftUpperLeg:[-left[0],0,0],leftLowerLeg:[left[1],0,0],leftFoot:[feet,0,0],
@@ -37,7 +46,7 @@ const cupped=()=>both('chin',[.04,-.05,.022],'relaxed',[-.15,1,.1],'back');
 const embrace=()=>({left:hand('chest',[-.035,.012,.0],'relaxed',[-1,.35,-.45],'back'),right:hand('chest',[-.03,-.04,.012],'relaxed',[-1,.3,-.45],'back')});
 const curl=()=>both('front',[.07,-.12,-.06],'fist',[-.3,-.2,.6],'in');
 
-export const MOTION_LIBRARY=[
+const MOTIONS=[
   {name:'think',label:'Thinking',duration:7.2,loop:true,stance:'any',gaze:'own',keys:[
     {t:0,hands:{right:ponder(-.057),left:hand('chest',[-.042,-.069,.006],'relaxed',[-1,.22,.1],'up')},bones:{head:[6,-8,6],spine:[4,0,2]},face:{relaxed:.18}},
     {t:.18,bones:{head:[8,-12,7]}},
@@ -429,7 +438,7 @@ const scroll=(name,from,to)=>({name,duration:2.2,gaze:'own',keys:[go,...poised(a
   {t:.54,hands:{left:at([.03,to,.02],'open')},root:{...lean,pitch:12}},
   {t:.65,hands:{left:at([.05,from,.09],'open')},root:{...lean,pitch:9}},
   {t:.79,hands:{left:at([.03,to,.02],'open')},root:{...lean,pitch:12}},rest]});
-export const DRIVE_LIBRARY=[
+const DRIVES=[
   {name:'drive-look',duration:3,gaze:'own',keys:[go,
     {t:.3,root:{y:.02,z:.3,yaw:24,pitch:15,roll:-9},hands:{left:hand('forehead',[.03,.0,.03],'open',[-1,.1,.25],'down'),right:hand('back',[0,.02,0],'relaxed')},bones:{...legs([-4,20],[-8,58],42),spine:[4,8,0],head:[2,16,-6]},face:{surprised:.3,happy:.15}},
     {t:.48,bones:{head:[-6,22,-8]}},
@@ -466,4 +475,5 @@ export const DRIVE_LIBRARY=[
     {t:.94,bones:legs([52,84],[74,40])}]},
 ];
 
+export const MOTION_LIBRARY=MOTIONS.map(felt),DRIVE_LIBRARY=DRIVES.map(felt);
 export const BUILTIN_MOTION_NAMES=MOTION_LIBRARY.map(motion=>motion.name);

@@ -50,6 +50,23 @@ test('speech moves only the mouth, over any mood, and closes afterwards', () => 
   assert.equal(settle(face, 4, { phase: 'thinking' }).mouthOn, 0);
 });
 
+test('a motion can ask for a face, its strength and its side, but sleep and being picked up win', () => {
+  const face = createFaceDirector([...ALL, 'wink']);
+  const asked = { smug: -.9, star: .3 };
+  const smug = settle(face, 0, { asked, phase: 'error' });
+  assert.deepEqual([smug.face, smug.strength], ['smug', -.9]);
+  assert.equal(settle(face, 2, { asked, dragging: true }).face, 'gasp');
+  assert.equal(settle(face, 4, { asked, sleeping: true }).face, 'blink');
+  assert.equal(settle(face, 6, { asked: { wink: 1 } }).face, 'wink');
+  assert.equal(settle(face, 8, { asked: { wink: .1 } }).face, 'neutral');
+});
+
+test('a face without a drawing shows its nearest one', () => {
+  const face = createFaceDirector(ALL);
+  assert.equal(settle(face, 0, { asked: { wink: 1 } }).face, 'smug');
+  assert.equal(settle(face, 2, { asked: { smile: 1 } }).face, 'laugh');
+});
+
 test('blinks skip drawings whose eyes are already closed, and gaze stays inside the eye', () => {
   const face = createFaceDirector(ALL);
   assert.equal(settle(face, 0, { values: { blink: 1 } }).blink, 1);

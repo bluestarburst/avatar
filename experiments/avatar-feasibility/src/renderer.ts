@@ -16,11 +16,13 @@ import { createAvatarScalePreference } from './chatState.mjs';
 import { createAttachedGesture } from './attachedGesture.js';
 import {createHairSurfaceOcclusion,type SupportSurface} from './hairSurfaceOcclusion.js';
 import {createDrawnLook,type DrawnLook} from './drawnLook.js';
+import {createAnimeLook,type AnimeLook} from './animeLook.js';
+import {createFaceRig,type FaceRig} from './faceRig.js';
 import { createAttachedWaveRig } from './attachedWave.js';
 import { createPointingRig } from './pointingPose.js';
 import { createMotionLayer, builtinMotion, createTravel, driveMotion, looseMotion, travelMotion, type MotionLayer, type MotionScript } from './motionLayer.js';
 import { createDrive, createDriveMarks, driveAct, TOUCH_INSET, type DriveStep, type Errand } from './driveStage.js';
-import { AIR_FLOURISHES, activityMotion, airborne, createFlourishes, normalizeMotion } from './motionScript.mjs';
+import { AIR_FLOURISHES, FACES, activityMotion, airborne, createFlourishes, normalizeMotion } from './motionScript.mjs';
 import { personality, moodWeight } from "./personality.js";
 import { adoptSurprise, approach, autonomousScaleTarget, autonomyEnergy, classifyTouch, createMouth, createSpeechTrack, finishedRun, VISEMES, createBlinker, createExpressionMixer, createIdleTracker, createLookAround, createPanelInertia, createSaccades, EXPRESSIONS } from './liveliness.mjs';
 
@@ -73,9 +75,9 @@ export interface AvatarRenderer {
   observeGeometry?(listener:()=>void):()=>void;
   geometry?():{placement:number;supportReady:boolean;headReady?:boolean;seatX:number;seatY:number;feetY:number;standX?:number;standY?:number;autonomy?:number;goalX?:number;goalY?:number;standFor?:number;lift?:number;errand?:boolean;aloft?:boolean;hit:{x:number;y:number;width:number;height:number};head?:{x:number;y:number;width:number;height:number}}|undefined;
   loadModel(file: File): Promise<boolean>;
-  /** Drawn anime look or the plain model. Applies in place, mid-motion; a model without drawings stays plain. */
+  /** Anime look or the model's own materials. Applies in place, mid-motion. The look is the model's own drawings when it carries them, else shading made from its textures. */
   setAppearance?(value:'drawn'|'model'):void;
-  /** What shows now, or undefined when the model carries no drawings. */
+  /** What shows now, or undefined when the model has no other look. */
   appearance?():'drawn'|'model'|undefined;
   dispose(): void;
 }
@@ -103,15 +105,16 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   let disposed = false;
   let supportSurface:SupportSurface|null=null,hairOcclusion:ReturnType<typeof createHairSurfaceOcclusion>|undefined;
   const bufferSize=new THREE.Vector2();
-  let drawn:DrawnLook|null=null,appearance:'drawn'|'model'='drawn';
+  let drawn:DrawnLook|null=null,anime:AnimeLook|null=null,faces:FaceRig|undefined,appearance:'drawn'|'model'='drawn';
   try{if(window.localStorage.getItem('assistant.avatar.appearance.v1')==='model')appearance='model';}catch{/* Storage can be unavailable. */}
-  const pixelRatio=()=>drawn?.enabled?Math.min(2,Math.max(1,Math.sqrt(8300000/Math.max(1,host.clientWidth*host.clientHeight)))):Math.min(window.devicePixelRatio,2);
+  const pixelRatio=()=>drawn?.enabled||anime?.enabled?Math.min(2,Math.max(1,Math.sqrt(8300000/Math.max(1,host.clientWidth*host.clientHeight)))):Math.min(window.devicePixelRatio,2);
   const showAppearance=()=>{
-    drawn?.setEnabled(appearance==='drawn');
+    (drawn??anime)?.setEnabled(appearance==='drawn');
     // Drawn lines are thinner than a pixel at desktop size: draw at twice the size and let the page smooth them.
     renderer.setPixelRatio(pixelRatio());
-    host.dataset.appearance=drawn?.enabled?'drawn':'model';host.dataset.drawnLook=String(Boolean(drawn));};
-  const feel=(kind:Parameters<typeof mood.react>[0])=>{mood.react(kind,elapsed);drawn?.react(kind,elapsed);};
+    host.dataset.appearance=(drawn??anime)?.enabled?'drawn':'model';host.dataset.drawnLook=String(Boolean(drawn));};
+  let askedFaces:Record<string,number>={};
+  const feel=(kind:Parameters<typeof mood.react>[0])=>{mood.react(kind,elapsed);drawn?.react(kind,elapsed);faces?.react(kind,elapsed);};
   const geometryListeners=new Set<()=>void>();
   let headSettlesAt=0,headTransition=false;
   const headChanged=()=>{headSettlesAt=elapsed+.4;headTransition=true;};
@@ -660,9 +663,13 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       if(gesture)host.dataset.pointingDetails=JSON.stringify({side:gesture.side,weight:gesture.weight});
       updateGaze(delta);
       if(springResetPending){vrm.scene.updateWorldMatrix(true,true);vrm.humanoid.update();vrm.springBoneManager?.reset();springResetPending=false;}
-      if(drawn?.enabled)host.dataset.face=drawn.update(elapsed,{phase,sleeping:idleTracker.sleeping,dragging,speaking:speech.speaking(performance.now()/1000),scene:sceneAction,yaw:vrm.lookAt?.yaw??0,pitch:vrm.lookAt?.pitch??0});
+      const facing={phase,asked:askedFaces,sleeping:idleTracker.sleeping,dragging,speaking:speech.speaking(performance.now()/1000),scene:sceneAction,yaw:vrm.lookAt?.yaw??0,pitch:vrm.lookAt?.pitch??0};
+      const mixing=drawn?.enabled?undefined:faces;
+      if(drawn?.enabled)host.dataset.face=drawn.update(elapsed,facing);
+      else if(mixing)host.dataset.face=mixing.update(elapsed,delta,facing);
       vrm.update(delta);
-      drawn?.settle();
+      drawn?.settle();mixing?.settle();
+      anime?.face(mixing?.blush??0,mixing?.open??1,mixing?.parted??0);
       host.dataset.legAngle=String(vrm.humanoid.getNormalizedBoneNode('leftUpperLeg')?.quaternion.x??0);
     }
     const canvasBounds=renderer.domElement.getBoundingClientRect();
@@ -902,6 +909,8 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     applyLens(result.lens);
     if(result.lens&&motionLayer.source!=='drive')keepHeadInView(result.lens);
     if(result.weight>0&&vrm.expressionManager)for(const [name,value] of Object.entries(result.face)){const current=vrm.expressionManager.getValue(name)??0;vrm.expressionManager.setValue(name,current+(value-current)*result.weight);}
+    askedFaces={};
+    for(const name of FACES)if(result.face[name])askedFaces[name]=result.face[name]*result.weight;
     host.dataset.motion=motionLayer.name??'none';
     marks.update(work,errandHere(),elapsed,phase==='approval'&&work.step?.stage==='aim',locomotion?.facing??1,locomotion?.kind==='hover');
     }
@@ -1174,7 +1183,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       appearance=value;showAppearance();
       try{window.localStorage.setItem('assistant.avatar.appearance.v1',value);}catch{/* The choice still holds for this session. */}
     },
-    appearance:()=>drawn?appearance:undefined,
+    appearance:()=>drawn||anime?appearance:undefined,
     async loadModel(file) {
       validateModelSize(file.size);
       if (!file.name.toLowerCase().endsWith('.vrm')) throw new Error('Choose a .vrm model.');
@@ -1205,10 +1214,14 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
         throw new Error('This model has invalid geometry bounds.');
       }
       pointing?.reset();pointingTarget=null;
-      drawn?.dispose();drawn=null;
+      drawn?.dispose();drawn=null;anime?.dispose();anime=null;faces=undefined;
       if (vrm) { motionLayer?.dispose();motionLayer=undefined; if(modelPivot)scene.remove(modelPivot);else scene.remove(vrm.scene); VRMUtils.deepDispose(vrm.scene); }
       attachedGesture?.dispose();mixer?.stopAllAction();if(vrm)mixer?.uncacheRoot(vrm.scene);
-      hairOcclusion=createHairSurfaceOcclusion(next,nextLook?.materials);drawn=nextLook;showAppearance();
+      // An odd model keeps its own materials or its standard expressions rather than failing to load.
+      if(!nextLook)try{anime=createAnimeLook(next,size.y);}catch{anime=null;}
+      try{faces=createFaceRig(next);}catch{faces=undefined;}
+      host.dataset.faceRig=faces?.kind??'none';
+      hairOcclusion=createHairSurfaceOcclusion(next,(nextLook??anime)?.materials);drawn=nextLook;showAppearance();
       vrm = next;stableSupport=undefined;captureSupportAt=elapsed;poseAlternate=false;poseSwitchAt=Infinity;actions.clear();active=undefined;mixer=new THREE.AnimationMixer(next.scene);
       pointing=createPointingRig(name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName));
       const waveRig=createAttachedWaveRig(name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName));
@@ -1222,8 +1235,9 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       for (const name of Object.keys(next.humanoid.humanBones) as import('@pixiv/three-vrm').VRMHumanBoneName[]) {
         const node = next.humanoid.getNormalizedBoneNode(name);
         if (node) {
-          if (name === 'leftUpperArm') node.rotateZ(1.15);
-          if (name === 'rightUpperArm') node.rotateZ(-1.15);
+          const down = next.meta.metaVersion === '0' ? 1.15 : -1.15;
+          if (name === 'leftUpperArm') node.rotateZ(down);
+          if (name === 'rightUpperArm') node.rotateZ(-down);
           bones.set(name, { node, rest: node.quaternion.clone() });
         }
       }
@@ -1231,9 +1245,11 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       fitDistance=center.z+distance;camera.position.set(center.x, center.y, fitDistance);
       camera.far = Math.max(100, distance * 4);
       camera.lookAt(center);
+      // A move in depth may have been under way with the old model.
+      lens=0;camera.fov=30;
       camera.updateProjectionMatrix();
       modelPivot=new THREE.Group();modelPivot.rotation.order='YXZ';modelPivot.position.copy(center);next.scene.position.sub(center);rootRest.copy(next.scene.position);modelPivot.add(next.scene);scene.add(modelPivot);pivotCenter.copy(center);feetOffset=bounds.min.y-center.y;autoScale=1;bodyYaw=0;applyPivotScale();modelPivot.rotation.set(0,0,0);
-      motionLayer?.dispose();requested=null;flourish=null;flourishes.reset();lens=0;travel=undefined;camera.fov=30;
+      motionLayer?.dispose();requested=null;flourish=null;flourishes.reset();travel=undefined;
       plant=createStance(modelPivot,next.scene,
         name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName),
         node=>gazeBones.push({node,base:node.quaternion.clone()}));
@@ -1268,7 +1284,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       document.removeEventListener('visibilitychange', visibility);
       resizeObserver.disconnect();
       marks.dispose();pointing?.reset();pointingTarget=null;motionLayer?.dispose();
-      drawn?.dispose();drawn=null;
+      drawn?.dispose();drawn=null;anime?.dispose();anime=null;faces=undefined;
       if (vrm) VRMUtils.deepDispose(vrm.scene);
       bones.clear();
       stopNovelClip();

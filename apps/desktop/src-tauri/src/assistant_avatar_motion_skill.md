@@ -148,6 +148,10 @@ Zero leaves its pose intact. Start small since parent and child turns add up.
   the head at the viewer, −60 lies back. `roll` leans it sideways.
 - `face` blends named weights from 0 to 1. Try 0.2–0.5 of `happy`, `relaxed`,
   `surprised`, `sad` or `angry`. Leave `blink`, `aa` and `oh` free during speech.
+  For a clear reaction, hold one whole anime face at 0.8–1 for a second or more:
+  `smile`, `laugh`, `smug`, `shy`, `love`, `crying`, `star`, `hollow`, `shout`,
+  `pout`, `deadpan`, `gasp` or `wink`. Use one at a time and set it back to 0.
+  `smug` and `wink` are one-sided; −1 uses the other side.
 
 ## Complete scripts
 

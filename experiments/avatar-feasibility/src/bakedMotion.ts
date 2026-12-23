@@ -9,6 +9,7 @@ const quaternion=(a:number[],offset=0)=>new THREE.Quaternion(-a[offset],-a[offse
 export function retargetBakedMotion(bytes:ArrayBuffer,vrm:VRM,kind:AnimationKind):THREE.AnimationClip {
  const m=JSON.parse(new TextDecoder().decode(bytes)) as BakedMotion;
  if(m.version!==1||typeof m.source!=='string'||m.source.length>160||!Number.isFinite(m.duration)||m.duration<=0||m.duration>120||!Number.isFinite(m.sourceHipsHeight)||m.sourceHipsHeight<=.01||!Array.isArray(m.times)||m.times.length<2||m.times.length>4000||!finite(m.times,m.times.length)||m.times[0]!==0||Math.abs(m.times.at(-1)!-m.duration)>.001||m.times.some((v,i)=>i>0&&v<=m.times[i-1])||!Array.isArray(m.bones)||m.bones.length>60)throw new Error('Invalid evaluated humanoid motion.');
+ const facesBack=vrm.meta.metaVersion==='0';
  const tracks:THREE.KeyframeTrack[]=[];const seen=new Set<string>();
  for(const bone of m.bones){
   if(typeof bone.name!=='string'||seen.has(bone.name)||!finite(bone.restWorld,4)||!finite(bone.parentRestWorld,4)||!finite(bone.rotations,m.times.length*4))throw new Error('Invalid evaluated bone track.');seen.add(bone.name);
@@ -19,7 +20,8 @@ export function retargetBakedMotion(bytes:ArrayBuffer,vrm:VRM,kind:AnimationKind
   for(let i=0;i<m.times.length;i++){
    const length=Math.hypot(...bone.rotations.slice(i*4,i*4+4));if(length<.5||length>2)throw new Error('Invalid evaluated bone quaternion.');
    const q=parent.clone().multiply(quaternion(bone.rotations,i*4)).multiply(inverse).normalize();
-   // Unity's configured humanoid reference is already converted above.
+   // Converted above for VRM 0, which faces −Z. VRM 1 is the same pose turned half round.
+   if(!facesBack){q.x=-q.x;q.z=-q.z;}
    if(previous&&previous.dot(q)<0){q.x=-q.x;q.y=-q.y;q.z=-q.z;q.w=-q.w;}q.toArray(values,i*4);previous=q;
   }
   tracks.push(new THREE.QuaternionKeyframeTrack(node.uuid+'.quaternion',m.times,values));
@@ -27,7 +29,7 @@ export function retargetBakedMotion(bytes:ArrayBuffer,vrm:VRM,kind:AnimationKind
    if(!finite(bone.positions,m.times.length*3))throw new Error('Invalid evaluated body position.');
    const scale=(vrm.humanoid.normalizedRestPose.hips?.position?.[1]??node.position.y)/m.sourceHipsHeight;// Desktop seats own root placement. Retain the authored starting offset, then pin translation.
    const attached=kind.startsWith('sitting')||kind.startsWith('lying');
-   const positions=bone.positions.map((v,i)=>{const coordinate=attached?bone.positions![i%3]:v;return i%3===2?-coordinate*scale:coordinate*scale;});
+   const positions=bone.positions.map((v,i)=>{const coordinate=attached?bone.positions![i%3]:v;return (i%3===2?-1:1)*(i%3===1||facesBack?1:-1)*coordinate*scale;});
    tracks.push(new THREE.VectorKeyframeTrack(node.uuid+'.position',m.times,positions));
   }
  }

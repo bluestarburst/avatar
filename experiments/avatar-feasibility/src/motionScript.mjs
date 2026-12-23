@@ -25,7 +25,9 @@ export const HAND_SHAPES={
   peace:[0,0,1,1,.7],thumbsUp:[1,1,1,1,-.4],pinch:[.55,.3,.3,.3,.6],grip:[.75,.8,.85,.9,.55],
 };
 export const PROP_KINDS=['book','notepad','pen','mug','magnifier','phone','laptop','keyboard','dumbbell','wand','lightbulb','sparkles','symbol','parcel'];
-export const FACE_NAMES=['happy','angry','sad','relaxed','surprised','blink','aa','oh'];
+/** Whole anime faces, for any model. `smug` and `wink` are one-sided: below zero mirrors them. */
+export const FACES=['smile','laugh','smug','shy','love','crying','star','hollow','shout','pout','deadpan','gasp','wink'];
+export const FACE_NAMES=['happy','angry','sad','relaxed','surprised','blink','aa','oh',...FACES];
 export const EASES=['inOut','linear','in','out','settle'];
 export const ROOT_LIMITS={x:[-1.5,1.5],y:[-.9,1.5],z:[-2.5,1.1],yaw:[-180,180],pitch:[-180,180],roll:[-180,180]};
 const ROOT_AXES=Object.keys(ROOT_LIMITS);
@@ -127,7 +129,7 @@ export function normalizeMotion(input){
       out.face={};
       for(const [face,value] of Object.entries(key.face)){
         if(!finite(value))throw new Error(`${label}.face.${face} must be a number.`);
-        out.face[face]=clamp(value,0,1);
+        out.face[face]=clamp(value,face==='smug'||face==='wink'?-1:0,1);
       }
     }
     motion.keys.push(out);
