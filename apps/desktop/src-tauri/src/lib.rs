@@ -6,6 +6,9 @@ mod agent_ctl;
 mod avatar_motion;
 mod avatar_mind;
 mod avatar_activity;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub mod character_bench;
 mod launch_at_login;
 mod ctl_ui;
 mod openrtc_installation;

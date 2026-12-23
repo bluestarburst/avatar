@@ -535,6 +535,30 @@ impl Mind {
         fresh
     }
 
+    /// What one Personality run reads: the new messages and what was already decided.
+    pub fn review_packet(&mut self, transcript: &Value, now: u64) -> Value {
+        let messages = self.take_batch(transcript, now);
+        let suggested = |status: &str| self.suggestions.iter().filter(|s| s.status == status)
+            .map(|s| json!({ "kind": s.kind, "value": s.value })).collect::<Vec<_>>();
+        json!({
+            "messages": messages,
+            "traits": self.traits,
+            "mood": self.mood,
+            "interests": self.interests.iter().map(|i| &i.label).collect::<Vec<_>>(),
+            "learned": self.learned.iter().map(|l| json!({ "kind": l.kind, "value": l.value })).collect::<Vec<_>>(),
+            "pending": suggested("pending"),
+            "rejected": suggested("rejected"),
+        })
+    }
+
+    /// What one Curiosity run reads to pick a thread.
+    pub fn interests_packet(&self) -> Value {
+        json!({
+            "interests": self.interests,
+            "recent": self.discoveries.iter().take(8).map(|d| json!({ "topic": d.topic, "atMs": d.at_ms })).collect::<Vec<_>>(),
+        })
+    }
+
     /// What the overlay needs: the current mood level and how expressive to be.
     pub fn style(&self, now: u64) -> Value {
         let mood = self.mood.as_ref().map(|mood| json!({ "name": mood.name, "level": mood_level(mood, now), "setAtMs": mood.set_at_ms, "minutes": mood.minutes, "intensity": mood.intensity }));
@@ -661,18 +685,7 @@ fn motion_names(app: &tauri::AppHandle) -> Vec<String> {
 pub async fn conversation(app: &tauri::AppHandle, run_id: &str) -> Result<Value, String> {
     use assistant_conversation_store::replica_store::ReplicaRequest;
     let transcript = crate::assistant_desktop_history_replica(app.clone(), ReplicaRequest::Transcript { conversation_id: "assistant-companion".into() }).await?;
-    crate::avatar_activity::commit_result("personality", run_id, || update(app, |mind, now| {
-        let messages = mind.take_batch(&transcript, now);
-        Ok(json!({
-            "messages": messages,
-            "traits": mind.traits,
-            "mood": mind.mood,
-            "interests": mind.interests.iter().map(|i| &i.label).collect::<Vec<_>>(),
-            "learned": mind.learned.iter().map(|l| json!({ "kind": l.kind, "value": l.value })).collect::<Vec<_>>(),
-            "pending": mind.suggestions.iter().filter(|s| s.status == "pending").map(|s| json!({ "kind": s.kind, "value": s.value })).collect::<Vec<_>>(),
-            "rejected": mind.suggestions.iter().filter(|s| s.status == "rejected").map(|s| json!({ "kind": s.kind, "value": s.value })).collect::<Vec<_>>(),
-        }))
-    }))
+    crate::avatar_activity::commit_result("personality", run_id, || update(app, |mind, now| Ok(mind.review_packet(&transcript, now))))
 }
 
 pub fn propose(app: &tauri::AppHandle, input: &Value) -> Result<Value, String> {
@@ -681,11 +694,7 @@ pub fn propose(app: &tauri::AppHandle, input: &Value) -> Result<Value, String> {
 }
 
 pub fn interests(app: &tauri::AppHandle) -> Result<Value, String> {
-    let mind = read(app)?;
-    Ok(json!({
-        "interests": mind.interests,
-        "recent": mind.discoveries.iter().take(8).map(|d| json!({ "topic": d.topic, "atMs": d.at_ms })).collect::<Vec<_>>(),
-    }))
+    Ok(read(app)?.interests_packet())
 }
 
 #[tauri::command]

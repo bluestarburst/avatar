@@ -7812,6 +7812,7 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
         name: "assistant-avatar-motion",
         source: ASSISTANT_AVATAR_MOTION_SKILL,
         releases: &[
+            ("1.3.0", "b70c61257576d3dd30f7ffa50ed631b6bd7565b33da780f79d0f68547bcb1d22"),
             ("1.1.0", "5f4aa71c651a71e1150293bcb5eefdaf0233c6532c66b3eee04cdf9a3c6b4493"),
             ("1.0.0", "71d9dd4454644df9d0dec7845ca5028ad63fa6791ca2c2ca43b8112a1bace95b"),
         ],

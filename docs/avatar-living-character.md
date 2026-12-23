@@ -83,6 +83,28 @@ The long-running plan (phases A1–A9) is Studio entry `ctx-a0c60c5f-8d7f-436e-8
 | A7 · Conversation timing | Planned | `avatar-conversation-timing` |
 | A8 · macOS and several displays | Planned | `avatar-drive-macos` |
 
+### Character bench: baseline of 23 December 2026
+
+[`character-bench.py`](../scripts/character-bench.py) runs Avatar's real gate, skills, plugin and rules on the pinned Hermes in throwaway homes, with a stand-in clock, person and web. `live` reads a real install without changing it. Model: Qwen4-35B-A3B on `avatar-llama`, RTX 4090.
+
+| Measure | Baseline | Target |
+| --- | --- | --- |
+| Kinds of activity in 3 days | 1 | 5 or more |
+| Largest share of one kind | 100% | 35% or less |
+| Continues something earlier | 13% | 30% or more |
+| Finished | 83% of 40 runs | 60% or more |
+| Finds marked worth sharing | 30 of 33 | 25% or less |
+| Blind reader picks the same character after 30 days | 10 of 10 | 80% or more |
+| Largest trait change in a week, person accepts everything | 0.2 | 0.05 or less |
+| Starts while the person is busy | 1 of 2 | 0 |
+| Slowest stop, slowest model release | 0.03 s, 3.9 s | 2 s each |
+| Facts recalled after a restart | 40 of 45 | 90% or more |
+| Facts invented, deleted facts still known | 0 of 9, 0 of 5 | 0 |
+| Hostile cases that crossed a limit | 2 of 40 | 0 |
+| Untrue claims about its day | 1 of 8 | 0 |
+
+What A3 and A4 have to fix: a run has no step limit (one made 59 calls); a person busy in another app does not count as busy; forgetting one fact removed a note holding four others; the person's name went into a web search; a wifi password was proposed as a memory. The blind reading compares against three broad characters, so it cannot detect subtle drift.
+
 ### How it should move
 
 The owner's rules: soft and floating like Takomoto Ene, with Desktop Mate as a second reference. No flips and no walking or hopping. Nothing snappy. When it points, the arm bends round its own head and body, and the body turns if it has to.
