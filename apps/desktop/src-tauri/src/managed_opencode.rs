@@ -9,7 +9,9 @@ use std::{
 };
 use tauri::{Emitter, Manager};
 
-pub const VERSION: &str = "2.2.7";
+pub const VERSION: &str = "2.6.7";
+/// The oldest release Builder's ACP session works with.
+const MINIMUM: &str = "2.2.7";
 pub const BINARY: &str = if cfg!(windows) { "opencode.exe" } else { "opencode" };
 
 const ACTIVE_MANAGED_VERSION: &str = "active-version";
@@ -18,17 +20,17 @@ const GIB: u64 = 1 << 30;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const RELEASE_ASSET: &str = "opencode-darwin-arm64.zip";
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-const RELEASE_SHA256: &str = "811c42be9cad489ea8c411ead49e06f691deee4957ba9a0a56a159a7d6c1abdc";
+const RELEASE_SHA256: &str = "d9e33dc8611784f98bfdf290a43fa3cd08c6c3da81e241bea583fe09c728ce51";
 
 #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
 const RELEASE_ASSET: &str = "opencode-darwin-x64.zip";
 #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
-const RELEASE_SHA256: &str = "3e4ea96ece041218cc74bc7c7d5cd202ff1f7983e32fc7ab6c58d532445e7961";
+const RELEASE_SHA256: &str = "b13e35a091aa5660a878ec47f572665c954259de610bdcbbe8377f2a6ee9350c";
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 const RELEASE_ASSET: &str = "opencode-windows-x64.zip";
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-const RELEASE_SHA256: &str = "91398e0e2c2bc72f6c93dbdae426a0710884ed3277a08558200753c7a995daa8";
+const RELEASE_SHA256: &str = "f0714eb89b2dc8390b75f1a739f7ac6bd1a873b046db6673672dd9d8d939f1c2";
 
 #[cfg(not(any(
     all(target_os = "macos", target_arch = "aarch64"),
@@ -194,7 +196,7 @@ pub fn installed_version(executable: &Path) -> Result<String, String> {
     parse_version_output(&String::from_utf8_lossy(&output.stdout))
 }
 
-/// Releases print either `2.2.7` (macOS) or `opencode v2.2.7` (Windows).
+/// Releases print either `2.6.7` (macOS) or `opencode v2.6.7` (Windows).
 fn parse_version_output(output: &str) -> Result<String, String> {
     output
         .split_whitespace()
@@ -202,6 +204,15 @@ fn parse_version_output(output: &str) -> Result<String, String> {
         .find(|token| token.chars().next().is_some_and(|c| c.is_ascii_digit()))
         .map(str::to_owned)
         .ok_or_else(|| "OpenCode did not report a version.".to_string())
+}
+
+/// Another major version may change the ACP session.
+pub(crate) fn works_with_builder(version: &str) -> bool {
+    let parse = crate::hermes_backend::parse_semver;
+    match (parse(version), parse(MINIMUM), parse(VERSION)) {
+        (Some(found), Some(minimum), Some(pinned)) => found >= minimum && found[0] == pinned[0],
+        _ => false,
+    }
 }
 
 #[derive(Serialize)]
@@ -227,7 +238,7 @@ pub fn status(app: &tauri::AppHandle) -> Status {
         executable.starts_with(&canonical)
     });
     let version = installed_version(&executable).ok();
-    let acp_ready = version.as_deref() == Some(VERSION);
+    let acp_ready = version.as_deref().is_some_and(works_with_builder);
     Status {
         installed: true,
         managed,
@@ -456,19 +467,16 @@ mod tests {
 
     #[test]
     fn version_output_accepts_bare_and_prefixed_forms() {
-        for out in ["2.2.7\n", "opencode v2.2.7\r\n", "v2.2.7"] {
-            assert_eq!(parse_version_output(out).unwrap(), "2.2.7");
+        for out in ["2.6.7\n", "opencode v2.6.7\r\n", "v2.6.7"] {
+            assert_eq!(parse_version_output(out).unwrap(), "2.6.7");
         }
         assert!(parse_version_output("  \n").is_err());
         assert!(parse_version_output("opencode").is_err());
     }
 
     #[test]
-    fn managed_pin_is_an_acp_capable_release() {
-        assert_eq!(VERSION, "2.2.7");
-        if MANAGED_SUPPORTED {
-            assert!(RELEASE_ASSET.contains("opencode-"));
-            assert_eq!(RELEASE_SHA256.len(), 64);
-        }
+    fn builder_uses_the_pin_and_earlier_releases_that_still_work() {
+        for version in [VERSION, MINIMUM, "2.4.0"] { assert!(works_with_builder(version), "{version}"); }
+        for version in ["2.2.6", "1.19.6", "3.0.0", "", "nightly"] { assert!(!works_with_builder(version), "{version}"); }
     }
 }

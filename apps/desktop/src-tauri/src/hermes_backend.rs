@@ -33,7 +33,7 @@ const HERMES_PENDING_RELEASE_RECORD: &str = "pending-release.json";
 const HERMES_RELEASE_HEALTH_RECORD: &str = "release-health.json";
 const HERMES_PYTHON_VERSION: &str = "3.13";
 const HERMES_NATIVE_PYTHON_VERSION: &str = "3.14";
-const HERMES_UV_VERSION: &str = "0.12.18";
+const HERMES_UV_VERSION: &str = "0.14.0";
 // Hermes agent refuses to run well below 64K tokens; local models in the
 // catalog support >=64K, but Ollama defaults num_ctx to ~4K unless told.
 const HERMES_MIN_CONTEXT_LENGTH: u64 = 65_536;
@@ -7161,7 +7161,7 @@ print('AVATAR_LLAMACPP '+json.dumps({'origin': origin, 'models': models}))
     (origin, models)
 }
 
-/// Builder uses OpenCode ACP when the pinned CLI is installed; otherwise Hermes ACP.
+/// Builder uses OpenCode ACP when a CLI that works with it is installed; otherwise Hermes ACP.
 pub(crate) fn sync_builder_opencode_acp(app: &tauri::AppHandle) -> Result<(), String> {
     let paths = prepare_runtime_paths(hermes_paths(app))?;
     let config_path = paths.hermes_home.join("profiles/builder/config.yaml");
@@ -7170,7 +7170,7 @@ pub(crate) fn sync_builder_opencode_acp(app: &tauri::AppHandle) -> Result<(), St
     }
     let use_opencode = crate::managed_opencode::find_executable(app)
         .and_then(|executable| crate::managed_opencode::installed_version(&executable).ok())
-        .is_some_and(|version| version == crate::managed_opencode::VERSION);
+        .is_some_and(|version| crate::managed_opencode::works_with_builder(&version));
     let acp = if use_opencode {
         json!(["opencode-acp", "computer_use", "cronjob", "image_gen", "tts"])
     } else {
@@ -7555,10 +7555,9 @@ fn create_scoped_dirs(paths: &HermesPaths) -> Result<(), String> {
     Ok(())
 }
 
+/// Puts the bundled ripgrep where Hermes looks for it, replacing the copy an
+/// earlier app version left there.
 fn install_bundled_rg(paths: &HermesPaths) -> Result<(), String> {
-    if paths.rg_path.exists() {
-        return Ok(());
-    }
     let Some(candidate) = paths
         .bundled_rg_candidates
         .iter()
@@ -7566,17 +7565,36 @@ fn install_bundled_rg(paths: &HermesPaths) -> Result<(), String> {
     else {
         return Ok(());
     };
-    fs::copy(candidate, &paths.rg_path).map_err(|error| error.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut permissions = fs::metadata(&paths.rg_path)
-            .map_err(|error| error.to_string())?
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&paths.rg_path, permissions).map_err(|error| error.to_string())?;
+    let installed = paths.rg_path.exists();
+    if installed && same_file_contents(candidate, &paths.rg_path) {
+        return Ok(());
+    }
+    // Rename into place: overwriting a signed executable breaks it on macOS.
+    let staged = paths
+        .rg_path
+        .with_file_name(format!(".rg-{}", uuid::Uuid::new_v4()));
+    let result = fs::copy(candidate, &staged).and_then(|_| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))?;
+        }
+        fs::rename(&staged, &paths.rg_path)
+    });
+    if let Err(error) = result {
+        let _ = fs::remove_file(&staged);
+        // A search may be running the old copy; it works until the next start.
+        if !installed {
+            return Err(error.to_string());
+        }
     }
     Ok(())
+}
+
+fn same_file_contents(left: &Path, right: &Path) -> bool {
+    let size = |path: &Path| fs::metadata(path).map(|data| data.len()).ok();
+    size(left) == size(right)
+        && matches!((fs::read(left), fs::read(right)), (Ok(a), Ok(b)) if a == b)
 }
 
 fn has_managed_profile_models(paths: &HermesPaths) -> bool {
@@ -7839,6 +7857,7 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
         name: "assistant-avatar-motion",
         source: ASSISTANT_AVATAR_MOTION_SKILL,
         releases: &[
+            ("1.4.0", "b7adb0ff4c8d6ded8f861c544f51e55a51d3ec60570ec2cd42a218a1ae4a5908"),
             ("1.3.0", "b70c61257576d3dd30f7ffa50ed631b6bd7565b33da780f79d0f68547bcb1d22"),
             ("1.1.0", "5f4aa71c651a71e1150293bcb5eefdaf0233c6532c66b3eee04cdf9a3c6b4493"),
             ("1.0.0", "71d9dd4454644df9d0dec7845ca5028ad63fa6791ca2c2ca43b8112a1bace95b"),
@@ -10826,6 +10845,36 @@ esac
         assert!(management_adapter_is_current(&paths), "Windows text writes must not trigger another adapter refresh");
         if let Some(value) = previous { env::set_var("ASSISTANT_HERMES_NATIVE_CONVERSATION_VERSION", value); }
         else { env::remove_var("ASSISTANT_HERMES_NATIVE_CONVERSATION_VERSION"); }
+    }
+
+    #[test]
+    fn bundled_ripgrep_replaces_the_copy_from_an_earlier_app_version() {
+        let root = tempfile::tempdir().unwrap();
+        let bundled = root.path().join("bundled-rg");
+        let paths = HermesPaths {
+            uv_path: root.path().join("uv"),
+            rg_path: root.path().join("rg"),
+            fabric_path: root.path().join("fabric"),
+            fabric_secret_dir: root.path().join("secrets"),
+            fabric_database: root.path().join("fabric.sqlite"),
+            app_bin_dir: root.path().join("bin"),
+            python_install_dir: root.path().join("python"),
+            tool_dir: root.path().join("tools"),
+            tool_bin_dir: root.path().join("bin"),
+            cache_dir: root.path().join("cache"),
+            hermes_home: root.path().join("home"),
+            hermes_path: root.path().join("hermes"),
+            hermes_acp_path: root.path().join("hermes-acp"),
+            bundled_rg_candidates: vec![root.path().join("missing"), bundled.clone()],
+        };
+        for version in ["ripgrep 15", "ripgrep 16"] {
+            fs::write(&bundled, version).unwrap();
+            install_bundled_rg(&paths).unwrap();
+            assert_eq!(fs::read_to_string(&paths.rg_path).unwrap(), version);
+        }
+        fs::remove_file(&bundled).unwrap();
+        install_bundled_rg(&paths).unwrap();
+        assert_eq!(fs::read_to_string(&paths.rg_path).unwrap(), "ripgrep 16");
     }
 
     #[test]
