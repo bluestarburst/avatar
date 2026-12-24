@@ -6,6 +6,7 @@ stop handling. scripts/voice-duplex-replay.py runs the real speech models.
 """
 import base64
 import importlib.util
+import json
 import os
 from pathlib import Path
 import struct
@@ -73,6 +74,11 @@ class NativeVoiceContracts(unittest.TestCase):
         self.environment = patch.dict(os.environ, HERMES_HOME=str(self.home), HERMES_VOICE='0', HERMES_VOICE_TTS='0',
                                       HERMES_DISABLE_LAZY_INSTALLS='1', ASSISTANT_SPEECH_MODELS_ROOT=str(models_root))
         self.environment.start(); self.addCleanup(self.environment.stop)
+        # Files of an installed Pocket voice; nothing here runs it.
+        for name in ('python', 'omnivoice_provider.py', 'reference.json'):
+            (self.home / name).touch()
+        self.pocket = self.home / 'assistant-pocket-tts.json'
+        self.pocket.write_text(json.dumps({'root': str(self.home), 'python': str(self.home / 'python')}), encoding='utf-8')
 
         from hermes_cli.plugins import PluginContext, PluginManager, PluginManifest
         manager = PluginManager(scope_key=str(self.home))
@@ -130,6 +136,11 @@ class NativeVoiceContracts(unittest.TestCase):
             if ready(): return
             time.sleep(.005)
         self.fail('timed out')
+
+    def test_a_call_is_refused_when_hermes_has_no_local_voice(self):
+        self.pocket.unlink()  # Hermes would answer with its online voice
+        with self.assertRaisesRegex(ValueError, 'local voice is not ready'):
+            adapter.control(dict(action='start', session_id=str(uuid.uuid4())))
 
     def test_an_audio_answer_says_while_the_caller_is_speaking(self):
         self.start()

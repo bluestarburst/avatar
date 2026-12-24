@@ -57,7 +57,7 @@ class ProductPromptTests(unittest.TestCase):
         prompts = handoffs.product_prompts()
         for name in (handoffs.AVATAR, *handoffs.SPECIALISTS):
             self.assertTrue(prompts[name]['instructions'].strip(), name)
-        self.assertIn('Kasane Teto', prompts[handoffs.AVATAR]['instructions'])
+        self.assertIn('You are Avatar', prompts[handoffs.AVATAR]['instructions'])
         # The tool protocol lives once, in the managed contract, not again in the character.
         self.assertIn('Tool Protocol', prompts[handoffs.AVATAR]['managedContract'])
         self.assertNotIn('Tool Protocol', prompts[handoffs.AVATAR]['instructions'])
@@ -302,7 +302,7 @@ def scripted_reply(body: dict) -> dict:
     if 'Reply only HELLO' in last_user:
         return {'content': 'HELLO'}
     tool_answered = any(m.get('role') == 'tool' for m in current)
-    avatar = 'Kasane Teto' in system or 'Tool Protocol' in system
+    avatar = 'You are Avatar' in system or 'Tool Protocol' in system
     if avatar:
         natural = re.search(r'NATURAL-([a-z]+(?:-[a-z]+){3})', last_user)
         if natural and 'message_agent' in tools:
@@ -354,7 +354,7 @@ class ScriptedResponderTests(unittest.TestCase):
     def test_avatar_requests_native_handoff_once_then_waits(self):
         token = 'maple-river-seven-lantern'
         prompt = {'role': 'user', 'content': handoffs.handoff_instruction('builder', f'Reply with exactly ANSWER-{token}')}
-        system = {'role': 'system', 'content': 'You are portraying Kasane Teto.'}
+        system = {'role': 'system', 'content': 'You are Avatar.'}
         first = scripted_reply({'messages': [system, prompt], 'tools': [{'function': {'name': 'message_agent'}}]})
         self.assertEqual(first['toolCalls'][0]['name'], 'message_agent')
         self.assertEqual(first['toolCalls'][0]['arguments']['target'], 'builder')
@@ -363,7 +363,7 @@ class ScriptedResponderTests(unittest.TestCase):
         self.assertEqual(after, {'content': 'Waiting for builder.'})
 
     def test_avatar_relays_answer_only_from_non_assistant_messages(self):
-        system = {'role': 'system', 'content': 'You are portraying Kasane Teto.'}
+        system = {'role': 'system', 'content': 'You are Avatar.'}
         ours = {'role': 'assistant', 'content': 'ANSWER-maple-river-seven-lantern'}
         self.assertEqual(scripted_reply({'messages': [system, ours]}), {'content': 'Ready.'})
         notify = {'role': 'user', 'content': 'Result: ANSWER-maple-river-seven-lantern'}

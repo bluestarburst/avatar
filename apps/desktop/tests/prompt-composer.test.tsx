@@ -80,7 +80,7 @@ it("routes the call button through Hermes and keeps hang-up reachable while the 
  const props={minimal:true,busy:true,ready:true,onCancel,onSend:vi.fn(),onVoiceStart,
   nativeVoice:{active:false,pending:false,toggle}};
  const view=render(<PromptComposer {...props}/>);
- fireEvent.click(screen.getByRole("button",{name:"Call Teto"}));
+ fireEvent.click(screen.getByRole("button",{name:"Start call"}));
  expect(toggle).toHaveBeenCalledOnce();expect(prepare).not.toHaveBeenCalled();
  expect(onCancel).not.toHaveBeenCalled();expect(onVoiceStart).not.toHaveBeenCalled();
  view.rerender(<PromptComposer {...props} ready={false} nativeVoice={{active:true,pending:false,toggle}}/>);

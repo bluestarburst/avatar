@@ -5,11 +5,13 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import urlsplit
 
 NODE = "24.14.0"
 PI = "1.10.0"
 ADAPTER = "0.0.36"
+ENGINE_WAIT = 60  # seconds; Avatar loads its model for up to a minute after it starts
 LOCAL_PROVIDER_IDS = ("avatar-llama", "ollama", "llamacpp", "strata")
 
 
@@ -87,16 +89,25 @@ def provider_candidates(config):
     return ordered
 
 
-def local_model(home):
+def local_models(home):
     os.environ["HERMES_HOME"] = str(home)
     from hermes_cli.config import load_config
-    config = load_config()
-    candidates = provider_candidates(config)
+    candidates = provider_candidates(load_config())
     if not candidates:
         raise ValueError("Select a local OpenAI-compatible model in Avatar first.")
-    for url, name in candidates:
-        if catalog_reachable(url, name):
-            return url, name
+    return candidates
+
+
+def local_model(home):
+    candidates = local_models(home)
+    deadline = time.monotonic() + ENGINE_WAIT
+    while True:
+        for url, name in candidates:
+            if catalog_reachable(url, name):
+                return url, name
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(1)
     raise ValueError("Avatar's local model is not reachable. Start the local engine in Avatar, then retry.")
 
 
@@ -164,7 +175,7 @@ def main(agent, home, executable, setup):
                 "options": {"baseURL": url, "apiKey": token}, "models": models}}}))
         command = [executable, "acp"]
     elif agent == "pi":
-        url, name = local_model(home)
+        local_models(home)  # Installing needs a selected model, not a running one.
         prefix = root / ("pi-" + PI + "-" + ADAPTER)
         modules = prefix / "node_modules"
         adapter = modules / "pi-acp/dist/index.js"
@@ -189,6 +200,9 @@ def main(agent, home, executable, setup):
                 if modules.exists():
                     modules.rename(Path(tmp) / "incomplete")
                 (Path(tmp) / "node_modules").rename(modules)
+        if setup:
+            return
+        url, name = local_model(home)
         state = root / "pi-agent"
         write_json(state / "models.json", {"providers": {"avatar": {
             "baseUrl": url, "api": "openai-completions", "apiKey": "local",
@@ -200,10 +214,9 @@ def main(agent, home, executable, setup):
         command = [str(node), str(adapter)]
     else:
         raise ValueError("Unknown Avatar agent")
-    if not setup:
-        if os.name != "nt":
-            os.execvp(command[0], command)
-        raise SystemExit(subprocess.call(command))
+    if os.name != "nt":
+        os.execvp(command[0], command)
+    raise SystemExit(subprocess.call(command))
 
 
 if __name__ == "__main__":

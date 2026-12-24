@@ -160,6 +160,7 @@ POCKET_TTS_CONFIG = 'assistant-pocket-tts.json'
 # Pocket's model rate (pocket-tts 3.3.0). Every streamed header is checked against it.
 POCKET_SAMPLE_RATE = 24000
 _pocket_helper_module = None
+_pocket_voice = None  # registered with Hermes
 
 
 def _pocket_home():
@@ -269,10 +270,22 @@ def _register_pocket_tts(ctx):
                 else:
                     yield value
 
+    global _pocket_voice
     try:
-        register_tts(PocketTTS())
+        voice = PocketTTS()
+        register_tts(voice)
+        _pocket_voice = voice
     except Exception:
         logging.getLogger(__name__).warning('Pocket TTS registration failed', exc_info=True)
+
+
+def _local_voice_ready(config):
+    """Whether Hermes can speak with the selected local engine: a command, or Pocket's plugin voice."""
+    tts = config.get('tts') or {}
+    engine = tts.get('provider')
+    if ((tts.get('providers') or {}).get(engine) or {}).get('command'):
+        return True
+    return engine == 'pocket' and _pocket_voice is not None and _pocket_voice.is_available()
 
 
 _prewarm_started = False
@@ -425,7 +438,7 @@ def discord_control(body):
             issues.append('Install Opus on this host for Discord voice playback.')
     except (ImportError, OSError):
         issues.append('Opus is unavailable for Discord voice playback.')
-    if engine not in {'omnivoice', 'pocket'} or not (config.get('tts', {}).get('providers', {}).get(engine) or {}).get('command'):
+    if engine not in {'omnivoice', 'pocket'} or not _local_voice_ready(config):
         issues.append('Prepare OmniVoice or Pocket TTS in Voice settings first.')
     if body['action'] == 'prepare':
         if issues:
@@ -579,6 +592,9 @@ def control(body):
         config = load_config()
         if (config.get('tts') or {}).get('provider') not in {'omnivoice', 'pocket'}:
             raise ValueError('Select and prepare OmniVoice or Pocket TTS before starting voice mode.')
+        # Hermes speaks with its online default when it has not loaded this voice.
+        if not _local_voice_ready(config):
+            raise ValueError('The local voice is not ready. Prepare it in Voice settings, or restart Avatar.')
         from speech.wake_word.listener import is_listening
         if is_listening():
             raise ValueError('Pause wake-word listening before starting continuous voice.')

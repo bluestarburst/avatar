@@ -25,7 +25,7 @@ class ResourceCompositionTests(unittest.TestCase):
         self.official_skill = self.source / "native/SKILL.md"
         self.official_skill.write_text("---\nname: native\n---\nNative skill\n")
         self.target = self.root / "cache/combined"
-        self.bundle = json.loads(PACKAGE.read_text())
+        self.bundle = json.loads(PACKAGE.read_text(encoding="utf-8"))
         sync = types.ModuleType("tools.skills_sync")
         sync.__file__ = str(self.root / "official/tools/skills_sync.py")
         self.sync = sync.sync_skills = Mock(return_value={"total_bundled": 4})
@@ -53,7 +53,7 @@ class ResourceCompositionTests(unittest.TestCase):
         self.assertEqual((self.target / "native/SKILL.md").read_bytes(), self.official_skill.read_bytes())
         self.assertEqual(sentinel.read_text(), "User skill sentinel")
         for name, content in self.bundle["files"].items():
-            self.assertEqual((self.target / name).read_text(), content)
+            self.assertEqual((self.target / name).read_text(encoding="utf-8"), content)
         self.assertFalse((self.source / "external-agent-resources").exists())
 
     def test_source_update_and_cache_damage_are_repaired(self):
@@ -96,7 +96,7 @@ class ResourceCompositionTests(unittest.TestCase):
         self.bundle["files"][name] += "corruption"
         with self.assertRaisesRegex(ValueError, "checksum"):
             self.bootstrap.compose_source(self.bundle, self.target)
-        self.bundle = json.loads(PACKAGE.read_text())
+        self.bundle = json.loads(PACKAGE.read_text(encoding="utf-8"))
         (self.source / "link").symlink_to(self.official_skill)
         with self.assertRaisesRegex(ValueError, "Symlinks"):
             self.bootstrap.compose_source(self.bundle, self.target)

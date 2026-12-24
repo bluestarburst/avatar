@@ -851,6 +851,17 @@ To retire or rename a profile:
   current activity and ownership. Refusal returns false. This operation is
   absent from the agent settings dispatcher.
   Existing Hermes computer use, Fabric and remote approvals run independently.
+- **Resting on an edge.** Lying on the screen's bottom edge plays a lying clip,
+  then `lying.ts` lays the body on a floor: the trunk and legs decide its
+  height, using how low the model's own mesh reaches as it lies; the chest
+  comes down until the elbows touch; elbows, flat hands, knees and a stretched
+  leg's foot are put on it, and a hand resting on the body stays there. The
+  geometry reports that floor as the support point, measured once the 0.7
+  second blend into the pose has finished, and native placement puts it on the
+  edge. On Windows that is the top of the taskbar, which would otherwise cover
+  her, or the display's own edge under a fullscreen window. Every clip names
+  its bones through `targetBones`; the mixer cannot
+  blend clips that name a bone differently and leaves it in the T-pose.
 - **Avatar motion scripts.** Gestures and activities are keyframed JSON
   scripts (`motionScript.mjs` format, built-ins in `motionLibrary.mjs`) played
   by `motionLayer.ts` after liveliness and before pointing and gaze. Bone
@@ -1146,9 +1157,12 @@ To retire or rename a profile:
   configure`. OmniVoice remains a command provider with no streaming.
   An in-call Pocket clause at speed 1 opens Hermes' public WebSocket
   `/api/audio/speak-stream` on the management server. Loopback accepts the
-  management session token; one-use socket tickets belong to the Webapp. The
-  query `profile=assistant-companion` selects Avatar's home, and Pocket reads that
-  home with `get_hermes_home()` so the profile file is found. PCM (int16,
+  management session token; one-use socket tickets belong to the Webapp. It names
+  no profile: Hermes keeps plugin voices per profile, and Pocket is registered in
+  the main home. Where a selected voice is not registered, Hermes speaks with its
+  online Edge default and still reports the selected name. Call start and Discord
+  preparation therefore refuse until Avatar's plugin has registered the local
+  voice, and the speech helper process cannot load the Edge package. PCM (int16,
   24 kHz, mono) is forwarded on `assistant_call_speech` as a start frame, sequenced
   chunks, then end. Four frames may be unacked. Stop and hang-up send
   `{"stop":true}`. A Hermes `fallback`, a rate other than 24 kHz, or any failure

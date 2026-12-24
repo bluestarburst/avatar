@@ -13,7 +13,7 @@ afterEach(() => { document.body.innerHTML = ""; vi.clearAllMocks(); });
 
 // The first import transforms the whole desktop UI graph, which can exceed the
 // default 5s timeout on a cold or busy machine.
-it("imports the shared component with an app container present without mounting or native startup", { timeout: 30_000 }, async () => {
+it("imports the shared component with an app container present without mounting or native startup", { timeout: 120_000 }, async () => {
   document.body.innerHTML = '<main id="app"></main>';
   const component = await import("../src/ui.js");
   expect(typeof component.DesktopApp).toBe("function");

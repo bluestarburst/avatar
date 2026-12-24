@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -20,7 +21,7 @@ class FabricFixtureGuards(unittest.TestCase):
         venv.mkdir(parents=True)
         self.python = venv / "python"
         self.python.symlink_to(sys.executable)
-        self.fixture = module.FabricFixture(self.root, self.python, Path("/bin/echo"))
+        self.fixture = module.FabricFixture(self.root, self.python, Path(sys.executable))
 
     def test_venv_launcher_survives_without_dereferencing(self):
         config = json.loads(self.fixture.config.read_text())
@@ -28,8 +29,9 @@ class FabricFixtureGuards(unittest.TestCase):
         self.assertNotEqual(config["executable"], str(self.python.resolve()))
 
     def test_owner_only_config_and_no_inherited_secrets(self):
-        self.assertEqual(self.fixture.config.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(self.fixture.secret_dir.stat().st_mode & 0o777, 0o700)
+        if os.name != "nt":  # Windows has no owner-only mode bits.
+            self.assertEqual(self.fixture.config.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(self.fixture.secret_dir.stat().st_mode & 0o777, 0o700)
         self.assertEqual(set(self.fixture.env), {"PATH", "HOME", "FABRIC_MANAGED_SECRET_DIR", "FABRIC_SIGNING_KEY_REF", "FABRIC_DATABASE"})
         self.assertEqual(self.fixture.mcp_server()["args"][:2], ["mcp", "--daemon-address"])
 

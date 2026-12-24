@@ -98,17 +98,15 @@ it("offers existing model connections before sign-in after setup fails without r
     ],
   });
   render(<NativeSetupNotice />);
-  fireEvent.click(await screen.findByRole("button", { name: "AI model settings" }));
-  await screen.findByRole("dialog", { name: "AI models" });
-  await screen.findByRole("tablist", { name: "Model providers" });
-  expect(await screen.findByRole("list", { name: "Ollama models" })).toBeTruthy();
-  // Choosing another provider inside the modal must not dismiss it, sign in, or retry setup.
-  fireEvent.click(screen.getByRole("tab", { name: "Nous Portal" }));
-  expect(await screen.findByRole("button", { name: "Sign in with Nous Portal" })).toBeTruthy();
-  expect(screen.getByRole("dialog", { name: "AI models" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "AI providers" }));
+  await screen.findByRole("dialog", { name: "Online services" });
+  // Opening a service inside the dialog must not dismiss it, sign in, or retry setup.
+  fireEvent.click(await screen.findByRole("button", { name: /^Nous/ }));
+  expect(await screen.findByRole("button", { name: /^Sign in/ })).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "Online services" })).toBeTruthy();
   expect(native.management.mock.calls.map(([command]) => command.operation)).toEqual(["status"]);
   expect(native.prepare).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Close AI models" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close online services" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.getByRole("button", { name: "Retry setup" })).toBeTruthy();
 });

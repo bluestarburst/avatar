@@ -24,7 +24,7 @@ it("saves the configuration contract without capability metadata and seeds only 
   const view = render(<CompanionSettings harness={harness} accountDisplayName="Morgan" />);
   const summary = await screen.findByRole("textbox", { name: /Confirmed relationship summary/ });
   await waitFor(() => expect((summary as HTMLTextAreaElement).value).toBe('Account display name: "Morgan".'));
-  await user.click(screen.getByRole("checkbox", { name: "Teto manages requests with separate background task sessions" }));
+  await user.click(screen.getByRole("checkbox", { name: "The companion manages requests with separate background task sessions" }));
   await user.click(screen.getByRole("button", { name: "Enable experimental companion" }));
   await screen.findByText("Enabled", { exact: true });
   expect(configure).toHaveBeenCalledWith({ version: 1, enabled: true, managerMode: true,
@@ -42,9 +42,9 @@ it("saves the configuration contract without capability metadata and seeds only 
 });
 
 it.each([
-  { role: "Teto model", field: "companionModel", model: "gemma4:e4b", installed: false, fails: false },
+  { role: "Companion model", field: "companionModel", model: "gemma4:e4b", installed: false, fails: false },
   { role: "Worker model", field: "workerModel", model: "qwen3.5:4b", installed: true, fails: false },
-  { role: "Teto model", field: "companionModel", model: "gemma4:e4b", installed: false, fails: true },
+  { role: "Companion model", field: "companionModel", model: "gemma4:e4b", installed: false, fails: true },
 ])("sets up $role through native Ollama before applying its isolated binding (failure=$fails)", async ({ role, field, model, installed, fails }) => {
   Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
   const effects: string[] = [];
@@ -82,7 +82,7 @@ it.each([
     expect(configure).not.toHaveBeenCalled(); expect(status).toEqual(original);
     expect(screen.getByRole("combobox", { name: new RegExp(role) }).textContent).toContain("4B");
   } else {
-    await screen.findByText(`${role === "Teto model" ? "Teto" : "Worker"} now uses ${model}.`);
+    await screen.findByText(`${role === "Companion model" ? "Companion" : "Worker"} now uses ${model}.`);
     expect(effects).toEqual(installed ? ["load", "bind"] : ["install", "start", "download", "load", "bind"]);
     expect(configure).toHaveBeenCalledWith({ version: 1, enabled: true, managerMode: false,
       companionModel: original.companionModel, workerModel: original.workerModel,

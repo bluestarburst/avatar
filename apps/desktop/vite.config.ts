@@ -70,5 +70,6 @@ export default defineConfig({
     // The main window and the Avatar mode overlay window share one bundle.
     rollupOptions: { input: { main: resolve(appRoot, "index.html"), avatar: resolve(appRoot, "avatar.html") } },
   },
-  test: { execArgv: testExecArgv },
+  // Importing the whole app takes longer than Vitest's 5 seconds on a busy machine.
+  test: { execArgv: testExecArgv, testTimeout: 20_000 },
 });

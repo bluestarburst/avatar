@@ -326,6 +326,12 @@ pub fn taskbar_strip(index: usize, monitor: &Monitor) -> Option<Support> {
     })
 }
 
+/// The bottom edge you can see. The taskbar draws over everything, so whoever lies
+/// on the display lies on top of it, unless a fullscreen window has covered it.
+fn display_edge(monitor: &Monitor, fullscreen: bool) -> f64 {
+    taskbar_strip(0, monitor).filter(|_| !fullscreen).map_or(monitor.frame.bottom(), |strip| strip.rect.y)
+}
+
 fn is_bottom_strip(rect: &Rect, monitor: &Rect) -> bool {
     rect.width >= MIN_SUPPORT_W
         && rect.height >= MIN_SUPPORT_H
@@ -371,6 +377,8 @@ pub struct Engine {
     geometry: Option<Geometry>,
     mode: i32,
     target_id: Option<isize>,
+    /// A fullscreen window covered the taskbar at the last look at the desktop.
+    fullscreen: bool,
     support_frame: Option<Rect>,
     fraction: f64,
     anchor: SupportAnchor,
@@ -728,10 +736,10 @@ impl Engine {
         let anchor = self.contact_screen(frame)?;
         let strip = windows.iter().find(|w| w.taskbar && is_bottom_strip(&w.rect, &monitor.frame) && w.rect.intersects(&monitor.frame));
         let sit_on_taskbar = self.mode != MODE_DISPLAY
-            && !(self.mode == MODE_AUTO && self.seat_kind == DISPLAY)
-            && !full_screen(windows, &monitor.frame);
+            && !(self.mode == MODE_AUTO && self.seat_kind == DISPLAY);
+        self.fullscreen = full_screen(windows, &monitor.frame);
         match strip {
-            Some(dock) if sit_on_taskbar => {
+            Some(dock) if sit_on_taskbar && !self.fullscreen => {
                 self.seat_kind = TASKBAR;
                 self.target_id = Some(dock.id);
                 self.fraction = ((anchor.x - dock.rect.x) / dock.rect.width).clamp(0.0, 1.0);
@@ -741,7 +749,7 @@ impl Engine {
                 self.seat_kind = DISPLAY;
                 self.target_id = None;
                 self.fraction = ((anchor.x - monitor.frame.x) / monitor.frame.width).clamp(0.0, 1.0);
-                self.place(frame, monitor.frame.x + self.fraction * monitor.frame.width, monitor.frame.bottom(), None, Some(monitor))
+                self.place(frame, monitor.frame.x + self.fraction * monitor.frame.width, display_edge(&monitor, self.fullscreen), None, Some(monitor))
             }
         }
     }
@@ -802,7 +810,8 @@ impl Engine {
             self.seat_kind = DISPLAY;
             self.target_id = None;
             self.fraction = ((anchor.x - monitor.frame.x) / monitor.frame.width).clamp(0.0, 1.0);
-            return self.place(frame, anchor.x, monitor.frame.bottom(), None, Some(monitor));
+            self.fullscreen = full_screen(&windows, &monitor.frame);
+            return self.place(frame, anchor.x, display_edge(&monitor, self.fullscreen), None, Some(monitor));
         }
         // Released below the screen she would be out of sight with nothing to grab.
         if anchor.y > monitor.frame.bottom() {
@@ -988,7 +997,7 @@ impl Engine {
         } else if self.seat_kind == DISPLAY {
             if let Some(m) = self.current_monitor(frame).copied() {
                 // Contact easing runs every tick; floor discovery stays on the slower query.
-                return self.place(frame, m.frame.x + self.fraction * m.frame.width, m.frame.bottom(), None, Some(m)).or(moved);
+                return self.place(frame, m.frame.x + self.fraction * m.frame.width, display_edge(&m, self.fullscreen), None, Some(m)).or(moved);
             }
         }
         moved
@@ -1329,20 +1338,21 @@ mod tests {
     }
 
     #[test]
-    fn display_bottom_mode_ignores_the_taskbar_and_fullscreen_windows_hide_it() {
+    fn lying_on_the_display_stays_above_the_taskbar_until_a_fullscreen_window_hides_it() {
         let monitors = [monitor()];
         let mut e = engine(1.0);
         let mut d = Fake { windows: vec![] };
         let f = frame(&monitors, 1.0, Point { x: 400.0, y: 700.0 });
         let moved = e.set_mode(MODE_DISPLAY, &f, &mut d).unwrap();
         assert_eq!(e.kind(), DISPLAY);
-        assert!((moved.y + 220.0 - 1080.0).abs() < 1e-9);
+        assert!((moved.y + 220.0 - 1032.0).abs() < 1e-9, "the taskbar would hide anything below its top");
         let fullscreen = Support { id: 4, rect: monitors[0].frame, taskbar: false };
         assert!(full_screen(&[fullscreen], &monitors[0].frame));
         let mut e = engine(1.0);
         let mut d = Fake { windows: vec![fullscreen] };
-        e.set_mode(MODE_TASKBAR, &f, &mut d).unwrap();
+        let moved = e.set_mode(MODE_TASKBAR, &f, &mut d).unwrap();
         assert_eq!(e.kind(), DISPLAY, "a fullscreen window covers the taskbar");
+        assert!((moved.y + 220.0 - 1080.0).abs() < 1e-9, "the real edge shows again");
     }
 
     #[test]

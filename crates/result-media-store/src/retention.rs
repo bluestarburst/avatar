@@ -177,7 +177,7 @@ mod tests {
     use super::*;
     fn age(path: &Path) {
         let old = SystemTime::now() - RETENTION_GRACE - Duration::from_secs(60);
-        fs::File::open(path).unwrap().set_modified(old).unwrap();
+        fs::OpenOptions::new().write(true).open(path).unwrap().set_modified(old).unwrap();
     }
     #[test]
     fn preserves_live_shared_and_recent_images_and_reclaims_old_orphans() {

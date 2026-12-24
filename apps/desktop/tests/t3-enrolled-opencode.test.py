@@ -113,6 +113,35 @@ class EnrolledOpenCode(unittest.TestCase):
             ("http://127.0.0.1:3/v1", "ollama"),
         ])
 
+    def test_pi_installs_while_the_model_loads_and_its_launch_waits(self):
+        module = load_launcher()
+        config = {"model": {"default": "m", "base_url": "http://127.0.0.1:1/v1"}}
+        hermes_cli_config = types.ModuleType("hermes_cli.config")
+        hermes_cli_config.load_config = lambda: config
+        answers = iter([False, False, True])
+        installs = []
+
+        def install(command, cwd=None, **_):
+            installs.append(command)
+            if cwd:
+                (Path(cwd) / "node_modules").mkdir()
+
+        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ"), \
+                patch.dict(sys.modules, {"hermes_cli": types.ModuleType("hermes_cli"), "hermes_cli.config": hermes_cli_config}), \
+                patch.object(module, "catalog_reachable", side_effect=lambda *_: next(answers)) as reachable, \
+                patch.object(module.time, "sleep"), patch.object(module.subprocess, "run", side_effect=install), \
+                patch.object(module.subprocess, "call", return_value=0), patch.object(module.os, "execvp", side_effect=SystemExit):
+            home = Path(root) / "hermes/home"
+            home.mkdir(parents=True)
+            module.main("pi", home, "uv", True)
+            self.assertEqual(len(installs), 2)
+            reachable.assert_not_called()
+            with self.assertRaises(SystemExit):
+                module.main("pi", home, "uv", False)
+            self.assertEqual(reachable.call_count, 3)
+            models = json.loads((home.parent / "t3-acp/pi-agent/models.json").read_text())
+            self.assertEqual(models["providers"]["avatar"]["baseUrl"], "http://127.0.0.1:1/v1")
+
 
 if __name__ == "__main__":
     unittest.main()

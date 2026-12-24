@@ -1,6 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const SOURCE_VARIABLE = "ASSISTANT_TEST_HERMES_SOURCE";
 
@@ -8,7 +9,23 @@ function isDirectory(path) {
   return existsSync(path) && statSync(path).isDirectory();
 }
 
-export function findVenvPython(source) {
+/**
+ * The interpreter Hermes itself runs on. An installed release keeps the packages it
+ * added after setup, such as the voice ones, in an environment beside its home; the
+ * `venv` in its source has none of them. Any other source runs on its own `venv`.
+ */
+export function findHermesPython(source) {
+  const base = findVenvPython(source);
+  const home = join(dirname(dirname(dirname(source))), "home");
+  if (!base || !isDirectory(join(home, "installs"))) return base;
+  const selected = spawnSync(base, ["-c",
+    "import sys; from pathlib import Path; from pm.environments import project_python; print(project_python(Path(sys.argv[1])))",
+    source], { cwd: source, encoding: "utf8", env: { ...process.env, HERMES_HOME: home, PYTHONDONTWRITEBYTECODE: "1" } });
+  const python = selected.status === 0 ? selected.stdout.trim() : "";
+  return existsSync(python) ? python : base;
+}
+
+function findVenvPython(source) {
   const executable = process.platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"];
   return ["venv", ".venv"]
     .map((venv) => join(source, venv, ...executable))
