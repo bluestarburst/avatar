@@ -28,6 +28,8 @@ export function createNativeVoiceSession(options: {
   createMicrophone(): CallAudioSource;
   /** Quiet, hold, resume or stop the reply played here: the caller may be talking over it. */
   onFloor?(floor: CallFloor): void;
+  /** The caller will send a message: the call has opened, or they are speaking now. */
+  onSpeaking?(conversationId: string): void;
 }) {
   let state: NativeVoiceState = { active: false, pending: false, status: "Voice is off" };
   type Target = { sessionId: string; conversationId?: string; remote?: boolean; ending?: boolean; starting?: boolean; submitted?: boolean; microphone?: CallAudioSource; frames?: ReturnType<typeof createCallMicrophone>; floor?: CallFloor; playback?: Promise<void>; work?: Promise<void>; stopping?: Promise<void> };
@@ -59,8 +61,9 @@ export function createNativeVoiceSession(options: {
     };
     const frames = createCallMicrophone({
       async send(sequence, pcm) {
-        const result = await options.control({ action: "audio", session_id: current.sessionId, sequence, pcm }) as { active?: boolean; floor?: CallFloor };
+        const result = await options.control({ action: "audio", session_id: current.sessionId, sequence, pcm }) as { active?: boolean; floor?: CallFloor; speaking?: boolean };
         follow(current, result?.floor);
+        if (result?.speaking && current.conversationId) options.onSpeaking?.(current.conversationId);
         return result?.active === true;
       },
       fail,
@@ -164,6 +167,7 @@ export function createNativeVoiceSession(options: {
           if (result?.active !== true) throw new Error("Hermes did not confirm voice recording.");
           if (!current.remote && !current.ending) await openMicrophone(current);
           if (target !== current) return;
+          if (!current.ending) options.onSpeaking?.(current.conversationId);
           update({ ...state, active: true, conversationId: current.conversationId, startedAt: Date.now(), pending: Boolean(current.ending), status: current.ending ? "Stopping voice…" : state.status === "Preparing local voice…" ? "Listening…" : state.status });
         } catch (error) {
           await releaseMicrophone(current);

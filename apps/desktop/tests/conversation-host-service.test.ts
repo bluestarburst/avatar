@@ -1706,6 +1706,83 @@ ${settled}`]) yield { kind: "message", requestId: input.requestId, sessionId, te
     await service.dispose();
   });
 
+  describe("a turn prepared while the person is still talking", () => {
+    const setup = async () => {
+      const order: string[] = [];
+      const state = { inputs: "a", route: async () => "Local model" as string | null };
+      const repository = new InMemoryExecutorStore();
+      const harness = new FakeHarness();
+      const load = vi.spyOn(harness, "loadSession");
+      const create = vi.spyOn(harness, "createSession");
+      const service = hostService({ repository, harness, hostDeviceId: "desktop-1",
+        prepareRoute: async () => { order.push("route"); return state.route(); },
+        routeInputs: async () => state.inputs,
+        onRunRoute: (_run, route) => { order.push(`run:${route}`); },
+      });
+      await service.initialize();
+      const opened = () => load.mock.calls.length + create.mock.calls.length;
+      const send = async (id: string) => { await loggedPrompt(service, prompt(id)); await service.waitForIdle(); };
+      return { order, state, repository, harness, service, opened, send, conversationId: prompt("first").conversationId };
+    };
+
+    it("is used by the next message once, and repeated calls prepare once", async () => {
+      const { order, harness, service, opened, send, conversationId } = await setup();
+      service.prepareTurn(conversationId);
+      service.prepareTurn(conversationId);
+      await vi.waitFor(() => expect(opened()).toBe(1));
+      await send("first");
+      expect(order).toEqual(["route", "run:Local model"]);
+      expect(opened()).toBe(1);
+      expect(harness.prompts).toHaveLength(1);
+      await send("second");
+      expect(order).toEqual(["route", "run:Local model", "route", "run:Local model"]);
+      expect(opened()).toBe(2);
+      await service.dispose();
+    });
+
+    it("is dropped when the saved model choice changed or it is too old", async () => {
+      const { order, state, service, opened, send, conversationId } = await setup();
+      service.prepareTurn(conversationId);
+      await vi.waitFor(() => expect(opened()).toBe(1));
+      state.inputs = "b";
+      await send("first");
+      expect(order.filter(step => step === "route")).toHaveLength(2);
+      service.prepareTurn(conversationId);
+      await vi.waitFor(() => expect(opened()).toBe(3));
+      const later = Date.now() + 31_000;
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => later);
+      try { await send("second"); } finally { clock.mockRestore(); }
+      expect(order.filter(step => step === "route")).toHaveLength(4);
+      await service.dispose();
+    });
+
+    it("leaves a failure to the message, which tries again", async () => {
+      const { order, state, harness, service, send, conversationId } = await setup();
+      state.route = async () => { state.route = async () => "Local model"; throw new Error("busy"); };
+      service.prepareTurn(conversationId);
+      await vi.waitFor(() => expect(order).toEqual(["route"]));
+      await send("first");
+      expect(order).toEqual(["route", "route", "run:Local model"]);
+      expect(harness.prompts).toHaveLength(1);
+      await service.dispose();
+    });
+
+    it("never waits on the message it was asked for during", async () => {
+      const { state, harness, service, conversationId } = await setup();
+      let release!: () => void;
+      state.route = () => new Promise(done => { release = () => done("Local model"); });
+      await loggedPrompt(service, prompt("first"));
+      await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+      state.route = async () => "Local model";
+      await loggedPrompt(service, prompt("second"));
+      service.prepareTurn(conversationId);
+      release();
+      await service.waitForIdle();
+      expect(harness.prompts).toHaveLength(2);
+      await service.dispose();
+    });
+  });
+
   it("finalizes with model_unavailable without creating a session when prepareRoute finds no runnable model", async () => {
     const repository = new InMemoryExecutorStore();
     const harness = new FakeHarness();

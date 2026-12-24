@@ -1050,6 +1050,10 @@ To retire or rename a profile:
   history; it is used only when the real request matches it exactly, and is
   otherwise dropped. Later requests carry an interrupted reply only as far as it
   was heard, followed by a dash. The stored chat keeps the full text.
+  When a call opens, and when an `audio` answer says the caller is `speaking`,
+  `ConversationHostService.prepareTurn` chooses the model route and opens the
+  chat session. The next message uses that once, within 30 seconds, and only
+  while the saved profiles, model configs and session are unchanged.
   **Local response speech (Pocket TTS).** Once Hermes is ready the desktop warms
   the selected installed voice, falling back to the other installed engine.
   Native rendering reuses one application-owned Hermes Python helper for the
