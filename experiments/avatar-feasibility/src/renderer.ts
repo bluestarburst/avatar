@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm';
 import { applyWorldGaze } from './gazePose.js';
+import { createCloseCamera } from './closeCamera.js';
 import { gazeWeight,cursorNDC,createHoverAttention } from './gaze.mjs';
 import { retargetBakedMotion } from './bakedMotion.js';
 import { readDefaultAnimations, defaultAnimationCreditsUrl } from './defaultAnimations.js';
@@ -326,21 +327,12 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   let travel:MotionScript|undefined;
   // A close camera for moves in depth. The picture plane through its middle keeps
   // its size and place, so seats, anchors and hit areas stay where they were.
-  let lens=0;
   const HALF_FOV=Math.tan(THREE.MathUtils.degToRad(15)),CLOSE_CAMERA=1.6;
   function restingDistance(){
     const centreZ=modelPivot?.position.z??0;
     return (fitDistance-centreZ)*(host.closest('.assistant-avatar-host')?.classList.contains('avatar-minimal')?3:1);
   }
-  function applyLens(weight:number){
-    if(!weight&&!lens)return;
-    lens=weight;
-    const far=restingDistance(),near=Math.min(far,CLOSE_CAMERA*modelHeight*developmentModelScale*autoScale);
-    const distance=1/THREE.MathUtils.lerp(1/far,1/near,weight);
-    camera.position.z=(modelPivot?.position.z??0)+distance;
-    camera.fov=2*THREE.MathUtils.radToDeg(Math.atan(HALF_FOV*far/distance));
-    camera.updateProjectionMatrix();
-  }
+  const closeCamera=createCloseCamera(camera,()=>({centre:modelPivot?.position.z??0,rest:restingDistance(),closest:CLOSE_CAMERA*modelHeight*developmentModelScale*autoScale}));
   /** Up close its head can leave the screen it is on: slide the body back until it shows. */
   function keepHeadInView(weight:number){
     const view=screenBounds,head=vrm?.humanoid.getNormalizedBoneNode('head');
@@ -496,7 +488,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     if(!root?.classList.contains('avatar-minimal'))return;
     // The fixed canvas reserves the maximum 3x extent. Keep its projection stable
     // while model scale changes, preserving smooth wheel motion at every size.
-    camera.position.z=(modelPivot?.position.z??0)+restingDistance();
+    closeCamera.settle();
   }
 
   function resize() {
@@ -1004,7 +996,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     const result=motionLayer.apply(elapsed,delta,plant,{x:carried.x/tall,y:-carried.y/tall},grounded);
     // In the chat another camera draws her: the desktop's lens and screen edges are not hers there.
     stepDepth(delta);
-    applyLens(staged?0:Math.max(result.lens,.95*closeness()));
+    closeCamera.lean(staged?0:Math.max(result.lens,.95*closeness()));
     if(result.lens&&!staged&&!depth.x&&motionLayer.source!=='drive')keepHeadInView(result.lens);
     if(result.weight>0&&vrm.expressionManager)for(const [name,value] of Object.entries(result.face)){const current=vrm.expressionManager.getValue(name)??0;vrm.expressionManager.setValue(name,current+(value-current)*result.weight);}
     askedFaces={};
@@ -1365,7 +1357,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       camera.far = Math.max(100, distance * 4);
       camera.lookAt(center);
       // A move in depth may have been under way with the old model.
-      lens=0;camera.fov=30;
+      closeCamera.reset();
       camera.updateProjectionMatrix();
       modelPivot=new THREE.Group();modelPivot.rotation.order='YXZ';modelPivot.position.copy(center);next.scene.position.sub(center);rootRest.copy(next.scene.position);modelPivot.add(next.scene);scene.add(modelPivot);pivotCenter.copy(center);feetOffset=bounds.min.y-center.y;autoScale=1;bodyYaw=0;applyPivotScale();modelPivot.rotation.set(0,0,0);
       motionLayer?.dispose();requested=null;asked.clear();flourish=null;flourishes.reset();travel=undefined;
