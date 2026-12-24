@@ -194,7 +194,7 @@ impl Engine {
     /// The edge a seat stands on, in screen pixels; `None` once it is gone.
     fn seat_rect(&self, seat: &Seat, frame: &Frame, desktop: &mut dyn Desktop) -> Option<Rect> {
         match seat.target {
-            None => frame.monitors.get(seat.monitor).map(|m| Rect::new(m.frame.x, m.frame.bottom(), m.frame.width, 0.0)),
+            None => frame.monitors.get(seat.monitor).map(|m| Rect::new(m.frame.x, display_edge(m, self.fullscreen), m.frame.width, 0.0)),
             Some(id) if id < 0 => frame.monitors.get((-id - 1) as usize).and_then(|m| taskbar_strip((-id - 1) as usize, m)).map(|s| s.rect),
             Some(id) => desktop.window_rect(id),
         }
@@ -577,11 +577,12 @@ impl Engine {
         let index = frame.monitors.iter().position(|o| o == m)?;
         let windows = self.snapshot(frame, desktop);
         let taskbar = windows.iter().find(|w| w.taskbar && is_bottom_strip(&w.rect, &m.frame) && w.rect.intersects(&m.frame));
+        let fullscreen = full_screen(&windows, &m.frame);
         match taskbar {
-            Some(t) if self.mode != MODE_DISPLAY && !full_screen(&windows, &m.frame) => {
+            Some(t) if self.mode != MODE_DISPLAY && !fullscreen => {
                 Some((Seat { target: Some(t.id), kind: TASKBAR, fraction: ((x - t.rect.x) / t.rect.width).clamp(0.0, 1.0), monitor: index }, t.rect.y))
             }
-            _ => Some((Seat { target: None, kind: DISPLAY, fraction: ((x - m.frame.x) / m.frame.width).clamp(0.0, 1.0), monitor: index }, m.frame.bottom())),
+            _ => Some((Seat { target: None, kind: DISPLAY, fraction: ((x - m.frame.x) / m.frame.width).clamp(0.0, 1.0), monitor: index }, display_edge(m, fullscreen))),
         }
     }
 

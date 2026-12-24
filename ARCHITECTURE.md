@@ -858,7 +858,9 @@ To retire or rename a profile:
   leg's foot are put on it, and a hand resting on the body stays there. The
   geometry reports that floor as the support point, measured once the 0.7
   second blend into the pose has finished, and native placement puts it on the
-  edge. Every clip names its bones through `targetBones`; the mixer cannot
+  edge. On Windows that is the top of the taskbar, which would otherwise cover
+  her, or the display's own edge under a fullscreen window. Every clip names
+  its bones through `targetBones`; the mixer cannot
   blend clips that name a bone differently and leaves it in the T-pose.
 - **Avatar motion scripts.** Gestures and activities are keyframed JSON
   scripts (`motionScript.mjs` format, built-ins in `motionLibrary.mjs`) played
