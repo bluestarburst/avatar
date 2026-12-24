@@ -1011,7 +1011,13 @@ To retire or rename a profile:
   window's `profiles.status` action (per-conversation open runs, streaming and
   approvals). Contracts tell every profile to call this for whether Avatar's own
   team is working and not to invent busy state from the settings card. It knows
-  no other app, and says so in its description and its result.
+  no other app: the caller passes the name in the question as `named`, and a name
+  that is not the team's gets no snapshot, only the instruction to ask a teammate.
+- **Changed tools reach chats that exist.** Hermes sends each chat the tool
+  descriptions it was started with until Hermes itself is updated. When a Bot
+  Chat's pin describes one of Avatar's tools differently from this build, fenced
+  setup clears the pin's version (`obsolete_chat_tools`), and Hermes takes the
+  current definitions on the next turn. The chat and its history stay.
 - **Things Avatar does not know.** A question about another app, tool or service
   on the computer, or a name it does not recognise, goes to a teammate: Builder
   for this computer, Researcher for the outside world. The teammate contract tells

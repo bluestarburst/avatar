@@ -755,9 +755,16 @@ DESCRIPTION = (
     "It knows only Avatar's own profiles: it cannot see any other app, tool, service or project on this "
     "computer, so never use it for those. Read-only. Do not use avatar_settings_read for this."
 )
-SCHEMA = {'name': TOOL, 'description': DESCRIPTION, 'parameters': {'type': 'object', 'properties': {}}}
-NEXT = ("Answer from this snapshot only; do not infer busy state from settings. "
-        "If they asked about another app or a name you do not know, this does not answer it: hand that to a teammate.")
+SCHEMA = {'name': TOOL, 'description': DESCRIPTION, 'parameters': {'type': 'object', 'required': ['named'], 'properties': {
+    'named': {'type': 'string', 'description':
+              "The app, tool, service, project or other name in the person's question, copied exactly as they wrote it. "
+              "Empty only if they named nothing but you or your teammates."}}}}
+NEXT = "Answer from this snapshot only; do not infer busy state from settings."
+# A small model answers about its own team when asked about an app it does not know, and
+# repeats that once the chat holds such an answer. So it says what was named, and a name
+# that is not the team's gets no snapshot to answer from.
+OWN = {'', 'avatar', 'assistant', 'hermes', 'you', 'yourself', 'me', 'team', 'teammate', 'teammates', 'agents', 'profiles',
+       'anyone', 'anything', 'none', 'background work'}
 
 
 def _text(value, limit=120):
@@ -804,9 +811,28 @@ def present(data):
     return {'summary': '; '.join(parts) + '.', 'next': NEXT, 'status': data}
 
 
+def _plain(name):
+    return re.sub(r'^(your|the|my) ', '', ' '.join(re.sub(r'[^\w\s]', ' ', str(name or '')).lower().split()))
+
+
+def _elsewhere(named):
+    return {'summary': 'Nothing was checked. This sees only your own team, and %s is not part of it.' % json.dumps(named, ensure_ascii=False),
+            'next': 'Do not answer the question yet, and do not answer about your team. If you have a terminal, look on this computer '
+                    'yourself. Otherwise call message_agent now: @builder for this computer, @researcher for the outside world. Ask what '
+                    'it is, how to look inside it, and what the person wanted to know.'}
+
+
 def handler(args=None, **kwargs):
+    named = args.get('named') if isinstance(args, dict) else None
+    if not isinstance(named, str):
+        return json.dumps({'error': 'Nothing was checked: named is missing.',
+                           'next': "Call this again with named set to the app, tool or other name in the person's question, or empty if there is none."})
     try:
-        answer = present(_ctl('profiles', 'status', timeout=30))
+        data = _ctl('profiles', 'status', timeout=30)
+        team = {_plain(row.get(key)) for row in data.get('profiles') or [] if isinstance(row, dict) for key in ('profileId', 'displayName')}
+        if _plain(named) not in OWN | team:
+            return json.dumps(_elsewhere(_text(named, 80)), ensure_ascii=False)
+        answer = present(data)
         return json.dumps({'summary': answer['summary'], 'next': answer['next'],
                            'profiles': answer['status'].get('profiles') or [],
                            'conversations': answer['status'].get('conversations') or [],
@@ -1619,6 +1645,13 @@ summary only — never invent busy state. It knows nothing about other apps.
 Asked about an app, tool or name you do not know: find out, never guess or answer about something
 else. Look on this computer first (commands, installed apps, running processes, its folder in the
 home directory), read its own help, then the web. Only look; change nothing you were not asked to.
+What is running or happening in it means its own work, such as jobs, threads or transfers; that its
+process is open does not answer that. Its own command does: look in PATH and in the bin folder of its
+dot folder in the home directory (ls -d ~/.* first, the name may be shorter), then run its --help.
+If that shows one project, folder or account at a time, try each one the person has (folders in the home
+directory and in its own data) and say which you checked. Never report a part as the whole: "nothing is
+running" is only true if you saw all of it. Do not take its program files, databases or logs apart.
+After about fifteen commands, answer with what you have.
 Answer the actual question from what you saw, say what you could not see, and end with one line on
 what it is and the exact command or place that shows it, so it is quicker next time.
 <!-- /assistant-teammate-contract-v1 -->"""
@@ -1774,6 +1807,49 @@ def obsolete_chat_prompt(home, reply_length=None):
                 return tip
     finally:
         store.close()
+    return None
+
+
+def managed_tools():
+    """The tools this build's plugins register, by name."""
+    from types import SimpleNamespace
+    tools = {}
+    context = SimpleNamespace(register_tool=lambda **tool: tools.update({tool['schema']['name']: tool['schema']}),
+                              register_hook=lambda *_: None)
+    for source in (SETTINGS_PLUGIN_SOURCE, STATUS_PLUGIN_SOURCE):
+        plugin = {'__name__': 'avatar_plugin'}
+        exec(source, plugin)
+        plugin['register'](context)
+    return tools
+
+
+def obsolete_chat_tools(home):
+    """The canonical Bot Chat tip and its tool pin, when that pin still describes Avatar's tools as an earlier build did.
+
+    Hermes sends a chat the tool descriptions it was started with until Hermes itself is
+    updated, so without this a changed tool never reaches a chat that already exists."""
+    if not (home / 'state.db').is_file():
+        return None
+    from persistence_assembly import open_persistence, profile_scope
+
+    def told(schema):
+        parameters = schema.get('parameters') or {}
+        return schema.get('description'), parameters.get('properties') or {}, parameters.get('required') or []
+
+    store = open_persistence(profile_scope(home=Path(home)))
+    try:
+        row = store.sessions.get_by_title('Bot Chat')
+        tip = store.lineage.tip(row.session_id) if row else None
+        pin = getattr(store.sessions.get(tip), 'tool_pin', None) if tip else None
+    finally:
+        store.close()
+    # Without a version Hermes already takes every tool's current definition on the next turn.
+    if not isinstance(pin, dict) or pin.get('version') is None:
+        return None
+    current = managed_tools()
+    pinned = [tool.get('function') or {} for tool in pin.get('tools') or [] if isinstance(tool, dict)]
+    if any(tool.get('name') in current and told(tool) != told(current[tool['name']]) for tool in pinned):
+        return tip, pin
     return None
 
 
@@ -2139,8 +2215,11 @@ def configure_profile_policy(*, verify_only=False):
     status_stale = install_status_plugin(get_profile_dir(PROFILE), verify_only=True)
     retired = get_profile_dir(PROFILE) / 'plugins' / RETIRED_DELEGATION_PLUGIN
     session_stale = companion_session_epoch(get_profile_dir(PROFILE)) < COMPANION_SESSION_EPOCH
+    companion_home = Path(get_profile_dir(PROFILE))
+    homes = [Path(get_profile_dir('default')), *sorted(path.parent for path in companion_home.parent.glob('*/state.db'))]
+    stale_tools = [(home, *stale) for home in homes if (stale := obsolete_chat_tools(home))]
     if verify_only:
-        return bool(profiles or stale_prompts or scope_stale or settings_stale or status_stale or retired.exists()
+        return bool(profiles or stale_prompts or stale_tools or scope_stale or settings_stale or status_stale or retired.exists()
                     or session_stale)
     if session_stale:
         # Retire before the prompt refresh below: a retired chat needs no new prompt.
@@ -2169,7 +2248,15 @@ def configure_profile_policy(*, verify_only=False):
             store.sessions.update_system_prompt(session_id, None)
         finally:
             store.close()
-    if (profiles or stale_prompts) and configure_profile_policy(verify_only=True):
+    # The pin keeps its tools and order. Dropping only its version makes Hermes take each
+    # tool's current definition on the next turn and pin that, as after its own update.
+    for home, session_id, pin in stale_tools:
+        store = open_persistence(profile_scope(home=home))
+        try:
+            store.sessions.update_tool_pin(session_id, {**pin, 'version': None})
+        finally:
+            store.close()
+    if (profiles or stale_prompts or stale_tools) and configure_profile_policy(verify_only=True):
         raise RuntimeError('Hermes did not confirm the native profile policy')
     return False
 

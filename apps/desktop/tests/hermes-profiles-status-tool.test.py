@@ -187,15 +187,28 @@ class ProfilesStatusToolTest(unittest.TestCase):
 
     def test_handler_returns_json_the_model_can_paraphrase(self):
         self.stub_ctl(json.dumps(STATUS))
-        answer = json.loads(load_plugin()['handler']({}))
+        answer = json.loads(load_plugin()['handler']({'named': ''}))
         self.assertIn('Avatar (streaming)', answer['summary'])
         self.assertEqual(len(answer['profiles']), 3)
         self.assertEqual(answer['desktop']['backgroundClaim']['profile'], 'curiosity')
         self.assertIn('do not infer busy state from settings', answer['next'])
 
+    def test_a_question_about_another_app_gets_no_team_status_to_answer_from(self):
+        self.stub_ctl(json.dumps(STATUS))
+        handler = load_plugin()['handler']
+        for named in ('t3code', 'Blender', 'the render'):
+            answer = json.loads(handler({'named': named}))
+            self.assertEqual(sorted(answer), ['next', 'summary'], named)
+            self.assertIn(named, answer['summary'])
+            self.assertIn('message_agent', answer['next'])
+        for named in ('', 'Builder', 'your team', '@curiosity', 'You'):
+            self.assertIn('profiles', json.loads(handler({'named': named})), named)
+        # A chat that learned to call it with nothing is asked for the name instead.
+        self.assertIn('named', json.loads(handler({}))['next'])
+
     def test_failures_are_a_short_error(self):
         self.stub_ctl('The Assistant desktop is not running.', code=1)
-        answer = json.loads(load_plugin()['handler']({}))
+        answer = json.loads(load_plugin()['handler']({'named': ''}))
         self.assertIn('not running', answer['error'])
         self.assertNotIn('profiles', answer)
 
