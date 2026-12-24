@@ -48,7 +48,7 @@ export function avatarSpeech(snapshot:AssistantPresentationSnapshot) {
   return [...messages.values()];
 }
 
-export function mountAvatarChat(root:HTMLElement,geometry:()=>{hit:Rect;head?:Rect;placement?:number;supportReady?:boolean;aloft?:boolean;errand?:boolean;through?:boolean}|undefined,canSend:boolean,renderReports?:RenderAvatarReports,renderMarkdown?:RenderAvatarMarkdown) {
+export function mountAvatarChat(root:HTMLElement,geometry:()=>{hit:Rect;head?:Rect;placement?:number;supportReady?:boolean;aloft?:boolean;errand?:boolean;trip?:object;through?:boolean}|undefined,canSend:boolean,renderReports?:RenderAvatarReports,renderMarkdown?:RenderAvatarMarkdown) {
   const reportViews=new Map<string,{fingerprint:string;dispose:()=>void}>();
   const markdownViews=new Map<string,{value:string;rendered?:string;update(value:string):void;dispose():void}>();
   const messageBubbles=new Map<string,HTMLElement>();
@@ -421,8 +421,8 @@ export function mountAvatarChat(root:HTMLElement,geometry:()=>{hit:Rect;head?:Re
   }
   const hover=(point:{x:number;y:number}|null)=>{
     if(uiDrag)return;
-    // Up at the glass she came to the pointer, not the pointer to her.
-    const at=geometry(),hit=at?.through?undefined:at?.hit;
+    // On a trip through depth she passes the pointer; the pointer did not go to her.
+    const at=geometry(),hit=at?.trip||at?.through?undefined:at?.hit;
     const speechRect=speech.getBoundingClientRect(),composerRect=form.getBoundingClientRect();
     const overComposer=opened&&Boolean(point&&point.x>=composerRect.left&&point.x<=composerRect.right&&point.y>=composerRect.top&&point.y<=composerRect.bottom);
     const overSpeech=!speech.hidden&&!overComposer&&Boolean(point&&point.x>=speechRect.left&&point.x<=speechRect.right&&point.y>=speechRect.top&&point.y<=speechRect.bottom);
