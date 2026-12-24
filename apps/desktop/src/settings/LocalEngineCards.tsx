@@ -205,12 +205,13 @@ export function LocalEngineCards({ client, runtime, chats, download, onSnapshot,
                     {client.local ? "This" : "That"} computer doesn’t have enough memory to run an AI well. Connect a service below instead.
                   </ProviderStatement>;
 
+  const keepReady = <KeepModelReady client={client} runtime={runtime} onSnapshot={onSnapshot} />;
   return <EngineStates.Provider value={reportState}>
     {statement}
     <ProviderGrid title={client.local ? "On this computer" : "On that computer"} description="Private and free.">
-    <StrataCard client={client} hardware={hardware} managed={strata} onManagedChanged={reloadStrata} onChanged={onChanged}
+    <StrataCard client={client} keepReady={keepReady} hardware={hardware} managed={strata} onManagedChanged={reloadStrata} onChanged={onChanged}
       recommendation={autoPlan?.steps[0]?.engine === "strata" ? autoPlan.recommendation : undefined} />
-    <AvatarLlamaCard client={client} onChanged={onChanged} recommendation={recommendation}
+    <AvatarLlamaCard client={client} keepReady={keepReady} onChanged={onChanged} recommendation={recommendation}
       defaultEngine={autoPlan?.steps[0]?.engine === "avatar-llama"}
       stockRecommendation={stockRecommendation} onDefaultsChanged={() => setDefaultsRevision((n) => n + 1)} />
     <OllamaCard client={client} runtime={runtime} download={download} onSnapshot={onSnapshot} onChanged={onChanged} recommendation={recommendation} />
@@ -219,6 +220,19 @@ export function LocalEngineCards({ client, runtime, chats, download, onSnapshot,
     <CustomLocalEngines client={client} onChanged={onChanged} />
     </ProviderGrid>
   </EngineStates.Provider>;
+}
+
+/** One setting per computer, shown with each engine Avatar runs. */
+function KeepModelReady({ client, runtime, onSnapshot, engine }: {
+  client: DeviceRuntimeClient;
+  runtime: DeviceRuntimeSnapshot | null;
+  onSnapshot(snapshot: DeviceRuntimeSnapshot): void;
+  engine?: "ollama";
+}) {
+  return <ToggleField label="Keep the model ready" selected={runtime?.keepModelReady ?? false}
+    disabled={!client.online || !runtime}
+    onChange={value => void client.mutate({ keepModelReady: value }).then(onSnapshot).catch(() => undefined)}
+    description={`${engine === "ollama" ? "Load Avatar’s Ollama model at launch and keep it in memory. When off, Ollama releases the model after 10 idle minutes. " : ""}Replies start sooner because Avatar gets the model ready when you start typing, even if you don’t send the message.`} />;
 }
 
 function OllamaCard({ client, runtime, download, onSnapshot, onChanged, recommendation }: {
@@ -267,10 +281,7 @@ function OllamaCard({ client, runtime, download, onSnapshot, onChanged, recommen
     disabled={!client.online || !runtime?.canManageRuntimes}
     note={!runtime ? "Reading this device…" : external ? "This device uses an external model server. Manage its models on that server."
       : !inventory ? "Ollama is not available on this device." : undefined}>
-    {inventory && !external ? <ToggleField label="Keep the model ready" selected={runtime?.keepModelReady ?? false}
-      disabled={!client.online || !runtime}
-      onChange={value => void client.mutate({ keepModelReady: value }).then(onSnapshot).catch(() => undefined)}
-      description="Load Avatar’s Ollama model at launch and keep it in memory. When off, Ollama releases the model after 10 idle minutes." /> : null}
+    {inventory && !external ? <KeepModelReady client={client} runtime={runtime} onSnapshot={onSnapshot} engine="ollama" /> : null}
   </EngineCard>;
 }
 
@@ -409,8 +420,9 @@ function LlamacppCard({ client, onChanged, onHost, recommendation, apiRef, child
  * serving (256K context, 4+ slots, conversation KV reuse); other Strata models
  * remain experimental until individually qualified.
  */
-function StrataCard({ client, hardware, managed, onManagedChanged, onChanged, recommendation }: {
+function StrataCard({ client, keepReady, hardware, managed, onManagedChanged, onChanged, recommendation }: {
   client: DeviceRuntimeClient;
+  keepReady: ReactNode;
   hardware?: LocalHardware;
   /** Strata as Avatar runs it; only on this computer. */
   managed?: ManagedStrataStatus;
@@ -502,6 +514,7 @@ function StrataCard({ client, hardware, managed, onManagedChanged, onChanged, re
     recommendation={recommendation} defaultEngine={recommendation !== undefined}
     availableLabel="Run in Strata" disabled={!client.online} note={note} detail={detail} noteTone={!progress && failure ? "error" : undefined}
     link={status?.state === "not-installed" && !runs ? { label: "Install Strata", href: status.installUrl } : undefined}>
+    {keepReady}
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <Input className="w-60" placeholder="Custom Strata URL (e.g. http://127.0.0.1:8090)"
         aria-label="Custom Strata endpoint URL" value={endpointInput}
@@ -710,8 +723,9 @@ function CustomLocalEngines({ client, onChanged }: {
 }
 
 /** Avatar's own llama.cpp on this computer, with launch settings per hardware tier. */
-function AvatarLlamaCard({ client, onChanged, recommendation, defaultEngine, stockRecommendation, onDefaultsChanged }: {
+function AvatarLlamaCard({ client, keepReady, onChanged, recommendation, defaultEngine, stockRecommendation, onDefaultsChanged }: {
   client: DeviceRuntimeClient;
+  keepReady: ReactNode;
   onChanged?(): void;
   recommendation?: LocalModelDefault;
   /** This computer's primary model runs here rather than on Strata. */
@@ -744,6 +758,7 @@ function AvatarLlamaCard({ client, onChanged, recommendation, defaultEngine, sto
   return <EngineCard id="avatar-llama" title="Avatar llama.cpp" label="llama.cpp" description="Runs on almost any computer, tuned by Avatar" snapshot={snapshot} endpoint={status?.server.endpoint} actions={actions}
     providerFallback="Avatar" recommendation={recommendation} recommendSettings defaultEngine={defaultEngine}
     disabled={!client.online} note={progress || status?.error || undefined} detail={detail} noteTone={!progress && status?.error ? "error" : undefined}>
+    {keepReady}
     {recommendation && stockRecommendation ? <AvatarLlamaSettings
       recommendation={recommendation} stock={stockRecommendation} onChanged={onDefaultsChanged} /> : null}
   </EngineCard>;
