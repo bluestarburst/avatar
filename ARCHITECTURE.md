@@ -971,9 +971,16 @@ To retire or rename a profile:
   two sentences. It does not report live busy state. Changes go to `@builder`
   through the approval-gated `avatar` path below. The same plugin's
   `avatar_motion` tool runs `avatar motion play <name>` when the person asks it
-  to act something out, on the computer that runs the turn. Every other desktop
-  watching the reply live plays the same built-in motion from the tool's result
-  (`remoteMotion.ts`). Motions asked for in one go play in turn. New motions are
+  to act something out, on the computer that runs the turn. While she is on another
+  desktop, that one plays the same built-in motion from the reply it is watching
+  (`remoteMotion.ts`), and the computer running the turn plays nothing.
+  She is on one desktop at a time (`characterPresence.ts`). Each desktop saves
+  whether it can show her, when the person last sent a message or called from it
+  and whether computer use is running on it, in `character` of its replicated
+  runtime state. Every desktop derives her place from those states: computer use
+  first, then the latest use, among desktops that are connected and have her
+  turned on. The others hide her window without changing a preference. Desktops
+  that cannot reach each other each show her. Motions asked for in one go play in turn. New motions are
   written and saved by a teammate with a shell. `avatar_history_read` and `avatar_history_remove` run `avatar history
   list|remove assistant-companion` when the person asks Avatar to delete chat
   messages; the removal waits for the owner's approval card.

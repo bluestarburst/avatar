@@ -42,6 +42,8 @@ export interface AvatarRenderer {
   stopMotion?():void;
   /** Hermes work it is doing on its own, such as a scheduled exploration. */
   setBackgroundWork?(kind:'explore'|'research'|null):void;
+  /** Whether her window is on screen. Hidden, she rests and draws nothing. */
+  setShown?(value:boolean):void;
   setSeated?(seated:boolean):void;
   setPlacement?(kind:number):void;
   setViewport?(rect:{x:number;y:number;width:number;height:number}):void;
@@ -918,11 +920,13 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     marks.update(work,errandHere(),elapsed,phase==='approval'&&work.step?.stage==='aim',locomotion?.facing??1,locomotion?.kind==='hover');
     }
   }
+  let shown=true;
   function visibility() {
-    if(document.hidden){overlayBudget.deactivate(ownerToken);resetBody();}
+    const hidden=document.hidden||!shown;
+    if(hidden){overlayBudget.deactivate(ownerToken);resetBody();}
     else overlayBudget.activate(ownerToken);
     previousTime = 0;
-    renderer.setAnimationLoop(document.hidden ? null : animate);
+    renderer.setAnimationLoop(hidden ? null : animate);
   }
   document.addEventListener('visibilitychange', visibility);
   visibility();
@@ -942,6 +946,8 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const motion=spec.motion!==undefined?normalizeMotion(spec.motion):builtinMotion(String(spec.name??''));
       if(!motion)throw new Error(`There is no built-in motion named "${String(spec.name??'')}".`);
       const seconds=typeof spec.seconds==='number'&&Number.isFinite(spec.seconds)?Math.min(120,Math.max(.5,spec.seconds)):motion.loop?Math.max(8,motion.duration*2):motion.duration;
+      // She is hidden here or on another computer, which plays it from the reply. Nothing waits to play late.
+      if(!shown)return {name:motion.name,label:motion.label,seconds};
       if(reducedMotion.matches)throw new Error('Nothing moved: this computer is set to reduce motion.');
       const now=asked.ask({motion,seconds},elapsed,requested?!requested.own:Boolean(motionLayer?.request)&&!ownRequest);
       memory.reset();response=waitingCue=undefined;director.stop();if(now)requested={...now,expires:elapsed+600};flourish=null;idleTracker.activity(elapsed);
@@ -981,6 +987,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       hopStart=-Infinity;
       motionLayer?.stop();
     },
+    setShown(value){if(shown===value)return;shown=value;visibility();},
     setBackgroundWork(kind){background=kind==='explore'||kind==='research'?kind:null;},
     touch(point){
       life.event('touch',elapsed);

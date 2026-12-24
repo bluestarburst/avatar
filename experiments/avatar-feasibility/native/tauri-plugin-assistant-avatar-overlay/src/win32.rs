@@ -35,7 +35,7 @@ use windows_sys::{core::BOOL, Win32::{
         WindowsAndMessaging::{
             EnumWindows, GetWindow, GW_CHILD, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetSystemMetrics,
             GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-            SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW, WindowFromPoint, GA_ROOT,
+            SetWindowLongPtrW, SetWindowPos, ShowWindow, SW_HIDE, SW_SHOWNA, SystemParametersInfoW, WindowFromPoint, GA_ROOT,
             GWL_EXSTYLE, SM_CXDOUBLECLK, SM_SWAPBUTTON, GWL_STYLE, SPI_GETCLIENTAREAANIMATION,
             SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING,
             SWP_NOSIZE, SWP_NOZORDER, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_THICKFRAME,
@@ -565,10 +565,13 @@ fn attached(app: &AppHandle<Wry>) -> Option<Arc<Overlay>> {
     overlay
 }
 
-/// Tray visibility: the window is hidden and shown, never destroyed.
+/// The window is hidden and shown, never destroyed. Showing it must not take the
+/// keyboard: she may be arriving while Hermes types in another application.
 pub fn set_visible(app: &AppHandle<Wry>, visible: bool) -> Result<(), String> {
     let window = app.get_webview_window(AVATAR_WINDOW_LABEL).ok_or("Avatar window unavailable.")?;
-    if visible { window.show() } else { window.hide() }.map_err(|e| e.to_string())
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as HWND;
+    unsafe { ShowWindow(hwnd, if visible { SW_SHOWNA } else { SW_HIDE }) };
+    Ok(())
 }
 
 pub fn next_display(app:&AppHandle<Wry>)->Result<(),String>{

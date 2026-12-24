@@ -22,7 +22,7 @@ pub(crate) fn valid_snapshot(value: &Value) -> bool {
                 "setup",
                 "canManageRuntimes",
             ],
-            &["envelopes", "maxVramPercent", "inferenceHostingEnabled"],
+            &["envelopes", "maxVramPercent", "inferenceHostingEnabled", "character"],
         )
         && value["deviceId"].as_str().is_some_and(|id| {
             !id.is_empty()
@@ -46,6 +46,12 @@ pub(crate) fn valid_snapshot(value: &Value) -> bool {
         && nullable(&value["ollama"], ollama)
         && value["keepModelReady"].is_boolean()
         && optional(value, "inferenceHostingEnabled", Value::is_boolean)
+        && optional(value, "character", |item| {
+            fields(item, &["shown", "activeAt", "working"], &[])
+                && item["shown"].is_boolean()
+                && item["working"].is_boolean()
+                && item["activeAt"].as_u64().is_some()
+        })
         && list(&value["installations"], 3, installation)
         && nullable(&value["backgroundService"], |service| {
             let keys = ["supported", "enabled", "running", "ready"];

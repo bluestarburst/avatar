@@ -61,22 +61,25 @@ fn write(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Create or remove the overlay on the main thread. No-op where unsupported.
+/// Create or remove the overlay. No-op where unsupported.
 fn present(app: &tauri::AppHandle, on: bool) -> Result<(), String> {
+    on_main(app, move |app| if on { show(app) } else { tauri_plugin_assistant_avatar_overlay::deactivate(app) })
+}
+
+fn on_main(app: &tauri::AppHandle, change: impl FnOnce(&tauri::AppHandle) -> Result<(), String> + Send + 'static) -> Result<(), String> {
     if !OVERLAY_SUPPORTED { return Ok(()); }
     let handle = app.clone();
     let (sender, receiver) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
-        let result = if on { show(&handle) } else { tauri_plugin_assistant_avatar_overlay::deactivate(&handle) };
-        let _ = sender.send(result);
+        let _ = sender.send(change(&handle));
     }).map_err(|error| error.to_string())?;
     receiver.recv_timeout(std::time::Duration::from_secs(10)).map_err(|_| "The avatar overlay did not respond.".to_string())?
 }
 
 fn show(app: &tauri::AppHandle) -> Result<(), String> {
     tauri_plugin_assistant_avatar_overlay::activate(app)?;
-    if let Some(window) = app.get_webview_window(AVATAR_WINDOW) {
-        return window.show().map_err(|error| error.to_string());
+    if app.get_webview_window(AVATAR_WINDOW).is_some() {
+        return Ok(());
     }
     // Same window contract the separate Avatar shell declared statically.
     let builder = tauri::WebviewWindowBuilder::new(app, AVATAR_WINDOW, tauri::WebviewUrl::App("avatar.html".into()))
@@ -85,7 +88,7 @@ fn show(app: &tauri::AppHandle) -> Result<(), String> {
         .decorations(false)
         .always_on_top(true)
         .accept_first_mouse(true)
-        .visible(true);
+        .visible(tauri_plugin_assistant_avatar_overlay::is_shown(app));
     #[cfg(target_os = "macos")]
     let builder = builder.transparent(true);
     // WebView2 needs a transparent host window as well as a transparent page.
@@ -115,6 +118,15 @@ pub fn restore(app: &tauri::AppHandle) {
 
 pub fn status(app: &tauri::AppHandle) -> Status {
     Status { enabled: enabled(app), overlay_supported: OVERLAY_SUPPORTED }
+}
+
+/// She is on one of the person's computers at a time; the main window decides which
+/// (`characterPresence.ts`). Being away hides her here and changes no preference.
+pub async fn set_here(app: tauri::AppHandle, here: bool) -> Result<Status, String> {
+    let window_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || on_main(&window_app, move |app| tauri_plugin_assistant_avatar_overlay::set_here(app, here)))
+        .await.map_err(|_| "The avatar overlay change stopped unexpectedly.".to_string())??;
+    Ok(status(&app))
 }
 
 pub async fn set(app: tauri::AppHandle, on: bool) -> Result<Status, String> {

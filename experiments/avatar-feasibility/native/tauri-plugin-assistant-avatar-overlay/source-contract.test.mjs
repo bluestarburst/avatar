@@ -20,13 +20,14 @@ test('all ten registered overlay commands retain the fixed caller guard',()=>{
 
 test('only the explicit app-open action targets main and only known preference/error notifications broadcast',()=>{
   const lookups=[...tray.matchAll(/\.get_webview_window\(([^)]+)\)/g)].map(match=>match[1]);
-  assert.deepEqual(lookups,['AVATAR_WINDOW_LABEL','AVATAR_WINDOW_LABEL','"main"','AVATAR_WINDOW_LABEL']);
+  assert.deepEqual(lookups,['AVATAR_WINDOW_LABEL','AVATAR_WINDOW_LABEL','AVATAR_WINDOW_LABEL','AVATAR_WINDOW_LABEL','"main"','AVATAR_WINDOW_LABEL']);
   assert.match(tray,/"assistant-open" => \{\s*if let Some\(window\)=current.get_webview_window\("main"\)/);
   const emissions=[...tray.matchAll(/\.emit_to\(([^,]+),/g)].map(match=>match[1]);
-  assert.equal(emissions.length,4);assert.ok(emissions.every(target=>target==='AVATAR_WINDOW_LABEL'));
+  assert.equal(emissions.length,5);assert.ok(emissions.every(target=>target==='AVATAR_WINDOW_LABEL'||target==='"main"'));
+  assert.match(tray,/emit_to\("main","assistant-character-wanted",\(\)\)/);
   assert.deepEqual([...tray.matchAll(/\.emit\(([^,]+),/g)].map(match=>match[1]),
     ['"assistant-overlay-preferences"','"assistant-tts-error"','"avatar-preferences-error"','"avatar-preferences-error"']);
-  assert.match(body(tray,'set_visible'),/return Err\("Avatar window unavailable\."\.into\(\)\)/);
+  assert.match(body(tray,'present'),/return Err\("Avatar window unavailable\."\.into\(\)\)/);
 });
 
 test('closing avatar releases its borrowed content and closes only avatar, never exits shared app',()=>{

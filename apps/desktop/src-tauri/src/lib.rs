@@ -446,7 +446,8 @@ async fn assistant_desktop_ollama_delete_model(
 }
 
 #[tauri::command]
-async fn assistant_desktop_avatar_mode(app: tauri::AppHandle, enabled: Option<bool>) -> Result<avatar_mode::Status, String> {
+async fn assistant_desktop_avatar_mode(app: tauri::AppHandle, enabled: Option<bool>, here: Option<bool>) -> Result<avatar_mode::Status, String> {
+    if let Some(here) = here { avatar_mode::set_here(app.clone(), here).await?; }
     match enabled { Some(enabled) => avatar_mode::set(app, enabled).await, None => Ok(avatar_mode::status(&app)) }
 }
 

@@ -3,7 +3,7 @@ import type { DeviceRuntimesHandler, HermesModelsCommand, HermesModelsResult } f
 import {
   deviceRuntimeDownloadProgressSchema, deviceRuntimeSetupSummarySchema, deviceRuntimeSnapshotSchema,
   type DeviceRuntimeDownloadProgress, type DeviceRuntimeEventPayload, type DeviceRuntimeMutation,
-  type DeviceRuntimeSnapshot,
+  type CharacterState, type DeviceRuntimeSnapshot,
 } from "@assistant/core/browser";
 import { canonicalJson } from "@assistant/core/conversation";
 import type { DesktopHistoryReplication } from "../replicatedHistory/desktopHistoryReplication.js";
@@ -46,6 +46,8 @@ export interface DeviceRuntimeHost extends DeviceRuntimesHandler {
   subscribe(listener: Listener): () => void;
   start(): () => void;
   changed(): void;
+  /** Save this computer's character state now, without reading everything else again. */
+  characterChanged(): Promise<void>;
 }
 
 export function createDeviceRuntimeHost(options: {
@@ -57,6 +59,7 @@ export function createDeviceRuntimeHost(options: {
   publish(event: DeviceRuntimeEventPayload): Promise<void>;
   replica(): DesktopHistoryReplication | undefined;
   committed(): Promise<void>;
+  character?(): CharacterState | undefined;
 }): DeviceRuntimeHost {
   const listeners = new Set<Listener>();
   const downloads = new Map<Download["kind"], DeviceRuntimeDownloadProgress>();
@@ -66,6 +69,7 @@ export function createDeviceRuntimeHost(options: {
   let changeTimer: ReturnType<typeof setTimeout> | undefined;
   let syncing = Promise.resolve();
   let lastBroadcast: string | undefined;
+  let lastSnapshot: DeviceRuntimeSnapshot | undefined;
   let modelJob: string | undefined;
   let retrying = false;
   let observedSetup: NativeSetupStatus | null = null;
@@ -175,9 +179,10 @@ export function createDeviceRuntimeHost(options: {
   }
 
   async function persistAndBroadcast(snapshot: DeviceRuntimeSnapshot) {
-    const { activeDownload: _download, ...saved } = snapshot;
-    const fingerprint = ({ updatedAt: _time, ...value }: typeof saved) => canonicalJson(JSON.parse(JSON.stringify(value)));
-    const current = fingerprint(saved);
+    lastSnapshot = snapshot;
+    const { activeDownload: _download, ...settings } = snapshot;
+    const fingerprint = ({ updatedAt: _time, ...value }: typeof settings & { character?: CharacterState }) => canonicalJson(JSON.parse(JSON.stringify(value)));
+    const current = fingerprint(settings);
     if (current !== lastBroadcast) {
       lastBroadcast = current;
       notify({ kind: "snapshot", snapshot });
@@ -186,7 +191,10 @@ export function createDeviceRuntimeHost(options: {
     const replica = options.replica();
     if (!replica) return;
     const previous = (await replica.store.deviceRuntimeStates()).find(row => row.deviceId === options.deviceId);
-    if (options.replica() !== replica || (previous && fingerprint(previous.snapshot) === current)) return;
+    // Before she is placed after a launch, the last saved state still stands.
+    const character = options.character?.() ?? previous?.snapshot.character;
+    const saved = { ...settings, ...(character ? { character } : {}) };
+    if (options.replica() !== replica || (previous && fingerprint(previous.snapshot) === fingerprint(saved))) return;
     await replica.store.putDeviceRuntimeState(saved);
     replica.notifyChanged();
     await options.committed();
@@ -197,6 +205,16 @@ export function createDeviceRuntimeHost(options: {
     const snapshot = await read();
     if (!live) return;
     await persistAndBroadcast(snapshot);
+  }
+
+  function characterChanged() {
+    if (!live) return Promise.resolve();
+    const saving = syncing.then(async () => {
+      if (!lastSnapshot) return sync();
+      await persistAndBroadcast({ ...lastSnapshot, updatedAt: new Date().toISOString() });
+    });
+    syncing = saving.catch(reportFailure);
+    return saving;
   }
 
   function changed() {
@@ -279,7 +297,7 @@ export function createDeviceRuntimeHost(options: {
     if (!isTauriEnvironment() || !options.allowPreparation()) throw new Error("Runtime preparation is unavailable on this computer.");
   }
   return {
-    read, start, changed,
+    read, start, changed, characterChanged,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     mutate(patch: DeviceRuntimeMutation) {
       return write(async () => {

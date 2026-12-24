@@ -66,12 +66,13 @@ const createRenderer:typeof mountAvatarRenderer=host=>{
  const frames=window.BroadcastChannel ? chatFrames() : undefined;
  const renderer=mountAvatarRenderer(host,frames?.draw);
  const stopReplay=listen('avatar-replay-reactions',()=>renderer.replayReactions?.());
+ const stopVisibility=listen<boolean>('avatar-visibility',event=>renderer.setShown?.(event.payload));
  let modelLoad=new AbortController();
  const welcome=document.createElement('div');welcome.setAttribute('data-overlay-region','');
  Object.assign(welcome.style,{position:'absolute',top:'70px',left:'40px',width:'340px',maxWidth:'calc(100vw - 80px)',zIndex:'20'});
  host.parentElement!.append(welcome);const welcomeRoot=createRoot(welcome);
  welcomeRoot.render(<section className="grid gap-3 rounded-xl border border-border bg-popover p-4 text-sm text-foreground shadow-popover"><header className="grid gap-0.5"><h2 className="text-base font-semibold leading-6">Welcome to Avatar</h2><p className="text-xs text-muted-foreground">Bring a character to your desktop.</p></header><p className="text-muted-foreground">Choose a self-contained VRM model, then open Avatar to sign in and configure your model connection.</p><div className="flex flex-wrap gap-2"><Button onClick={()=>void invoke('plugin:assistant-avatar-overlay|settings_action',{id:'avatar-model'})}>Choose VRM</Button><Button variant="outline" onClick={()=>void invoke('plugin:assistant-avatar-overlay|settings_action',{id:'assistant-open'})}>Set up Avatar</Button></div></section>);
- return {...renderer,async loadModel(file:File){modelLoad.abort();const current=new AbortController();modelLoad=current;const loaded=await renderer.loadModel(file);if(loaded&&!current.signal.aborted)welcome.hidden=true;return loaded;},dispose(){void stopReplay.then(stop=>stop());frames?.dispose();modelLoad.abort();welcomeRoot.unmount();welcome.remove();renderer.dispose();}};
+ return {...renderer,async loadModel(file:File){modelLoad.abort();const current=new AbortController();modelLoad=current;const loaded=await renderer.loadModel(file);if(loaded&&!current.signal.aborted)welcome.hidden=true;return loaded;},dispose(){void stopReplay.then(stop=>stop());void stopVisibility.then(stop=>stop());frames?.dispose();modelLoad.abort();welcomeRoot.unmount();welcome.remove();renderer.dispose();}};
 };
 const renderGuidanceControls=({onStop,pending,feedback,instruction,canStop,canTakeover,onTakeover,onHandback,desktopSupported,humanControl,ownsControl,controlPending,onPause,onResume,canPause,canResume,goalPending}:import('../../../../experiments/avatar-feasibility/src/NativeAvatarPresentation.js').GuidanceControlProps)=><section aria-label="Computer guidance" className="grid gap-2 rounded-xl border border-border bg-popover p-3 text-sm text-foreground shadow-popover">
  <h2 className="text-sm font-medium">Computer guidance</h2><div className="flex flex-wrap items-center gap-2">

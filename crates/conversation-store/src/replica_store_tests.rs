@@ -1535,6 +1535,22 @@ fn a_newer_builds_runtime_state_keeps_the_settings_stream_flowing() {
 }
 
 #[test]
+fn where_the_character_may_be_is_checked_like_every_other_setting() {
+    for (character, outcome) in [
+        (json!({"shown": true, "activeAt": 1_798_000_000_000u64, "working": false}), "applied"),
+        (json!({"shown": true, "activeAt": -1, "working": false}), "rejected"),
+        (json!({"shown": true, "activeAt": 1, "working": false, "app": "notepad"}), "rejected"),
+    ] {
+        let mut f = fixture();
+        let mut event = runtime_event("host", true);
+        event["snapshot"]["character"] = character.clone();
+        let (seq, previous) = own_head(&f.host, PROFILE_STREAM);
+        let entry = sign_kind(&f.host, PROFILE_STREAM, seq + 1, previous, event);
+        assert_eq!(ingest(&mut f.phone.conn, &f.host.id, &[entry]).unwrap().outcome, outcome, "{character}");
+    }
+}
+
+#[test]
 fn device_runtime_states_converge_by_hlc_and_backfill_the_offline_query() {
     let mut f = fixture();
     let latest = runtime_event("host", true);
