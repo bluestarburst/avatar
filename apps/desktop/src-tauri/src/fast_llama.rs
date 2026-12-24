@@ -125,6 +125,11 @@ pub(crate) fn server_binary(root: &Path) -> Option<PathBuf> {
     find_server(&release_dir(root))
 }
 
+/// Any build counts: `serve` replaces one from an earlier Avatar on the next load.
+fn any_build_installed(root: &Path) -> bool {
+    find_server(&root.join("releases")).is_some()
+}
+
 /// NVIDIA's driver reports the newest CUDA it runs in the `nvidia-smi` banner.
 fn cuda_major() -> Option<u32> {
     let output = crate::hidden_process::command("nvidia-smi").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
@@ -735,7 +740,7 @@ fn running_status(running: &Running) -> Value {
 
 pub(crate) async fn status(app: &tauri::AppHandle) -> Result<Value, String> {
     let root = root(app)?;
-    let installed = server_binary(&root).is_some();
+    let installed = any_build_installed(&root);
     // A launch holds the slot while the model loads; report it rather than wait.
     let server = match RUNNING.try_lock() {
         Err(_) => json!({"state": "starting"}),
@@ -863,6 +868,17 @@ mod tests {
         assert_eq!(file_owner("Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"), "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS");
         assert_eq!(file_owner("mmproj-Qwen3.8-27B-UD-Q4_K_M.gguf"), "Qwen3.8-27B-UD-Q4_K_M");
         assert_eq!(file_owner("gemma-4-12b-it-qat-q4_0.gguf"), "gemma-4-12b-it-qat-q4_0");
+    }
+
+    #[test]
+    fn a_build_from_an_earlier_avatar_still_counts_as_installed() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(!any_build_installed(root.path()));
+        let old = root.path().join("releases").join("b1");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join(SERVER), b"server").unwrap();
+        assert!(any_build_installed(root.path()));
+        assert!(server_binary(root.path()).is_none(), "the next load installs this release's build");
     }
 
     #[test]
