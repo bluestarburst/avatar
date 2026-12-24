@@ -1,6 +1,6 @@
 import {createMotionRequests} from './motionRequests.js';
 import { createStance } from './standing';
-import { createFloorRest, measureGirth } from './lying.js';
+import { createFloorRest, measureFlesh } from './lying.js';
 import {createLife,framing,type SceneAction,type Observation} from './life.js';
 import { sampleReveal, type ReplyEdgeSide } from './performance.js';
 import { createActivityMemory, createSupportTracker, fitBody, createBodyDirector, ledgeContact, overlayBudget, trackAnchor, type Anchor } from './embodiment.js';
@@ -771,8 +771,8 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     const squash=!reducedMotion.matches&&t>=0&&t<.5?Math.sin(Math.PI*t/.5)*.045:0;
     const vertical=autoScale*(1-squash),across=autoScale*(1+squash*.5);
     modelPivot.scale.set(base*across,base*vertical,base*across);
-    // Seated scale changes pivot at the pelvis instead of lifting the seat.
-    const pivot=seated?seatOffset:feetOffset;
+    // Resting, scale changes pivot at what touches the edge instead of lifting off it.
+    const pivot=seated||lying?seatOffset:feetOffset;
     modelPivot.position.set(pivotCenter.x,pivotCenter.y+base*pivot*(1-vertical),pivotCenter.z);
   }
   /** Where a scripted hand meets the desktop: the edge it sits on, or the pointer. */
@@ -1266,6 +1266,8 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
         if(modelPivot && (!stableSupport||Number.isFinite(captureSupportAt)))
           seatOffset=(hipWorld.y-modelPivot.position.y)/Math.max(.001,modelPivot.scale.y);
       }
+      if(lying&&floorContacts&&modelPivot&&(!stableSupport||Number.isFinite(captureSupportAt)))
+        seatOffset=(floorContacts[0].y-modelPivot.position.y)/Math.max(.001,modelPivot.scale.y);
       // Where she touches things is told as if she were at her own size and depth: native movement adds the rest.
       const flat=<T,>(measure:()=>T)=>{if(!depth.x)return measure();aimDepth(false);try{return measure();}finally{aimDepth();}};
       const seat=flat(()=>project(hipWorld));
@@ -1328,7 +1330,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const bounds = new THREE.Box3().setFromObject(next.scene);
       const size = bounds.getSize(new THREE.Vector3());
       const center = bounds.getCenter(new THREE.Vector3());
-      const girth = measureGirth(next, size.y);
+      const flesh = measureFlesh(next);
       if (![size.x, size.y, size.z, center.x, center.y, center.z].every(Number.isFinite) || size.y <= 0) {
         nextLook?.dispose();VRMUtils.deepDispose(next.scene);
         throw new Error('This model has invalid geometry bounds.');
@@ -1373,7 +1375,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       plant=createStance(modelPivot,next.scene,
         name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName),
         node=>gazeBones.push({node,base:node.quaternion.clone()}));
-      floorRest=createFloorRest(name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName),node=>gazeBones.push({node,base:node.quaternion.clone()}),girth);floorContacts=undefined;
+      floorRest=createFloorRest(name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName),node=>gazeBones.push({node,base:node.quaternion.clone()}),flesh);floorContacts=undefined;
       motionLayer=createMotionLayer({viewer:()=>(staged?stageCamera:camera).position,surface:touchPoint,vrm:next,pivot:modelPivot,scene,modelHeight:size.y,floorLocal:feetOffset,remember:node=>gazeBones.push({node,base:node.quaternion.clone()})});
       resetBody();
       mood.reset();inertia.reset();idleTracker.reset(elapsed);sleepWeight=0;dragWeight=0;hopStart=patStart=-Infinity;lastHead=undefined;pokes.length=0;springBase.clear();mouth.reset();speech.reset();speechAccent=0;locomotion=null;stand=undefined;squashStart=-Infinity;

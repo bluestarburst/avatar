@@ -853,7 +853,7 @@ To retire or rename a profile:
   Existing Hermes computer use, Fabric and remote approvals run independently.
 - **Resting on an edge.** Lying on the screen's bottom edge plays a lying clip,
   then `lying.ts` lays the body on a floor: the trunk and legs decide its
-  height, using limb thickness measured from the model's own mesh; the chest
+  height, using how low the model's own mesh reaches as it lies; the chest
   comes down until the elbows touch; elbows, flat hands, knees and a stretched
   leg's foot are put on it, and a hand resting on the body stays there. The
   geometry reports that floor as the support point, measured once the 0.7
