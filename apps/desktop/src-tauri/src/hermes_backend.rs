@@ -4114,6 +4114,8 @@ pub async fn gateway_control(
         if start {
             let model: crate::local_tts::VoiceModel = serde_json::from_value(params["model"].clone())
                 .map_err(|_| "voice_unavailable: Choose OmniVoice or Pocket TTS.".to_string())?;
+            // A call made while the app is still settling waits, as a message does.
+            drop(crate::assistant_setup::await_runtime_configuration_reader_for(NATIVE_CONVERSATION_SETUP_WAIT).await?);
             let voice_app = app.clone();
             tauri::async_runtime::spawn_blocking(move || crate::local_tts::prepare(&voice_app, model))
                 .await.map_err(|_| "voice_unavailable: Voice preparation stopped.".to_string())?
@@ -4125,7 +4127,8 @@ pub async fn gateway_control(
             }
             // Subscribe before recording: the first listening/transcript event may
             // precede the HTTP result. No raw host URL or credentials enter the UI.
-            gateway_client(app, true)?.call("voice.toggle".into(),
+            let owner = crate::assistant_setup::await_runtime_configuration_reader_for(NATIVE_CONVERSATION_SETUP_WAIT).await?;
+            gateway_client_owned(app, true, owner)?.call("voice.toggle".into(),
                 json!({"action":"status","profile":"default"})).await
                 .map_err(|error| format!("hermes: {error}"))?;
         }
