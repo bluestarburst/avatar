@@ -401,6 +401,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
     stopPresentationSpeech: () => stopSpeaking(),
     createMicrophone: () => new BrowserCallAudio(callPcmWorklet),
     onFloor: floor => callSpeech.follow(floor),
+    onSpeaking: conversationId => workspaceHostServiceRef.current?.prepareTurn(conversationId),
   }));
   const [callSpeech] = useState(() => createDesktopCallSpeech({
     stream: streamHostCallSpeech,
@@ -1974,8 +1975,14 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
             hostDeviceId: localDeviceId,
             replicatedExecution: history?.execution,
             deferSessionReattachment: true,
+            routeInputs: history ? async () => JSON.stringify(await Promise.all([
+              history.store.profileTemplates(), history.store.modelConfigs(),
+            ])) : undefined,
             prepareRoute: history ? async conversationId => {
-              let inventory: Promise<DeviceView> | undefined;
+              // Read what this computer can run while the profile's preferences are checked.
+              const inventory = readLocalDeviceViewRef.current();
+              const memory = readRouteMemoryRef.current(inventory);
+              void memory.catch(() => undefined);
               const profileId = conversationId.split(":task:")[0] || conversationId;
               const profile = (await history.store.profileTemplates()).find(row =>
                 row.kind === "profile_template_put" && row.template.templateId === profileId);
@@ -1988,10 +1995,10 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                 canUseCloud: cloudModelAvailability(),
                 resolveLocal: async entry => {
                   if (entry.deviceId !== localDeviceId) return undefined;
-                  const view = await (inventory ??= readLocalDeviceViewRef.current());
+                  const view = await inventory;
                   return resolveLocalModel(view, entry.engine, entry.model);
                 },
-                memory: await readRouteMemoryRef.current(inventory ??= readLocalDeviceViewRef.current()),
+                memory: await memory,
                 deviceName: deviceId => {
                   if (deviceId === localDeviceId) return localDisplayNameRef.current;
                   return meshHostRef.current?.getSnapshot().accountDevices?.find(device => device.deviceId === deviceId)?.displayName
@@ -2132,9 +2139,13 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                 if (current.sessionId !== request.callId || !current.active) return { active: false, pending: false, status: "Call ended" };
                 if (request.action === "stop") await nativeVoice.stop();
                 else if (request.action === "mute") await nativeVoice.setMuted(request.enabled);
-                else floor = (await controlHermesGateway("voice.session", { action: request.action, session_id: request.callId,
+                else {
+                  const answer = await controlHermesGateway("voice.session", { action: request.action, session_id: request.callId,
                   ...(request.action === "audio" ? { sequence: request.sequence, pcm: request.pcm }
-                    : { enabled: request.enabled, ...(request.text ? { text: request.text } : {}), ...(request.heard ? { heard: request.heard } : {}) }) }) as { floor?: CallFloor }).floor;
+                    : { enabled: request.enabled, ...(request.text ? { text: request.text } : {}), ...(request.heard ? { heard: request.heard } : {}) }) }) as { floor?: CallFloor; speaking?: boolean };
+                  floor = answer.floor;
+                  if (answer.speaking && current.conversationId) workspaceHostServiceRef.current?.prepareTurn(current.conversationId);
+                }
               }
               const state = nativeVoice.getSnapshot();
               if (state.error) throw voiceCallFailureFromNative(state.error);

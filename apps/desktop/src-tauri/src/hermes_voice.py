@@ -32,6 +32,7 @@ _lock = threading.RLock()
 _capture = None
 _provider = None
 _floor = None
+_speaking = False        # The caller's current utterance has begun.
 _floor_speech = None
 _waiting = []
 _stt = None
@@ -80,9 +81,14 @@ def register(ctx):
         """Hermes' public live-transcription session over the same local model."""
 
         def __init__(self, engine):
+            _set_speaking(False)
             self.utterance = stt.LiveUtterance(
-                engine.transcribe_samples,
-                on_speech=lambda: _tell_turn('warm'), on_pause=lambda text: _tell_turn('draft', text=text))
+                engine.transcribe_samples, on_speech=self._begun, on_pause=lambda text: _tell_turn('draft', text=text))
+
+        @staticmethod
+        def _begun():
+            _set_speaking(True)
+            _tell_turn('warm')
 
         def push_audio(self, chunk):
             self.utterance.push(chunk)
@@ -91,6 +97,7 @@ def register(ctx):
             return self.utterance.text
 
         def finalize(self):
+            _set_speaking(False)
             try:
                 return dict(success=True, transcript=self.utterance.finish(), provider=PROVIDER)
             except Exception:
@@ -301,6 +308,11 @@ def _prewarm(provider):
         return False
 
 
+def _set_speaking(value):
+    global _speaking
+    _speaking = value
+
+
 def _tell_turn(kind, **fields):
     """Send the caller's progress to the conversation profile's turn plugin.
 
@@ -506,7 +518,9 @@ def control(body):
                 samples = np.frombuffer(data, dtype='<i2')
                 for start in range(0, len(samples), 1600):
                     _hear(capture, gateway, rec, samples[start:start + 1600])
-            return dict(active=True, sessionId=capture, muted=_muted, speaker=_speaker, floor=_floor.floor)
+            # Words over a reply count from the moment it is lowered, before they are judged.
+            return dict(active=True, sessionId=capture, muted=_muted, speaker=_speaker, floor=_floor.floor,
+                        speaking=_speaking or _floor.floor != 'play')
         if body['action'] == 'playback':
             if not active or _capture != capture:
                 raise ValueError('This call no longer owns playback')

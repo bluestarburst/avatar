@@ -183,10 +183,22 @@ export interface ConversationHostServiceOptions {
   onRunSettled?: (run: ConversationRunSummary) => void;
   /** Resolve the profile's model config before the prompt. The label is stored on the reply. */
   prepareRoute?(conversationId: string): Promise<string | null>;
+  /** The saved choices `prepareRoute` reads. A route prepared ahead is dropped when they differ. */
+  routeInputs?(conversationId: string): Promise<string>;
   /** The route a run will use, as soon as it is chosen and before the first token. */
   onRunRoute?: (run: ConversationRunSummary, route: string) => void;
   /** Reattach persisted harness sessions asynchronously so startup does not block conversation load/sync. */
   deferSessionReattachment?: boolean;
+}
+
+/** Free memory and loaded models can change, so a turn prepared ahead is good only this long. */
+const PREPARED_TURN_MS = 30_000;
+
+interface PreparedTurn {
+  /** False while an earlier run of the conversation is still going. */
+  started: boolean;
+  readyAtMs?: number;
+  work: Promise<{ route: string | null; sessionId: string; inputs?: string } | undefined>;
 }
 
 export class ConversationHostService {
@@ -207,6 +219,8 @@ export class ConversationHostService {
   private readonly onRunSettled?: ConversationHostServiceOptions["onRunSettled"];
   private readonly onRunRoute?: ConversationHostServiceOptions["onRunRoute"];
   private readonly prepareRoute?: ConversationHostServiceOptions["prepareRoute"];
+  private readonly routeInputs?: ConversationHostServiceOptions["routeInputs"];
+  private readonly preparedTurns = new Map<string, PreparedTurn>();
   private readonly deferSessionReattachment: boolean;
   private readonly routes = new Map<string, string>();
   private readonly onBackgroundProfile?: ConversationHostServiceOptions["onBackgroundProfile"];
@@ -278,6 +292,7 @@ export class ConversationHostService {
     this.onRunSettled = options.onRunSettled;
     this.onRunRoute = options.onRunRoute;
     this.prepareRoute = options.prepareRoute;
+    this.routeInputs = options.routeInputs;
     this.deferSessionReattachment = options.deferSessionReattachment === true;
     this.onBackgroundProfile = options.onBackgroundProfile;
   }
@@ -1135,6 +1150,47 @@ export class ConversationHostService {
     this.conversationQueues.set(run.conversationId, queued);
   }
 
+  /**
+   * A message is on its way, such as one being spoken: choose its model route
+   * and open its session now. Calling again while that is current does nothing.
+   */
+  prepareTurn(conversationId: string): void {
+    if (this.disposed || this.appMaintenance || !this.metadata) return;
+    const held = this.preparedTurns.get(conversationId);
+    if (held && (held.readyAtMs === undefined || Date.now() - held.readyAtMs < PREPARED_TURN_MS)) return;
+    const turn: PreparedTurn = { started: false, work: Promise.resolve(undefined) };
+    this.preparedTurns.set(conversationId, turn);
+    turn.work = (this.conversationQueues.get(conversationId) ?? Promise.resolve())
+      .then(async () => {
+        if (this.disposed || this.appMaintenance || this.preparedTurns.get(conversationId) !== turn) return undefined;
+        turn.started = true;
+        const inputs = await this.routeInputs?.(conversationId);
+        const route = await this.prepareRoute?.(conversationId) ?? null;
+        return { route, inputs, sessionId: await this.ensureHarnessSession(conversationId) };
+      })
+      // The turn itself prepares again and reports what is wrong.
+      .catch(() => undefined)
+      .finally(() => { turn.readyAtMs = Date.now(); });
+  }
+
+  /** The prepared turn, used once and only while everything it was based on still holds. */
+  private async takePreparedTurn(conversationId: string): Promise<{ route: string | null; sessionId: string } | undefined> {
+    const turn = this.preparedTurns.get(conversationId);
+    this.preparedTurns.delete(conversationId);
+    // One that has not started waits for this very run.
+    if (!turn?.started) return undefined;
+    const prepared = await turn.work;
+    if (!prepared || Date.now() - turn.readyAtMs! >= PREPARED_TURN_MS) return undefined;
+    try {
+      const [inputs, stored] = await Promise.all([
+        this.routeInputs?.(conversationId),
+        this.repository.getHarnessSession(conversationId, this.adapterId),
+      ]);
+      return inputs === prepared.inputs && stored?.state === "active" && stored.harnessSessionId === prepared.sessionId
+        ? prepared : undefined;
+    } catch { return undefined; }
+  }
+
   private async executeRun(run: ConversationRunSummary, prompt: string, recoveredOwner?: NativeHumanObservation["owner"]): Promise<void> {
     if (this.disposed) return;
     if (!recoveredOwner) {
@@ -1160,9 +1216,10 @@ export class ConversationHostService {
       // Apply the profile's model route before creating or resuming its ACP session
       // so fresh Gateway sessions read the updated config.yaml and existing sessions
       // align via stock ACP `session/set_model`.
+      const prepared = recoveredOwner || summaryOnly ? undefined : await this.takePreparedTurn(run.conversationId);
       if (!recoveredOwner && !summaryOnly && this.prepareRoute) {
         preparing = "configure_model";
-        const route = await this.prepareRoute(run.conversationId);
+        const route = prepared ? prepared.route : await this.prepareRoute(run.conversationId);
         if (route) {
           this.routes.set(run.runId, route);
           this.onRunRoute?.(run, route);
@@ -1171,7 +1228,7 @@ export class ConversationHostService {
       }
       // Results that settled while the app was closed land before this question, not after it.
       if (!recoveredOwner && this.assistantIdentity(run.conversationId)) await this.awaitStartupBotHistory();
-      sessionId = recoveredOwner?.harnessSessionId ?? await this.ensureHarnessSession(run.conversationId);
+      sessionId = recoveredOwner?.harnessSessionId ?? prepared?.sessionId ?? await this.ensureHarnessSession(run.conversationId);
       const profileId = run.conversationId.split(":task:")[0] || run.conversationId;
       showThinking = await this.replicatedExecution?.agentShowsThinking?.(profileId) ?? false;
     } catch (error) {

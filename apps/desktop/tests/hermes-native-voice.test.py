@@ -131,6 +131,24 @@ class NativeVoiceContracts(unittest.TestCase):
             time.sleep(.005)
         self.fail('timed out')
 
+    def test_an_audio_answer_says_while_the_caller_is_speaking(self):
+        self.start()
+        self.texts[:] = ['Hello there']
+        self.feed((.5, 0))
+        self.assertFalse(adapter._speaking)
+        self.feed((.8, 2500))
+        pcm = base64.b64encode(self.np.full(1600, 2500, dtype='<i2').tobytes()).decode()
+        self.assertIs(adapter.control(dict(action='audio', session_id=self.capture, sequence=self.sequence, pcm=pcm))['speaking'], True)
+        self.sequence += 1
+        self.feed((4, 0))
+        self.said(1)
+        self.wait(lambda: not adapter._speaking)
+        self.play(True, text='A long explanation that is still being spoken.')
+        self.assertEqual(self.feed((.3, 1000))[-1], 'duck')
+        answer = adapter.control(dict(action='audio', session_id=self.capture, sequence=self.sequence, pcm=pcm))
+        self.assertIs(answer['speaking'], True)
+        self.sequence += 1
+
     def play(self, enabled, **fields):
         return adapter.control(dict(action='playback', session_id=self.capture, enabled=enabled, **fields))['floor']
 

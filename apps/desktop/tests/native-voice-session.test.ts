@@ -38,6 +38,22 @@ it("lends Hermes this page's microphone and follows the floor it returns with ea
   expect(control).toHaveBeenCalledTimes(sent);
 });
 
+it("asks for the next turn to be prepared when the call opens and while the caller speaks", async () => {
+  const mic = microphone();
+  const control = vi.fn(async (params: Record<string, unknown>) => ({ active: params.action !== "stop", speaking: params.sequence === 1 }));
+  const onSpeaking = vi.fn();
+  const session = createNativeVoiceSession({ control, ensureConversation: async () => ({ conversationId: "main" }),
+    sendPrompt: async () => undefined, stopPresentationSpeech() {}, createMicrophone: () => mic.source, onSpeaking });
+  await session.start("pocket");
+  expect(onSpeaking.mock.calls).toEqual([["main"]]);
+  for (let sequence = 0; sequence < 2; sequence++) {
+    mic.hear();
+    await vi.waitFor(() => expect(control).toHaveBeenCalledWith(expect.objectContaining({ action: "audio", sequence })));
+  }
+  await vi.waitFor(() => expect(onSpeaking).toHaveBeenCalledTimes(2));
+  await session.stop();
+});
+
 it("says the microphone did not open when Hermes gives up on a call that never sent sound", async () => {
   let opened!: () => void;
   const mic = { ...silentMicrophone(), start: vi.fn(() => new Promise<void>(done => { opened = done; })), stop: vi.fn(async () => undefined) };
