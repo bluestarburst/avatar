@@ -1231,7 +1231,9 @@ The desktop host's streaming cadence is traceable with `ASSISTANT_DISPATCH_TRACE
 ### Focused desktop chat
 
 The overlay owns the VRM and animation clock. Focused desktop chat requests a
-dedicated 630 × 945 projection of the live scene on the same-origin avatar-chat-stage channel. Only after
+projection of the live scene in the model panel's own shape, up to 1440 pixels
+high, on the same-origin avatar-chat-stage channel. The panel grows with the window's height
+once the chat column has its full width (`chatStageLayout`). Only after
 the chat paints a frame does the overlay hide its model and omit its model hit
 region. Blur, leaving chat or losing the chat heartbeat restores the overlay
 without writing the Avatar mode preference. Native placement stays device-local.

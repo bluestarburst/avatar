@@ -55,11 +55,14 @@ export function chatFrames() {
   };
 }
 
+// Enough detail for a full-height model on a large or high-density screen.
+const MAX_SIDE = 1440;
+
 /** The panel's shape (2:3 until it reports one), kept between 1:3 and 1:1 and
- * capped by the panel, 960 pixels on a side and the drawing buffer. */
+ * capped by the panel, MAX_SIDE and the drawing buffer. */
 export function frameSize(wanted: { width: number; height: number } | undefined, buffer: { width: number; height: number }) {
   const aspect = Math.min(1, Math.max(1 / 3, wanted ? wanted.width / wanted.height : 2 / 3));
-  let height = Math.min(wanted?.height ?? 945, 960, buffer.height, Math.min(960, buffer.width) / aspect);
+  let height = Math.min(wanted?.height ?? 945, MAX_SIDE, buffer.height, Math.min(MAX_SIDE, buffer.width) / aspect);
   let width = height * aspect;
   if (wanted && width > wanted.width) { width = wanted.width; height = width / aspect; }
   return { width: Math.floor(width), height: Math.floor(height) };
