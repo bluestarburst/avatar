@@ -1330,7 +1330,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const bounds = new THREE.Box3().setFromObject(next.scene);
       const size = bounds.getSize(new THREE.Vector3());
       const center = bounds.getCenter(new THREE.Vector3());
-      const flesh = measureFlesh(next);
+      const flesh = measureFlesh(next, size.y);
       if (![size.x, size.y, size.z, center.x, center.y, center.z].every(Number.isFinite) || size.y <= 0) {
         nextLook?.dispose();VRMUtils.deepDispose(next.scene);
         throw new Error('This model has invalid geometry bounds.');

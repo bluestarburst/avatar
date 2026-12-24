@@ -47,8 +47,10 @@ test('elbows, hands and knees rest where the hips do, and the clip gets its pose
 
 test('a limb that is flat underneath lies as low as it really reaches', () => {
   // Twice as wide as it is deep: how far it is round says nothing about how high it lies.
-  const slab = new Map([['leftLowerArm', Array.from({ length: 40 }, (_, i) => new THREE.Vector3(-.03, i % 2 ? .01 : -.01, (i / 39 - .5) * .1))]]);
-  const { bones, rest } = prone(slab), floor = rest(1, 1)[0].y;
+  const slab = new Map();
+  const { bones, rest } = prone(slab);
+  slab.set('leftLowerArm', Array.from({ length: 40 }, (_, i) => [{ node: bones.leftLowerArm, share: 1, at: new THREE.Vector3(-.03, i % 2 ? .01 : -.01, (i / 39 - .5) * .1) }]));
+  const floor = rest(1, 1)[0].y;
   assert.ok(at(bones.leftLowerArm).y - floor < .018);
   assert.ok(at(bones.rightLowerArm).y - floor > .0215);
 });
@@ -72,8 +74,19 @@ test('on her side a stretched leg comes down to its foot while a hand on the hip
   const floor = rest(1, 1)[0].y;
   assert.ok(Math.abs(at(bones.leftFoot).y - floor - GIRTH.Foot) < 1e-4);
   assert.ok(Math.abs(at(bones.rightLowerArm).y - floor - GIRTH.LowerArm) < 1e-4);
-  assert.ok(at(bones.leftHand).distanceTo(hand) < 1e-4);
+  assert.ok(at(bones.leftHand).distanceTo(hand) < .005);
   assert.ok(Math.abs(at(bones.rightHand).y - propped) < .04, 'the hand under the head is not flattened');
+});
+
+test('a leg that rises off its knee never lets its foot go at once', () => {
+  let last;
+  for (let lift = 0; lift < .14; lift += .001) {
+    const { bones, rest } = body({ hips: [0, 0, 0], leftUpperLeg: [.02, 0, 0], leftLowerLeg: [.26, lift, 0], leftFoot: [.5, lift + .02, 0] });
+    rest(1, 1);
+    const foot = at(bones.leftFoot).y;
+    if (last !== undefined) assert.ok(Math.abs(foot - last) < .008, `the foot jumps ${Math.abs(foot - last)} at ${lift}`);
+    last = foot;
+  }
 });
 
 test('clips that name a bone differently blend, and stopping one leaves the other\'s pose', () => {

@@ -6,41 +6,68 @@ const SIDES = ['left', 'right'] as const;
 /** Half as thick as a limb usually is, in body heights, for a model that does not say. */
 const USUAL: Record<string, number> = { hips: .06, UpperLeg: .045, LowerLeg: .03, LowerArm: .022, Hand: .015, Foot: .03 };
 const usual = (name: string) => USUAL[name.replace(/^(left|right)/, '')];
-/** Points on the skin and clothes around each bone, in that bone's own space. */
-export type Flesh = Map<string, THREE.Vector3[]>;
+/** A point of skin or clothing, in the space of each bone that carries it. */
+type Skin = { node: THREE.Object3D; at: THREE.Vector3; share: number }[];
+/** What can touch a floor, by the bone whose joint it is measured from. */
+export type Flesh = Map<string, Skin[]>;
 
 const at = (node: THREE.Object3D, out = new THREE.Vector3()) => node.getWorldPosition(out);
 const turnOf = (node: THREE.Object3D) => node.getWorldQuaternion(new THREE.Quaternion());
 
-/** What touches a floor when this model lies on it, read from its mesh in the rest pose. */
-export function measureFlesh(vrm: VRM): Flesh {
-  const bones = new Map<THREE.Object3D, { name: string; node: THREE.Object3D; reach: number }>(), flesh: Flesh = new Map();
-  for (const name of ['hips', ...SIDES.flatMap(side => ['UpperLeg', 'LowerLeg', 'Foot', 'LowerArm', 'Hand'].map(part => side + part))]) {
-    const raw = vrm.humanoid.getRawBoneNode(name as VRMHumanBoneName), node = vrm.humanoid.getNormalizedBoneNode(name as VRMHumanBoneName);
-    // An elbow and a knee touch around the joint; the rest of the limb may lean away from it.
-    const end = name.includes('Lower') && vrm.humanoid.getNormalizedBoneNode(name.replace('LowerArm', 'Hand').replace('LowerLeg', 'Foot') as VRMHumanBoneName);
-    if (raw && node) bones.set(raw, { name, node, reach: end ? end.position.length() * .45 : Infinity });
+/** The skin around the joints this model lies on, read from its mesh in the rest pose. */
+export function measureFlesh(vrm: VRM, height: number): Flesh {
+  const human = new Map<THREE.Object3D, { name: string; node: THREE.Object3D }>(), flesh: Flesh = new Map();
+  for (const name of Object.keys(vrm.humanoid.humanBones) as VRMHumanBoneName[]) {
+    const raw = vrm.humanoid.getRawBoneNode(name), node = vrm.humanoid.getNormalizedBoneNode(name);
+    if (raw && node) human.set(raw, { name, node });
   }
   vrm.scene.updateMatrixWorld(true);
+  // A bent elbow or knee is skin of both its bones, close to the joint. The rest is told by its own bone.
+  const joints = SIDES.flatMap(side => ['LowerArm', 'LowerLeg'].flatMap(part => {
+    const node = vrm.humanoid.getNormalizedBoneNode(side + part as VRMHumanBoneName);
+    return node ? [{ name: side + part, of: new RegExp(`^${side}(Upper|Lower)${part.slice(5)}$`), at: at(node) }] : [];
+  }));
+  const place = (name: string, point: THREE.Vector3) => {
+    const found = joints.filter(joint => joint.of.test(name) && joint.at.distanceTo(point) < .05 * height).map(joint => joint.name);
+    // The knee end of a thigh is the knee's: the floor is where the seat and the top of the thighs lie.
+    const thigh = /^(left|right)UpperLeg$/.test(name) && vrm.humanoid.getNormalizedBoneNode(name as VRMHumanBoneName);
+    const knee = thigh && vrm.humanoid.getNormalizedBoneNode(name.replace('Upper', 'Lower') as VRMHumanBoneName);
+    if (name === 'hips' || thigh && knee && at(thigh).distanceTo(point) < .6 * at(thigh).distanceTo(at(knee))) found.push(name);
+    const end = /^(left|right)(?:(Hand|Thumb|Index|Middle|Ring|Little)|Foot|Toes)/.exec(name);
+    if (end) found.push(end[1] + (end[2] ? 'Hand' : 'Foot'));
+    return found;
+  };
   vrm.scene.traverse(object => {
     const mesh = object as THREE.SkinnedMesh;
     if (!mesh.isSkinnedMesh) return;
     const { skinIndex, skinWeight, position } = mesh.geometry.attributes;
     if (!skinIndex || !skinWeight || !position) return;
     for (let i = 0; i < position.count; i++) {
-      if (skinWeight.getX(i) < .5) continue;
-      const bone = bones.get(mesh.skeleton.bones[skinIndex.getX(i)]);
-      if (!bone) continue;
-      const point = bone.node.worldToLocal(mesh.localToWorld(mesh.getVertexPosition(i, new THREE.Vector3())));
-      if (!(point.length() <= bone.reach)) continue;
-      if (!flesh.has(bone.name)) flesh.set(bone.name, []);
-      flesh.get(bone.name)!.push(point);
+      let most = 0;
+      for (let k = 1; k < 4; k++) if (skinWeight.getComponent(i, k) > skinWeight.getComponent(i, most)) most = k;
+      // Cloth on its own bones hangs and swings; it does not hold her up.
+      const main = human.get(mesh.skeleton.bones[skinIndex.getComponent(i, most)]);
+      if (!main) continue;
+      const point = mesh.localToWorld(mesh.getVertexPosition(i, new THREE.Vector3())), names = place(main.name, point);
+      if (!names.length || ![point.x, point.y, point.z].every(Number.isFinite)) continue;
+      const skin: Skin = [];
+      for (let k = 0; k < 4; k++) {
+        const share = skinWeight.getComponent(i, k);
+        if (share < .02) continue;
+        let bone: THREE.Object3D | null = mesh.skeleton.bones[skinIndex.getComponent(i, k)];
+        while (bone && !human.has(bone)) bone = bone.parent;
+        const { node } = human.get(bone!) ?? main;
+        skin.push({ node, at: node.worldToLocal(point.clone()), share });
+      }
+      const sum = skin.reduce((total, part) => total + part.share, 0);
+      for (const part of skin) part.share /= sum;
+      for (const name of names) (flesh.get(name) ?? flesh.set(name, []).get(name)!).push(skin);
     }
   });
-  // A few dozen points spread over a limb say how low it reaches.
+  // A couple of hundred points spread over a part say how low it reaches.
   for (const [name, points] of flesh) {
-    const step = Math.max(1, points.length / 160);
-    flesh.set(name, Array.from({ length: Math.ceil(points.length / step) }, (_, i) => points[Math.floor(i * step)]));
+    const every = Math.ceil(points.length / 200);
+    flesh.set(name, points.filter((_, i) => i % every === 0));
   }
   return flesh;
 }
@@ -99,12 +126,17 @@ export function createFloorRest(bone: Bone, remember: (node: THREE.Object3D) => 
     touched.clear();
     const hips = bone('hips'); if (!hips) return;
     const spot = new THREE.Vector3();
-    /** How far this limb reaches below its joint as it lies now, but for the odd button or crease. */
+    /** How far the skin around this joint reaches below it, in the pose she is in now. */
     const thick = (name: string) => {
-      const node = bone(name)!, points = flesh.get(name);
+      const points = flesh.get(name);
       if (!points || points.length < 12) return usual(name) * height;
-      const lows = points.map(point => spot.copy(point).applyMatrix4(node.matrixWorld).y).sort((a, b) => a - b);
-      return THREE.MathUtils.clamp(at(node).y - lows[Math.floor(lows.length * .01)], 0, usual(name) * height * 2.5);
+      let low = Infinity;
+      for (const skin of points) {
+        let y = 0;
+        for (const { node, at: place, share } of skin) y += share * spot.copy(place).applyMatrix4(node.matrixWorld).y;
+        low = Math.min(low, y);
+      }
+      return THREE.MathUtils.clamp(at(bone(name)!).y - low, 0, usual(name) * height * 2.5);
     };
     // The trunk lies where it lies; what hangs from it is put on the same floor.
     const lowest = () => Math.min(at(hips).y - thick('hips'), ...SIDES.map(side => {
@@ -117,28 +149,30 @@ export function createFloorRest(bone: Bone, remember: (node: THREE.Object3D) => 
 
     const legs = SIDES.flatMap(side => {
       const thigh = bone(`${side}UpperLeg`), shin = bone(`${side}LowerLeg`), foot = bone(`${side}Foot`);
-      return thigh && shin ? [{ side, thigh, shin, foot, rest: [thigh.quaternion.clone(), shin.quaternion.clone()] }] : [];
+      return thigh && shin ? [{ side, thigh, shin, foot, rest: [thigh.quaternion.clone(), shin.quaternion.clone()],
+        sure: weight * meant(at(shin).y, `${side}LowerLeg`), stretched: foot ? meant(at(foot).y, `${side}Foot`, STRETCHED) : 0 }] : [];
     });
     /** Put knees, or the foot of a stretched leg, on the floor. Returns what came to rest there. */
-    const layLegs = () => legs.flatMap(({ side, thigh, shin, foot, rest }) => {
+    const layLegs = () => legs.flatMap(({ side, thigh, shin, foot, rest, sure, stretched }) => {
       thigh.quaternion.copy(rest[0]); shin.quaternion.copy(rest[1]); thigh.updateMatrixWorld(true);
-      const hipAt = at(thigh), kneeAt = at(shin), sure = weight * meant(kneeAt.y, `${side}LowerLeg`);
+      const hipAt = at(thigh), kneeAt = at(shin);
+      const footAt = foot && at(foot), straight = footAt ? THREE.MathUtils.smoothstep(
+        kneeAt.clone().sub(hipAt).normalize().dot(footAt.clone().sub(kneeAt).normalize()), .8, .95) : 0;
+      // The more surely the knee holds the leg, the less the foot does, so neither ever lets go at once.
+      const share = foot ? (weight - sure) * straight * stretched : 0;
       if (sure > 0) {
         const shinTurn = turnOf(shin);
         aim(thigh, shin, landing(hipAt, kneeAt, floor + thick(`${side}LowerLeg`)));
         thigh.quaternion.copy(rest[0].clone().slerp(thigh.quaternion, sure)); thigh.updateMatrixWorld(true);
         // Its feet go on kicking as they did.
         face(shin, shinTurn);
-        return [shin];
       }
-      if (!foot) return [];
-      const footAt = at(foot);
-      const straight = THREE.MathUtils.smoothstep(kneeAt.clone().sub(hipAt).normalize().dot(footAt.clone().sub(kneeAt).normalize()), .8, .95);
-      const share = weight * straight * meant(footAt.y, `${side}Foot`, STRETCHED);
-      if (share <= 0) return [];
-      aim(thigh, foot, landing(hipAt, footAt, floor + thick(`${side}Foot`)));
-      thigh.quaternion.copy(rest[0].clone().slerp(thigh.quaternion, share)); thigh.updateMatrixWorld(true);
-      return share > .5 ? [foot] : [];
+      if (share > 0) {
+        const before = thigh.quaternion.clone();
+        aim(thigh, foot!, landing(hipAt, at(foot!), floor + thick(`${side}Foot`)));
+        thigh.quaternion.copy(before.slerp(thigh.quaternion, share)); thigh.updateMatrixWorld(true);
+      }
+      return [...sure > .5 ? [shin] : [], ...share > .5 ? [foot!] : []];
     });
     // Laying a leg down turns its thigh, which can then reach lower than anything did before.
     layLegs(); floor = lowest();
@@ -157,15 +191,14 @@ export function createFloorRest(bone: Bone, remember: (node: THREE.Object3D) => 
     const drop = weight * Math.max(0, ...arms.map(arm => arm.gap * arm.sure));
     if (spine && drop > 1e-5) {
       const headTurn = neck && turnOf(neck);
-      const shoulders = props.reduce((sum, arm) => sum.add(at(arm.upper)), new THREE.Vector3()).divideScalar(props.length);
-      const start = shoulders.y;
-      for (const [node, share] of [[spine, .6], [chest, 1]] as const) {
+      const shoulders = () => props.reduce((sum, arm) => sum + at(arm.upper).y, 0) / props.length, start = shoulders();
+      // The back gives a little at each joint, more than once, as far as it comfortably goes.
+      for (const [node, share, most] of [[spine, .6, .3], [chest, 1, .3], [spine, 1, .2]] as const) {
         if (!node) continue;
-        const now = props.reduce((sum, arm) => sum + at(arm.upper).y, 0) / props.length;
-        const arm = shoulders.clone().sub(at(node)).setY(0), length = arm.length();
+        const out = props.reduce((sum, arm) => sum.add(at(arm.upper)), new THREE.Vector3()).divideScalar(props.length).sub(at(node)).setY(0), length = out.length();
         if (length < .02 * height) continue;
-        const angle = Math.asin(THREE.MathUtils.clamp((drop * share - (start - now)) / length, -.3, .3));
-        turn(node, new THREE.Quaternion().setFromAxisAngle(arm.normalize().cross(down).normalize(), angle));
+        const angle = Math.asin(THREE.MathUtils.clamp((drop * share - (start - shoulders())) / length, -Math.sin(most), Math.sin(most)));
+        turn(node, new THREE.Quaternion().setFromAxisAngle(out.normalize().cross(down).normalize(), angle));
       }
       if (neck && headTurn) face(neck, headTurn);
       for (const { upper, lower, hand, sure, handAt, handTurn } of arms) {
@@ -177,8 +210,8 @@ export function createFloorRest(bone: Bone, remember: (node: THREE.Object3D) => 
 
     for (const { side, upper, lower, hand, sure, flat, handTurn } of props) {
       const before = [upper, lower, hand].map(node => node.quaternion.clone()), handAt = at(hand);
-      // Twice, because how low the forearm reaches depends on how flat it has come to lie.
-      for (let pass = 0; pass < 2; pass++) {
+      // More than once, because how low the elbow reaches depends on how it has come to lie.
+      for (let pass = 0; pass < 3; pass++) {
         aim(upper, lower, landing(at(upper), at(lower), floor + thick(`${side}LowerArm`)));
         // A hand that holds up the head stays with it; the other lies flat on the floor.
         aim(lower, hand, handAt.clone().lerp(landing(at(lower), at(hand), floor + thick(`${side}Hand`)), flat));
