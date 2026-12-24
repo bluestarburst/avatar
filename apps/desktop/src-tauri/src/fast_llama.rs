@@ -441,11 +441,19 @@ pub(crate) fn nvidia_memory() -> Option<Gpu> {
     Some(Gpu { total_mib: fields.next()??, used_mib: fields.next()?? })
 }
 
+/// That GPU's size. It does not change while the app runs, so the driver is asked until it answers once.
+pub(crate) fn nvidia_total_mib() -> Option<u64> {
+    static TOTAL: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
+    let mut total = TOTAL.lock().unwrap_or_else(|e| e.into_inner());
+    if total.is_none() { *total = nvidia_memory().map(|gpu| gpu.total_mib); }
+    *total
+}
+
 /// What the shared catalog sizes a model against: `LocalHardware` in localModelFamilies.ts.
 fn memory_hardware() -> Value {
-    let gpu = nvidia_memory();
+    let gpu = nvidia_total_mib();
     let kind = if gpu.is_some() { "dedicated" } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) { "unified" } else { "host" };
-    json!({"memoryKind": kind, "gpuMemoryBytes": gpu.map(|g| g.total_mib * MIB), "totalMemoryBytes": crate::llm_backend::system_memory_bytes()})
+    json!({"memoryKind": kind, "gpuMemoryBytes": gpu.map(|mib| mib * MIB), "totalMemoryBytes": crate::llm_backend::system_memory_bytes()})
 }
 
 struct Running {

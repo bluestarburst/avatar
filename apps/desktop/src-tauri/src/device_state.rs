@@ -212,6 +212,19 @@ fn parse_nvidia_smi_gpus(stdout: &str) -> Option<(String, Option<u64>)> {
     Some((label, total_vram))
 }
 
+/// The NVIDIA card's name and size. Neither changes while the app runs, so it is asked until it answers once.
+fn nvidia_card() -> Option<(String, Option<u64>)> {
+    static CARD: std::sync::Mutex<Option<(String, Option<u64>)>> = std::sync::Mutex::new(None);
+    let mut card = CARD.lock().unwrap_or_else(|e| e.into_inner());
+    if card.is_none() {
+        *card = crate::hidden_process::command("nvidia-smi")
+            .args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])
+            .output().ok().filter(|out| out.status.success())
+            .and_then(|out| parse_nvidia_smi_gpus(&String::from_utf8_lossy(&out.stdout)));
+    }
+    card.clone()
+}
+
 /// Everything `probe_local_hardware` reports except the OS and driver versions.
 /// Cheap enough to run on every model route.
 pub(crate) fn probe_memory_hardware() -> LocalHardwareInfo {
@@ -221,19 +234,10 @@ pub(crate) fn probe_memory_hardware() -> LocalHardwareInfo {
     let mut vram_bytes: Option<u64> = None;
     let mut memory_kind: Option<String> = None;
 
-    if let Ok(out) = crate::hidden_process::command("nvidia-smi")
-        .args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])
-        .output()
-    {
-        if out.status.success() {
-            if let Some((name, vram)) =
-                parse_nvidia_smi_gpus(&String::from_utf8_lossy(&out.stdout))
-            {
-                gpu = Some(name);
-                vram_bytes = vram;
-                memory_kind = Some("dedicated".into());
-            }
-        }
+    if let Some((name, vram)) = nvidia_card() {
+        gpu = Some(name);
+        vram_bytes = vram;
+        memory_kind = Some("dedicated".into());
     }
 
     #[cfg(target_os = "macos")]

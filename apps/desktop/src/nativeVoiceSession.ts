@@ -205,9 +205,11 @@ export function createNativeVoiceSession(options: {
       if (event.type === "voice.status") {
         const value = event.payload?.state;
         if (value === "idle") {
+          // Hermes gives up on a call that sends no sound, such as one whose microphone never opened.
+          const silent = current.microphone && current.starting && !current.ending;
           target = undefined;
           void releaseMicrophone(current);
-          update({ active: false, pending: false, status: "Voice is off" });
+          update({ active: false, pending: false, status: "Voice is off", ...(silent ? { error: "The microphone did not open. Check that Avatar may use it, then call again." } : {}) });
         } else {
           const status = value === "transcribing" ? "Transcribing locally…"
             : value === "listening" || value === "recording" ? "Listening…" : undefined;

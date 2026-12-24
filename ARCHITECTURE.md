@@ -1030,7 +1030,8 @@ To retire or rename a profile:
   **Full-duplex calls.** Every call is client audio: the phone or the desktop
   page captures the microphone and plays the reply, so the platform's own echo
   canceller sees both. The desktop page speaks calls made there
-  (`desktopCallSpeech.ts`); a paired device's call uses that device's microphone
+  (`desktopCallSpeech.ts`), and `lib.rs` allows that page the microphone, so the
+  system's own setting is the only prompt; a paired device's call uses that device's microphone
   and speaker. While a reply plays, `hermes_voice_duplex.py` holds the caller's
   audio with a 1.2 s lead-in, counted in samples rather than clock time. The
   `floor` in each `audio` and `playback` answer tells the speaker to `duck`

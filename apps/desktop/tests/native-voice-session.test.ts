@@ -38,6 +38,20 @@ it("lends Hermes this page's microphone and follows the floor it returns with ea
   expect(control).toHaveBeenCalledTimes(sent);
 });
 
+it("says the microphone did not open when Hermes gives up on a call that never sent sound", async () => {
+  let opened!: () => void;
+  const mic = { ...silentMicrophone(), start: vi.fn(() => new Promise<void>(done => { opened = done; })), stop: vi.fn(async () => undefined) };
+  const session = createNativeVoiceSession({ control: async params => ({ active: params.action !== "stop" }),
+    ensureConversation: async () => ({ conversationId: "main" }), sendPrompt: async () => undefined, stopPresentationSpeech() {}, createMicrophone: () => mic });
+  const starting = session.start("pocket");
+  await vi.waitFor(() => expect(mic.start).toHaveBeenCalled());
+  session.applyEvent({ type: "voice.status", sessionId: session.getSnapshot().sessionId, payload: { state: "idle" } } as Parameters<typeof session.applyEvent>[0]);
+  opened();
+  await starting;
+  expect(session.getSnapshot()).toMatchObject({ active: false, error: expect.stringContaining("microphone did not open") });
+  expect(mic.stop).toHaveBeenCalled();
+});
+
 it("never opens this page's microphone for a paired device's call", async () => {
   const createMicrophone = vi.fn(silentMicrophone);
   const session = createNativeVoiceSession({ control: async () => ({ active: true }), ensureConversation: async () => ({ conversationId: "main" }),

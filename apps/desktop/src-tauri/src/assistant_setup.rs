@@ -320,9 +320,7 @@ pub(crate) fn hardware_candidates(app: &tauri::AppHandle) -> Result<Vec<crate::m
 /// The memory budget stays RAM-based, and the live model probe still measures the result.
 fn nvidia_gpu_present() -> bool {
     if cfg!(target_os = "macos") { return false; }
-    let mut command = crate::hidden_process::command("nvidia-smi");
-    command.args(["--query-gpu=name", "--format=csv,noheader"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    command.output().ok().is_some_and(|output| output.status.success() && !output.stdout.trim_ascii().is_empty())
+    crate::fast_llama::nvidia_total_mib().is_some()
 }
 fn available_memory() -> Option<u64> {
     if cfg!(target_os = "macos") {
@@ -336,10 +334,7 @@ fn available_memory() -> Option<u64> {
     } else if cfg!(target_os = "linux") {
         fs::read_to_string("/proc/meminfo").ok()?.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?.split_whitespace().next()?.parse::<u64>().ok().map(|v| v * 1024)
     } else if cfg!(target_os = "windows") {
-        let mut command = crate::hidden_process::command("powershell");
-        command.args(["-NoProfile", "-NonInteractive", "-Command", "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-        let output = command.output().ok().filter(|output| output.status.success())?;
-        String::from_utf8_lossy(&output.stdout).trim().parse::<u64>().ok().map(|kib| kib * 1024)
+        crate::llm_backend::windows_memory().map(|(_, available)| available)
     } else { None }
 }
 
