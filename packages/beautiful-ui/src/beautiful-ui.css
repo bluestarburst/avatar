@@ -1705,8 +1705,8 @@ th.is-colsel .records-header-icon {
 }
 .composer-field {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: "attach input actions";
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "input actions";
   align-content: end;
   align-items: end;
   column-gap: 6px;
@@ -1720,8 +1720,8 @@ th.is-colsel .records-header-icon {
 }
 .composer-field:focus-within { border-color: var(--line-strong); }
 .composer-field[data-expanded="true"] {
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-areas: "input input" "attach actions";
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "input" "actions";
   row-gap: 4px;
   border-radius: 24px;
 }
@@ -1735,7 +1735,7 @@ th.is-colsel .records-header-icon {
   resize: none;
   overflow-y: hidden;
   overflow-wrap: anywhere;
-  padding: calc((var(--composer-control) - var(--composer-line)) / 2) 4px;
+  padding: calc((var(--composer-control) - var(--composer-line)) / 2) 4px calc((var(--composer-control) - var(--composer-line)) / 2) 10px;
   border: 0;
   outline: none;
   background: transparent;
@@ -1748,7 +1748,6 @@ th.is-colsel .records-header-icon {
 .composer-input:placeholder-shown { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-input:disabled { cursor: not-allowed; opacity: 0.6; }
 .composer-field[data-expanded="true"] .composer-input { padding: 6px 9px 2px; }
-.composer-attach { grid-area: attach; }
 .composer-actions { grid-area: actions; display: flex; justify-self: end; gap: 6px; }
 .composer-button {
   display: inline-grid;

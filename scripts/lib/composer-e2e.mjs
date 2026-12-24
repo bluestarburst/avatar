@@ -20,7 +20,6 @@ export async function checkComposer(page, shots) {
       expanded: field.dataset.expanded === "true", height: box(field).height, width: box(field).width,
       inputHeight: box(input).height, inputWidth: box(input).width, inputBottom: box(input).bottom,
       actionsTop: box(field.querySelector(".composer-actions")).top,
-      attachTop: box(field.querySelector('[aria-label="Add attachment"]')).top,
       scrolls: input.scrollHeight > input.clientHeight + 1, overflowY: getComputedStyle(input).overflowY,
       sideScroll: input.scrollWidth > input.clientWidth + 1, viewport: innerHeight,
       focused: document.activeElement === input, value: input.value, placeholder: input.placeholder,
@@ -44,7 +43,7 @@ export async function checkComposer(page, shots) {
   assert.equal(idle.expanded, false, "The idle composer is a pill.");
   assert.ok(idle.height <= 52, `The idle pill is one control tall, not ${idle.height}px.`);
   assert.match(idle.placeholder, /^Message \S/);
-  assert.deepEqual(idle.controls, ["Add attachment", "Record voice locally", "Call Teto"]);
+  assert.deepEqual(idle.controls, ["Record voice locally", "Call Teto"]);
   await shot("idle");
 
   await page.type(selector, LONG);
@@ -54,9 +53,9 @@ export async function checkComposer(page, shots) {
   assert.ok(wrapped.inputHeight > idle.inputHeight * 1.5, "Wrapped text must grow the prompt.");
   assert.ok(wrapped.height > idle.height + 30, "Wrapped text must grow the composer into a card.");
   assert.ok(wrapped.inputWidth > wrapped.width - 24, "The wrapped text takes the full width.");
-  assert.ok(wrapped.actionsTop >= wrapped.inputBottom && wrapped.attachTop >= wrapped.inputBottom, "Controls sit under the text.");
+  assert.ok(wrapped.actionsTop >= wrapped.inputBottom, "Controls sit under the text.");
   assert.equal(wrapped.sideScroll, false, "Text wraps softly instead of scrolling sideways.");
-  assert.deepEqual(wrapped.controls, ["Add attachment", "Record voice locally", "Send message"]);
+  assert.deepEqual(wrapped.controls, ["Record voice locally", "Send message"]);
   await shot("wrapped");
 
   await enter(8);

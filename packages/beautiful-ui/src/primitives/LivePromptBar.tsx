@@ -1,4 +1,4 @@
-import { ArrowUp, AudioLines, Mic, PhoneOff, Plus, Square } from "lucide-react";
+import { ArrowUp, AudioLines, Mic, PhoneOff, Square } from "lucide-react";
 import { useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
 export type PromptBarVoiceControl = {
@@ -11,7 +11,7 @@ export type PromptBarVoiceControl = {
 };
 
 /**
- * The real chat composer, shared by desktop and mobile. Idle it is one pill: attach, prompt, mic and the accent button
+ * The real chat composer, shared by desktop and mobile. Idle it is one pill: prompt, mic and the accent button
  * (voice call while the draft is empty, send once it has text). When the draft needs a second line it becomes a card with
  * the text on top and the controls on a bottom row. Both shapes are the same elements, so the textarea is never
  * remounted and focus and IME composition survive the change.
@@ -60,8 +60,6 @@ export function LivePromptBar({ value, disabled, placeholder, notice, inputRef, 
   return <form className="assistant-composer" aria-label={formAriaLabel} onSubmit={onSubmit}>
     {notice ? <div className="composer-notice">{notice}</div> : null}
     <div ref={fieldRef} className="composer-field">
-      <button type="button" className="composer-button composer-attach" aria-label="Add attachment"
-        title="Attachments aren't supported yet" disabled><Plus aria-hidden="true" /></button>
       <textarea
         ref={inputRef}
         className="composer-input"
