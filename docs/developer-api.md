@@ -112,7 +112,9 @@ The initial model can appear as Default while T3 Code discovers agent models.
 Hermes uses Avatar’s managed home. By default, OpenCode and Pi resolve a
 reachable loopback OpenAI-compatible URL from that home at process launch:
 the configured Hermes default first, then Avatar llama.cpp and other local
-providers if the default port is down. Keep a local engine running. A new
+providers if the default port is down. Turning a switch on needs a selected
+model, not a running one. A new session waits up to a minute for the engine to
+load, so keep a local engine running. A new
 session picks up a model change when its agent process starts. Avatar uses its
 OpenCode installer and ignores remembered OpenCode paths that belong to another
 OS. Pi uses a private Node.js 24.14.0 runtime, Pi 1.10.0 and pi-acp 0.0.36.

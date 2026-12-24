@@ -84,7 +84,9 @@ async fn configure(
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
         if !result.status.success() {
-            return Err(format!("Could not prepare {agent}. Check the local model in Avatar and your network connection."));
+            let log = String::from_utf8_lossy(&result.stderr);
+            eprintln!("Avatar T3 {agent} setup failed: {log}");
+            return Err(setup_error(agent, &log));
         }
     }
     if refresh && !reconcile(&path, agent, None, || unreachable!())? {
@@ -93,6 +95,22 @@ async fn configure(
     reconcile(&path, agent, Some(true), || {
         Ok(json!({"source":"local","commandPath":python,"commandArgs":args}))
     })
+}
+
+/// The launcher raises ValueError with a message for the person. Anything else is a failed download.
+fn setup_error(agent: &str, log: &str) -> String {
+    match log.lines().rev().find(|line| !line.trim().is_empty()).and_then(|line| line.strip_prefix("ValueError: ")) {
+        Some(reason) => reason.trim().into(),
+        None => format!("Could not download {}. Check your network connection, then try again.", label(agent)),
+    }
+}
+
+fn label(agent: &str) -> &'static str {
+    match agent {
+        "pi" => "Pi",
+        "opencode" => "OpenCode",
+        _ => "Hermes",
+    }
 }
 
 fn reconcile(
@@ -111,11 +129,7 @@ fn reconcile(
         .as_object_mut()
         .ok_or("Invalid T3 providers")?;
     let id = format!("acpRegistry_avatar_{agent}");
-    let label = match agent {
-        "pi" => "Pi",
-        "opencode" => "OpenCode",
-        _ => "Hermes",
-    };
+    let label = label(agent);
     let existing = providers.get(&id);
     if let Some(entry) = existing {
         if entry["driver"] != "acpRegistry"
@@ -153,6 +167,14 @@ fn reconcile(
     };
     save().map_err(|e| e.to_string())?;
     Ok(on)
+}
+
+#[test]
+fn t3_setup_reports_the_actual_reason() {
+    let raised = "Traceback (most recent call last):\r\n  File x\r\nValueError: Select a local OpenAI-compatible model in Avatar first.\r\n";
+    assert_eq!(setup_error("pi", raised), "Select a local OpenAI-compatible model in Avatar first.");
+    let download = "subprocess.CalledProcessError: Command '['uv']' returned non-zero exit status 1.\n";
+    assert_eq!(setup_error("pi", download), "Could not download Pi. Check your network connection, then try again.");
 }
 
 #[test]
