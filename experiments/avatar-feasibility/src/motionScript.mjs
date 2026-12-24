@@ -235,6 +235,28 @@ export function sampleMotionScript(motion,time){
   return {u,done,bones,hands,root,face,props,spans};
 }
 
+/**
+ * A motion that can be kept up has a middle to rock to and fro in. `span` is where
+ * that middle starts and ends; one round of it takes `round` seconds, and it is
+ * entered and left at the motion's own speed, so nothing shows the seam.
+ */
+function middle(motion,span){
+  const half=(span[1]-span[0])*motion.duration/2;
+  return {at:span[0]*motion.duration+half,half,round:2*Math.PI*half};
+}
+/** How long `motion` runs when asked for about `seconds`: whole rounds only. */
+export function lingers(motion,span,seconds){
+  if(!span)return motion.duration;
+  const {round}=middle(motion,span);
+  return motion.duration+Math.max(0,Math.round((seconds-motion.duration)/round))*round;
+}
+/** Where in the motion it is, `time` seconds into a run of `seconds`. */
+export function lingerTime(motion,span,seconds,time){
+  if(!span||seconds<=motion.duration)return time;
+  const {at,half}=middle(motion,span),extra=seconds-motion.duration;
+  return time<=at?time:time<at+extra?at+half*Math.sin((time-at)/half):time-extra;
+}
+
 /** Whether a motion leaves the ground: it travels in depth or sideways, or leans on nothing. */
 export function airborne(motion){
   return motion.keys.some(key=>key.root&&['x','z','pitch','roll'].some(axis=>key.root[axis]));
@@ -288,11 +310,14 @@ export function activityMotion({phase,toolId,speaking,spoken=0,seated,lying,slee
 }
 
 /** Idle flourishes, chosen now and then while it has nothing to do. */
-export const STANDING_FLOURISHES=[['cloud',3],['belly',3],['wiggle',2],['drift',2],['swim',1],['stretch',3],['hum',3],['sip',2],['phone',2],['levitate',2],['pushups',1],['clap',1],['yawn',1]];
-export const SEATED_FLOURISHES=[['perch-lean',3],['cloud',2],['belly',2],['drift',1],['swim',1],['read',3],['sip',3],['phone',2],['think',1]];
+export const STANDING_FLOURISHES=[['cloud',5],['belly',5],['drift',4],['wiggle',2],['swim',1],['stretch',3],['hum',3],['sip',2],['phone',2],['levitate',2],['pushups',1],['clap',1],['yawn',1]];
+export const SEATED_FLOURISHES=[['perch-lean',3],['cloud',4],['belly',4],['drift',3],['swim',1],['read',3],['sip',3],['phone',2],['think',1]];
 
 /** Moves off the ground, for a personality with some energy to spare. */
 export const AIR_FLOURISHES=['cloud','belly','wiggle','drift','swim'];
+/** Lying about in the air, which suits a quiet character just as well. */
+const LOUNGES=['cloud','belly','drift'];
+const RESTLESS=['yawn','phone','stretch','drift'];
 
 export function createFlourishes(random=Math.random){
   let next=null,unanswered=0;
@@ -301,17 +326,20 @@ export function createFlourishes(random=Math.random){
   const chose=name=>{recent=[name,...recent].slice(0,3);return name;};
   return {
     reset(){next=null;unanswered=0;},
+    /** Busy until then: the next one is counted from there. */
+    rest(until){next=Math.max(next??0,until+15);},
     dismiss(elapsed){next=elapsed+600;unanswered=4;},
     /** A flourish name when one is due; `energy` 0..1 scales how often. */
-    pick(elapsed,{seated,energy,sleepy,expressive=false,lively=false}){
+    pick(elapsed,{seated,energy,sleepy,expressive=false,lively=false,floats=lively,boredom=0}){
       if(energy<=0)return null;
       if(next===null){next=elapsed+(25+30*random())/Math.max(.25,energy);return null;}
       if(elapsed<next)return null;
-      // Quiet idle play becomes rarer when the person leaves Avatar alone.
+      // Quiet idle play becomes a little rarer when the person leaves Avatar alone.
       if(!expressive)unanswered=Math.min(4,unanswered+1);
-      next=elapsed+(35+50*random())*(expressive?1:1+unanswered)/Math.max(.25,energy);
+      next=elapsed+(35+50*random())*(expressive?1:1+.25*unanswered)*(1-.4*boredom)/Math.max(.25,energy);
       if(sleepy&&!seated)return chose('yawn');
-      const table=(seated?SEATED_FLOURISHES:STANDING_FLOURISHES).filter(([name])=>!recent.includes(name)&&(lively||!AIR_FLOURISHES.includes(name))&&(expressive||!['levitate','pushups','clap','hum'].includes(name)));
+      const table=(seated?SEATED_FLOURISHES:STANDING_FLOURISHES).filter(([name])=>!recent.includes(name)&&(lively||floats&&LOUNGES.includes(name)||!AIR_FLOURISHES.includes(name))&&(expressive||!['levitate','pushups','clap','hum'].includes(name)))
+        .map(([name,w])=>/** @type {[string,number]} */([name,RESTLESS.includes(name)?w*(1+2*boredom):w]));
       const total=table.reduce((sum,[,w])=>sum+w,0);
       let roll=random()*total;
       for(const [name,w] of table){roll-=w;if(roll<=0)return chose(name);}

@@ -22,6 +22,7 @@ const release={left:null,right:null};
 const timed=keys=>keys.sort((a,b)=>a.t-b.t);
 /** Anime faces held for part of a motion: name, from, to, how strongly. */
 const FELT={
+  scold:[['shout',.14,.42,1],['pout',.46,.6,1],['shout',.64,.86,1]],'come-close':[['smile',.3,.5,1],['wink',.58,.74,1]],hide:[['smug',.5,.82,1]],
   wave:[['wink',.46,.76,1]],shrug:[['deadpan',.2,.78,1]],present:[['smug',.26,.8,1]],phone:[['smile',.48,.7,1]],
   story:[['gasp',.16,.27,.9],['star',.32,.42,.9],['smug',.72,.88,.9]],investigate:[['deadpan',.5,.74,.7]],
   wiggle:[['love',.14,.86,1]],cheer:[['star',.3,.74,1]],peer:[['star',.3,.58,.8],['smug',.64,.9,-1]],swoop:[['wink',.4,.6,-1]],
@@ -45,6 +46,16 @@ const low=()=>both('out',[-.17,-.17,.05],'relaxed',[.8,-.5,.3],'down');
 const cupped=()=>both('chin',[.04,-.05,.022],'relaxed',[-.15,1,.1],'back');
 const embrace=()=>({left:hand('chest',[-.035,.012,.0],'relaxed',[-1,.35,-.45],'back'),right:hand('chest',[-.03,-.04,.012],'relaxed',[-1,.3,-.45],'back')});
 const curl=()=>both('front',[.07,-.12,-.06],'fist',[-.3,-.2,.6],'in');
+
+// Palms on the glass between her and the person.
+const glass=y=>both('forward',[.05,y,-.1],'open',[.12,1,.18],'front');
+const covered=()=>both('eyes',[.045,-.05,.03],'open',[-.35,1,-.05],'back');
+const fistOnHip=()=>hand('hip',[.03,.045,.045],'fist',[-.75,-.35,.45],'down');
+const wag=(x,y)=>hand('shoulder',[x,.05+y,.2-y],'point',[-.1,1,.35-3*y],'in');
+const shaken=y=>hand('chest',[.13,-.05+y,.1],'fist',[-.25,.7,.6],'in');
+
+const shakenBoth=()=>({left:shaken(.02),right:shaken(.02)});
+const held=()=>both('chin',[.12,-.05,.05],'grip',[-.05,.6,.8],'down');
 
 const MOTIONS=[
   {name:'think',label:'Thinking',duration:7.2,loop:true,stance:'any',gaze:'own',keys:[
@@ -349,6 +360,56 @@ const MOTIONS=[
     {t:1,bones:onGround},
   ]},
 
+  // Through the depth of the screen. Where native movement can fly her there
+  // (depth.ts), these only stand in for it.
+  {name:'come-close',label:'Coming up to the glass',duration:7,stance:'stand',hold:true,gaze:'viewer',keys:[
+    {t:0,root:still,hands:release,bones:onGround,face:{happy:.3}},
+    {t:.09,root:{y:.01,z:-.1,pitch:-4},hands:low(),bones:{...legs([14,26],[10,20]),spine:[4,0,0]}},
+    {t:.32,ease:'settle',root:{y:-.13,z:.9,pitch:16,roll:5},hands:glass(.05),bones:{...legs([-4,24],[-8,54],38),spine:[4,0,-2]},face:{happy:.7}},
+    {t:.52,root:{y:-.11,z:.94,pitch:13,roll:-6},bones:{...legs([-8,52],[-4,26],38),spine:[4,0,2]}},
+    {t:.74,root:{y:-.13,z:.92,pitch:16,roll:3},hands:glass(.05),bones:legs([-4,30],[-8,48],38),face:{happy:.7}},
+    {t:.97,root:still,hands:release,bones:{...legs([6,12],[8,14]),spine:[2,0,0]},face:{happy:.4}},
+    {t:1,bones:onGround},
+  ]},
+  {name:'go-far',label:'Drifting far off',duration:11,stance:'stand',hold:true,gaze:'viewer',keys:[
+    {t:0,root:still,hands:release,bones:onGround,face:{relaxed:.1,happy:.1}},
+    {t:.06,root:{y:-.01,pitch:5},hands:low(),bones:{...legs([14,26],[8,18]),spine:[5,0,0]}},
+    {t:.34,ease:'settle',root:{y:.3,z:-2.1,yaw:-46,pitch:-42,roll:5},hands:pillow(),bones:{...legs([72,94],[92,40]),spine:[11,0,2]},face:{relaxed:.45,happy:.3}},
+    {t:.52,root:{y:.36,z:-2.25,pitch:-50,roll:-3},bones:{...legs([92,44],[72,92]),spine:[9,0,-2]}},
+    {t:.7,root:{y:.31,z:-2.1,yaw:-46,pitch:-44,roll:3},hands:pillow(),bones:{...legs([74,90],[92,48]),spine:[11,0,0]},face:{relaxed:.4}},
+    {t:.97,root:still,hands:release,bones:{...legs([10,18],[14,24]),spine:[4,0,0]},face:{relaxed:.1,happy:.3}},
+    {t:1,bones:onGround},
+  ]},
+  {name:'tour',label:'Flying round the room',duration:12,stance:'stand',hold:true,gaze:'viewer',keys:[
+    {t:0,root:still,hands:release,bones:onGround,face:{happy:.3}},
+    {t:.06,root:{y:-.01,pitch:5},hands:low(),bones:{...legs([16,28],[10,20]),spine:[5,0,0]}},
+    {t:.3,ease:'settle',root:{x:.5,y:.3,z:-1.7,yaw:30,pitch:32,roll:-10},hands:wings(.05),bones:{...legs([-6,16],[-8,32],45),spine:[-8,0,0]},face:{happy:.6}},
+    {t:.5,root:{x:-.35,y:.16,z:-.6,yaw:-34,pitch:40,roll:9},hands:wings(-.06),bones:legs([-8,34],[-5,14],45)},
+    {t:.68,root:{x:-.05,y:-.06,z:.72,yaw:-8,pitch:26,roll:4},hands:spread(.04),bones:{...legs([-6,24],[-8,50],42),spine:[-5,0,0]},face:{happy:.8}},
+    {t:.78,root:{x:0,y:-.05,z:.7,yaw:0,pitch:18,roll:-3},hands:spread(.0)},
+    {t:.97,root:still,hands:release,bones:{...legs([12,24],[16,28]),spine:[3,0,0]},face:{happy:.4}},
+    {t:1,bones:onGround},
+  ]},
+  {name:'hide',label:'Playing hide and seek',duration:8,stance:'stand',hold:true,gaze:'viewer',keys:[
+    {t:0,root:still,hands:release,bones:onGround,face:{happy:.2}},
+    {t:.08,root:{y:-.01,pitch:4},hands:low(),bones:{...legs([16,28],[10,20]),spine:[4,0,0]}},
+    {t:.3,ease:'settle',root:{y:.1,z:-.9,yaw:12,pitch:8,roll:4},hands:covered(),bones:{...legs([58,98],[62,94],20),spine:[14,0,0]},face:{happy:.3}},
+    {t:.46,root:{y:.08,yaw:-8,roll:-4},hands:covered()},
+    {t:.58,ease:'out',root:{y:.12,z:-.5,yaw:4,pitch:3,roll:3},hands:both('ear',[.09,-.02,.06],'open',[.35,1,.2],'front'),bones:{...legs([46,84],[52,72],24),spine:[6,0,0]},face:{happy:.7}},
+    {t:.8,root:{y:.1,z:-.5,yaw:-4,pitch:5,roll:-3},hands:both('ear',[.09,-.02,.06],'open',[.35,1,.2],'front')},
+    {t:.97,root:still,hands:release,bones:{...legs([8,16],[10,18]),spine:[3,0,0]},face:{happy:.4}},
+    {t:1,bones:onGround},
+  ]},
+  {name:'scold',label:'Telling you off',duration:5,stance:'any',gaze:'viewer',keys:[
+    {t:0,hands:release,bones:{spine:[0,0,0],chest:[0,0,0],head:[0,0,0]},face:{angry:0}},
+    {t:.15,hands:{left:fistOnHip(),right:wag(.03,.02)},bones:{spine:[7,0,0],chest:[5,8,0],head:[2,-6,5]},face:{angry:.8}},
+    {t:.28,hands:{right:wag(.03,-.04)},bones:{chest:[9,8,0],head:[6,-6,5]}},{t:.39,hands:{right:wag(.03,.02)},bones:{chest:[5,8,0],head:[1,-6,5]}},
+    {t:.5,hands:{left:fistOnHip(),right:wag(.03,-.04)},bones:{chest:[9,6,0],head:[5,-4,-3]}},
+    {t:.66,hands:{left:shaken(.0),right:shaken(-.03)},bones:{spine:[10,0,0],chest:[7,-2,0],head:[-2,0,-5]},face:{angry:.95}},
+    {t:.76,hands:{left:shaken(-.035),right:shaken(.01)},bones:{chest:[9,2,0]}},{t:.86,hands:{left:shaken(.0),right:shaken(-.03)},bones:{chest:[7,-2,0]},face:{angry:.8}},
+    {t:1,hands:release,bones:{spine:[0,0,0],chest:[0,0,0],head:[0,0,0]},face:{angry:.2}},
+  ]},
+
   {name:'perch-lean',label:'Leaning out over the edge',duration:8,stance:'any',gaze:'viewer',keys:timed([
     {t:0,hands:release,bones:{spine:[0,0,0],chest:[0,0,0],leftLowerLeg:[0,0,0],rightLowerLeg:[0,0,0]},face:{happy:.1}},
     {t:.16,ease:'settle',hands:both('ledge',[.02,0,0],'grip'),bones:{spine:[14,0,2],chest:[9,0,0],leftLowerLeg:[-32,0,0],rightLowerLeg:[8,0,0]},face:{happy:.55}},
@@ -407,6 +468,45 @@ export const SINKING={name:'sinking',duration:2.6,loop:true,gaze:'viewer',keys:[
   {t:0,root:{y:0,pitch:-9,roll:4},hands:both('up',[.17,-.13,.02],'relaxed',[.6,1,.1],'front'),bones:{...legs([40,58],[22,70],20),spine:[7,0,2]},face:{surprised:.45,happy:0}},
   {t:.5,root:{y:0,pitch:-4,roll:-4},hands:both('up',[.21,-.19,.04],'relaxed',[.75,1,.1],'front'),bones:{...legs([24,72],[42,54],20),spine:[4,0,-2]}},
 ]};
+
+/** What she does at the ends of a trip through depth (depth.ts), for as long as she stays. */
+export const TRIP_LIBRARY=[
+  // Up at the glass, looking out at whoever is there.
+  {name:'trip-close',duration:7.6,loop:true,gaze:'viewer',keys:timed([
+    {t:0,root:{y:0,yaw:-6,pitch:14,roll:4},hands:glass(.05),bones:{...legs([-4,30],[-8,60],38),spine:[4,0,-2],head:[0,0,4]},face:{happy:.5}},
+    {t:.25,root:{pitch:10,roll:0},bones:legs([-8,56],[-4,34],38)},
+    {t:.5,root:{y:.01,yaw:6,pitch:15,roll:-5},hands:{left:hand('forward',[.05,.05,-.1],'open',[.12,1,.18],'front'),right:hand('forward',[.12,.1,-.1],'open',[.4,1,.2],'front')},bones:{...legs([-4,28],[-8,58],38),spine:[4,0,2],head:[0,0,-5]}},
+    {t:.6,hands:{right:hand('forward',[.03,.1,-.1],'open',[-.3,1,.2],'front')}},{t:.7,hands:{right:hand('forward',[.12,.1,-.1],'open',[.4,1,.2],'front')}},
+    {t:.75,root:{pitch:11,roll:0},bones:legs([-8,60],[-4,30],38)},
+    {t:.56,face:{smile:0,happy:.5}},{t:.6,face:{smile:1}},{t:.86,face:{smile:1}},{t:.9,face:{smile:0,happy:.6}},
+  ])},
+  // Arguing, the way Ene does it: right in your face, finger first.
+  {name:'trip-scold',duration:4.6,loop:true,gaze:'viewer',keys:timed([
+    {t:0,root:{y:0,yaw:8,pitch:20,roll:5},hands:{left:fistOnHip(),right:wag(.03,.02)},bones:{...legs([-6,34],[-10,72],38),spine:[6,0,0],head:[2,0,5]},face:{angry:.8,shout:1,pout:0}},
+    {t:.13,root:{pitch:25},hands:{right:wag(.03,-.04)}},{t:.26,root:{pitch:19},hands:{right:wag(.03,.02)}},{t:.39,root:{y:.01,yaw:6,pitch:25,roll:-3},hands:{left:fistOnHip(),right:wag(.03,-.04)},bones:{head:[2,0,-4]}},
+    {t:.44,face:{shout:1,pout:0}},{t:.47,face:{shout:0,pout:1}},{t:.6,face:{shout:0,pout:1}},{t:.63,face:{shout:1,pout:0}},
+    {t:.58,root:{yaw:-6,pitch:18,roll:-5},hands:{left:shaken(0),right:shaken(-.03)},bones:legs([-10,70],[-6,38],38)},
+    {t:.68,root:{pitch:22},hands:{left:shaken(-.035),right:shaken(.01)}},{t:.78,root:{pitch:18,roll:0},hands:{left:shaken(0),right:shaken(-.03)}},
+  ])},
+  // Too pleased to keep still.
+  {name:'trip-burst',duration:3.4,loop:true,gaze:'viewer',keys:[
+    {t:0,root:{y:.02,yaw:-7,pitch:8,roll:6},hands:star(),bones:{...legs([10,18],[-10,64],38),spine:[-4,0,3],head:[0,0,6]},face:{happy:1,star:1,aa:.35}},
+    {t:.25,root:{y:-.03,pitch:14,roll:0},hands:shakenBoth(),bones:{...legs([26,58],[20,64],30),spine:[8,0,0]},face:{aa:.1}},
+    {t:.5,root:{y:.02,yaw:7,pitch:8,roll:-6},hands:star(),bones:{...legs([-10,64],[10,18],38),spine:[-4,0,-3],head:[0,0,-6]},face:{happy:1,star:1,aa:.35}},
+    {t:.75,root:{y:-.03,pitch:14,roll:0},hands:shakenBoth(),bones:{...legs([20,64],[26,58],30),spine:[8,0,0]},face:{aa:.1}},
+  ]},
+  // Chin over the edge of a window, hands holding on to it.
+  {name:'trip-peek',duration:6.2,loop:true,gaze:'viewer',keys:timed([
+    {t:0,root:{y:0,yaw:-5,pitch:4,roll:6},hands:held(),bones:{...legs([12,46],[2,62],38),spine:[2,0,3],head:[4,0,9]},face:{happy:.35}},
+    {t:.3,root:{y:.02,roll:2},bones:{head:[0,0,3]}},
+    {t:.5,root:{y:0,yaw:5,roll:-6},hands:held(),bones:{...legs([2,62],[12,46],38),spine:[2,0,-3],head:[4,0,-9]}},
+    {t:.8,root:{y:-.05,roll:0},bones:{head:[6,0,0]}},
+    {t:.32,face:{smug:0}},{t:.36,face:{smug:1}},{t:.7,face:{smug:1}},{t:.74,face:{smug:0}},
+  ])},
+];
+
+/** The stretch of a motion that can be kept up, as fractions of it (`lingers` in motionScript.mjs). */
+export const LINGER={cloud:[.22,.8],belly:[.22,.8],drift:[.2,.76],levitate:[.2,.8]};
 
 /** Left in the air with nothing to stand on: she treads it gently until she goes somewhere. */
 export const FLOATING={name:'floating',duration:7.4,loop:true,gaze:'viewer',keys:[

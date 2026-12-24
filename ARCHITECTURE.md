@@ -897,12 +897,32 @@ To retire or rename a profile:
     control Hermes operates. It dashes beside it, hovers there following the
     window, and returns to its seat afterwards.
   - **Renderer state:** scene events carry `motion` (ready, float, fall,
-    thrown, stand, dash, hover). The renderer plays motion scripts for these unless the tray's
+    thrown, stand, dash, hover, trip). The renderer plays motion scripts for these unless the tray's
     optional Falling or Celebrating slot holds a humanoid
     FBX (Mixamo, "In Place") or VRM Animation (`.vrma`, for example VRoid's
     official motion pack).
+  - **Depth:** the screen is the front of a deep room. The renderer decides on a
+    trip (`depth.ts`) and sends it as `trip` in the geometry; the engine picks the
+    places and flies it (`placement/locomotion/trip.rs`): up to the glass, far off,
+    round the room, or behind a window. Size is the renderer's camera (`zoom` plus
+    the close lens), so her body, hair and seat keep their own scale. Behind a
+    window nothing is masked: the overlay window itself is placed directly below
+    that window (`Overlay::stack`), and only while she is clear of its edge, so
+    Windows hides her exactly. Only windows with free room above or beside them
+    qualify. The overlay is topmost again for the rest of the trip. Large, she lets
+    clicks through, and any click sends her back.
+  - **When she goes:** `feeling()` combines her character, the mood Personality last
+    set as it wears off, what just happened, and how long nobody has minded her into
+    energy, valence and boredom. They set how often (about eight minutes apart when
+    calm, a little over one when excited), which kind, how far, and how long she
+    lies about in the air (`LINGER`). Calm, she does not cover the screen. An
+    argument, a triumph or "come here" in the conversation can bring her to the
+    glass at most every 75 seconds. The Movement menu and `avatar motion play
+    come-close`, `go-far`, `tour`, `hide` and `scold` ask for one by name.
+  - **Timing:** the overlay window moves once per displayed frame (`DwmFlush`).
   - **macOS:** the Swift controller does not move the avatar on its own, and
-    it ignores these geometry fields.
+    it ignores these geometry fields. A trip plays as a motion in place instead:
+    she comes nearer and goes farther, but not behind windows.
 - **Acting out computer use (Windows).** Hermes owns `computer_use`, its driver
   and its approvals. The `assistant-status` plugin registers Hermes' public
   `pre_tool_call`, `post_tool_call` and `on_session_end` hooks and reports each
@@ -971,8 +991,17 @@ To retire or rename a profile:
   two sentences. It does not report live busy state. Changes go to `@builder`
   through the approval-gated `avatar` path below. The same plugin's
   `avatar_motion` tool runs `avatar motion play <name>` when the person asks it
-  to act something out; new motions are written and saved by a teammate with a
-  shell. `avatar_history_read` and `avatar_history_remove` run `avatar history
+  to act something out, on the computer that runs the turn. While she is on another
+  desktop, that one plays the same built-in motion from the reply it is watching
+  (`remoteMotion.ts`), and the computer running the turn plays nothing.
+  She is on one desktop at a time (`characterPresence.ts`). Each desktop saves
+  whether it can show her, when the person last sent a message or called from it
+  and whether computer use is running on it, in `character` of its replicated
+  runtime state. Every desktop derives her place from those states: computer use
+  first, then the latest use, among desktops that are connected and have her
+  turned on. The others hide her window without changing a preference. Desktops
+  that cannot reach each other each show her. Motions asked for in one go play in turn. New motions are
+  written and saved by a teammate with a shell. `avatar_history_read` and `avatar_history_remove` run `avatar history
   list|remove assistant-companion` when the person asks Avatar to delete chat
   messages; the removal waits for the owner's approval card.
 - **Cross-profile status.** Every Hermes profile home enables the
@@ -980,8 +1009,20 @@ To retire or rename a profile:
   `avatar_profiles_status` tool runs `avatar profiles status`, which composes
   the desktop activity snapshot (idle, background claim, priority) with the open
   window's `profiles.status` action (per-conversation open runs, streaming and
-  approvals). Contracts tell every profile to call this for "who is working" and
-  not to invent busy state from the settings card.
+  approvals). Contracts tell every profile to call this for whether Avatar's own
+  team is working and not to invent busy state from the settings card. It knows
+  no other app, and says so in its description and its result.
+- **Things Avatar does not know.** A question about another app, tool or service
+  on the computer, or a name it does not recognise, goes to a teammate: Builder
+  for this computer, Researcher for the outside world. The teammate contract tells
+  them to look on the computer first, read the tool's own help, change nothing,
+  and end with what it is and the command that shows it. When their answer
+  arrives, `_save_learned` in the `assistant-settings` plugin compares it with
+  Hermes' `MEMORY.md` and adds what is missing: name, what it is, and only
+  commands or places the answer really contains, never today's state or a secret.
+  The model did this by itself in about half of replays, and repeated entries it
+  already had. Replayed on Qwen4 35B IQ3, unknown-app questions were handed off in
+  6 of 16 before and 40 of 40 after, with 30 of 30 everyday turns unchanged.
 - **Handoff decisions.** Hermes decides when to hand off: Bot Mode's
   `message_agent` protocol ("ask <name>" is a handoff), its tool-use guidance
   (`tool_use_enforcement`), its stall guard, and its rejection of calls to tools
@@ -1153,7 +1194,7 @@ To retire or rename a profile:
 | Fabric | Extra and remote MCP tools, routing, leases, policy, audit | Connects Hermes to Fabric. Fabric uses its own `fabric.capability.v1` channel, and Assistant does not advertise Fabric tools in presence. |
 | Assistant | Same-account device enrollment, the `assistant.conversation.v1` protocol with ACKs and idempotency, replicated history, approval UX, transcript projection, UI, and its own llama.cpp engine (Avatar llama.cpp) | This is the product layer. Avatar llama.cpp reaches Hermes only as a custom endpoint. |
 
-The desktop host's streaming cadence is traceable with `ASSISTANT_DISPATCH_TRACE=1`: `stream.publish` (host sends a `stream_delta` to subscribed devices), `stream.receive` (a peer's delta arrives) and `stream.render` (the delta is applied to the conversation store the UI renders from), each as one `[assistant-dispatch]` stderr line with `conv`, `seq`, `chars` and wall-clock `at` in ms, written through `assistant_desktop_dispatch_trace`. Unset, the WebView stops calling native after the first reply.
+The desktop host's streaming cadence is traceable with `ASSISTANT_DISPATCH_TRACE=1`: `stream.publish` (host sends a `stream_delta` to subscribed devices), `stream.receive` (a peer's delta arrives) and `stream.render` (the delta is applied to the conversation store the UI renders from), each as one `[assistant-dispatch]` stderr line with `conv`, `seq`, `chars` and wall-clock `at` in ms, written through `assistant_desktop_dispatch_trace`. Unset, the WebView stops calling native after the first reply. Each device has its own ordered queue of `stream_delta`s, and a turn never waits for one, nor for commit announcements: a device that is asleep only loses its own live pieces, and replication brings it the saved reply.
 
 ## Security
 
@@ -1222,7 +1263,9 @@ The desktop host's streaming cadence is traceable with `ASSISTANT_DISPATCH_TRACE
 ### Focused desktop chat
 
 The overlay owns the VRM and animation clock. Focused desktop chat requests a
-dedicated 630 × 945 projection of the live scene on the same-origin avatar-chat-stage channel. Only after
+projection of the live scene in the model panel's own shape, up to 1440 pixels
+high, on the same-origin avatar-chat-stage channel. The panel grows with the window's height
+once the chat column has its full width (`chatStageLayout`). Only after
 the chat paints a frame does the overlay hide its model and omit its model hit
 region. Blur, leaving chat or losing the chat heartbeat restores the overlay
 without writing the Avatar mode preference. Native placement stays device-local.

@@ -98,6 +98,8 @@ export async function launchAtLogin(enabled?: boolean): Promise<NativeLaunchAtLo
 /** Avatar mode: this computer's overlay. Its character is written into the saved Avatar profile by the app. */
 export interface AvatarModeStatus { enabled: boolean; overlaySupported: boolean }
 export const getAvatarMode = () => invoke<AvatarModeStatus>("assistant_desktop_avatar_mode");
+/** Show her on this computer, or hide her while she is on another one. Changes no preference. */
+export const setCharacterHere = (here: boolean) => invoke<AvatarModeStatus>("assistant_desktop_avatar_mode", { here });
 export const setAvatarMode = (enabled: boolean) => invoke<AvatarModeStatus>("assistant_desktop_avatar_mode", { enabled });
 /** Optional external API for third-party LLM clients; normal Assistant clients never use it. */
 export interface DeveloperApiSettings {

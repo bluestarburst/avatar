@@ -11,7 +11,7 @@ use crate::window_target::AVATAR_WINDOW_LABEL;
 use std::{
     ffi::c_void,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicIsize, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -21,7 +21,7 @@ use windows_sys::{core::BOOL, Win32::{
     Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::{
         Dwm::{
-            DwmGetWindowAttribute, DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_BORDER_COLOR,
+            DwmFlush, DwmGetWindowAttribute, DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_BORDER_COLOR,
             DWMWA_CLOAKED, DWMWA_COLOR_NONE, DWMWA_EXTENDED_FRAME_BOUNDS,
             DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
         },
@@ -35,16 +35,17 @@ use windows_sys::{core::BOOL, Win32::{
         WindowsAndMessaging::{
             EnumWindows, GetWindow, GW_CHILD, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetSystemMetrics,
             GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-            SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW, WindowFromPoint, GA_ROOT,
-            GWL_EXSTYLE, SM_CXDOUBLECLK, SM_SWAPBUTTON, GWL_STYLE, SPI_GETCLIENTAREAANIMATION,
+            SetWindowLongPtrW, SetWindowPos, ShowWindow, SW_HIDE, SW_SHOWNA, SystemParametersInfoW, WindowFromPoint, GA_ROOT,
+            GWL_EXSTYLE, HWND_TOPMOST, SM_CXDOUBLECLK, SM_SWAPBUTTON, GWL_STYLE, SPI_GETCLIENTAREAANIMATION,
             SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING,
             SWP_NOSIZE, SWP_NOZORDER, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_THICKFRAME,
-            WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+            WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
             WS_EX_TRANSPARENT, WM_NCACTIVATE, WM_NCPAINT,
         },
     },
 }};
 
+/// The longest wait for the next look at the desktop when nothing is being shown.
 const TICK: Duration = Duration::from_millis(16);
 /// Windows enumerated per discovery; a desktop rarely has more visible top-level windows.
 const MAX_WINDOWS: usize = 256;
@@ -56,6 +57,8 @@ pub struct Overlay {
     hwnd: isize,
     engine: Mutex<Engine>,
     ignoring: AtomicBool,
+    /// The window she is behind; 0 in front of them all.
+    layer: AtomicIsize,
     stop: AtomicBool,
     busy: AtomicBool,
     started: Instant,
@@ -386,7 +389,21 @@ impl Overlay {
         });
     }
 
+    /// Take a place in the desktop's stack: just below one window, or above them all.
+    /// Only on a change. Reasserting it every tick fights every other topmost window.
+    fn stack(&self, layer: Option<isize>) {
+        let next = layer.unwrap_or(0);
+        if self.layer.swap(next, Ordering::SeqCst) == next {
+            return;
+        }
+        let after = if next == 0 { HWND_TOPMOST } else { hwnd_of(next) };
+        unsafe {
+            SetWindowPos(hwnd_of(self.hwnd), after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_NOOWNERZORDER);
+        }
+    }
+
     fn apply(&self, out: Output, view: &Observation) {
+        self.stack(out.layer);
         let _ = self.layout(out.origin.unwrap_or(view.origin), view.size, view);
         if self.ignoring.swap(out.ignore_cursor, Ordering::SeqCst) != out.ignore_cursor {
             self.set_click_through(out.ignore_cursor);
@@ -396,13 +413,13 @@ impl Overlay {
                 "revision": scene.revision,
                 "panelPosition": {"x": scene.position.x, "y": scene.position.y, "dragging": scene.dragging},
                 "visibleViewport": {"x": scene.visible.x, "y": scene.visible.y, "width": scene.visible.width, "height": scene.visible.height},
-                "motion": scene.motion.map(|m| serde_json::json!({"kind": m.kind, "facing": m.facing, "progress": m.progress, "duration": m.duration})),
+                "motion": scene.motion.map(|m| serde_json::json!({"kind": m.kind, "facing": m.facing, "progress": m.progress, "duration": m.duration, "size": m.size, "stage": m.stage})),
             });
             let _ = self.window.eval(format!("document.dispatchEvent(new CustomEvent('avatar-native-scene',{{detail:{detail}}}))"));
         }
     }
 
-    /// 60 Hz main-thread observation. A hidden or minimized overlay is left alone.
+    /// Main-thread observation, once a displayed frame. A hidden or minimized overlay is left alone.
     fn tick(&self) {
         let hwnd = hwnd_of(self.hwnd);
         if unsafe { IsWindowVisible(hwnd) } == 0 {
@@ -482,6 +499,7 @@ impl Overlay {
 
     fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.stack(None);
         // Return the window to ordinary input so a later attach starts from a known state.
         self.ignoring.store(false, Ordering::SeqCst);
         self.set_click_through(false);
@@ -503,6 +521,7 @@ pub fn attach(window: &WebviewWindow<Wry>, slot: &Slot) -> Result<Arc<Overlay>, 
         engine: Mutex::new(Engine::new()),
         // Nothing is interactive until the renderer publishes its regions.
         ignoring: AtomicBool::new(true),
+        layer: AtomicIsize::new(0),
         stop: AtomicBool::new(false),
         busy: AtomicBool::new(false),
         started: Instant::now(),
@@ -518,7 +537,12 @@ pub fn attach(window: &WebviewWindow<Wry>, slot: &Slot) -> Result<Arc<Overlay>, 
         .name("avatar-overlay-tracking".into())
         .spawn(move || {
             while !ticking.stop.load(Ordering::SeqCst) {
-                std::thread::sleep(TICK);
+                // One move for every picture the display shows. A timer of its own beats
+                // against the display, and she judders over her own animation.
+                let waited = Instant::now();
+                if unsafe { DwmFlush() } != 0 || waited.elapsed() < Duration::from_millis(2) {
+                    std::thread::sleep(TICK);
+                }
                 // Skip a beat rather than queue work behind a busy main thread.
                 if ticking.busy.swap(true, Ordering::SeqCst) {
                     continue;
@@ -565,10 +589,13 @@ fn attached(app: &AppHandle<Wry>) -> Option<Arc<Overlay>> {
     overlay
 }
 
-/// Tray visibility: the window is hidden and shown, never destroyed.
+/// The window is hidden and shown, never destroyed. Showing it must not take the
+/// keyboard: she may be arriving while Hermes types in another application.
 pub fn set_visible(app: &AppHandle<Wry>, visible: bool) -> Result<(), String> {
     let window = app.get_webview_window(AVATAR_WINDOW_LABEL).ok_or("Avatar window unavailable.")?;
-    if visible { window.show() } else { window.hide() }.map_err(|e| e.to_string())
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as HWND;
+    unsafe { ShowWindow(hwnd, if visible { SW_SHOWNA } else { SW_HIDE }) };
+    Ok(())
 }
 
 pub fn next_display(app:&AppHandle<Wry>)->Result<(),String>{
@@ -683,7 +710,8 @@ pub fn move_by(app: &AppHandle<Wry>, x: f64, y: f64) {
 fn click_through_style(current: u32, enabled: bool) -> u32 {
     // Stay layered and non-activating, and never take a taskbar button. Tao's
     // skip-taskbar bit can be lost; APPWINDOW makes Explorer redraw the tray.
-    let stable = (current | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST)
+    // Topmost is left as the stack has it: she can be behind a window.
+    let stable = (current | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
         & !WS_EX_APPWINDOW;
     if enabled {
         stable | WS_EX_TRANSPARENT

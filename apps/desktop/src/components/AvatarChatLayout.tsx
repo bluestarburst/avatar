@@ -11,16 +11,29 @@ const pop: Transition = {
   opacity: { duration: 0.22, ease: "easeOut" },
 };
 const instant: Transition = { duration: 0 };
-// The chat column keeps its 720px max width; the model panel is half of it.
-// Side by side they split 2:1 and are centered as one group.
 const CHAT_MAX = 720;
-const PANEL_MAX = CHAT_MAX / 2;
+// The width the standing figure and its gestures need to fill the panel's height
+// (the stage camera's margins in `renderer.ts`: .72 wide by 1.14 high).
+const FIGURE_ASPECT = .72 / 1.14;
+const SIDE_ROOM = 48;
+
+/**
+ * Side by side the chat and the model split 2:1 and are centered as one group.
+ * Once the chat has its full width, a tall window gives the model the spare room,
+ * so it stands as high as the chat instead of stopping at a narrow panel.
+ */
+export function chatStageLayout(width: number, height: number): { chat: number; panel: number } {
+  const chat = Math.min(width * 2 / 3, CHAT_MAX);
+  const panel = Math.max(Math.min(width / 3, CHAT_MAX / 2), Math.min(height * FIGURE_ASPECT, width - CHAT_MAX - SIDE_ROOM));
+  return { chat: Math.round(chat), panel: Math.round(panel) };
+}
 
 export function AvatarChatLayout({ children, active }: { children: ReactNode; active: boolean }) {
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const layout = useRef<HTMLDivElement | null>(null);
   const latest = useRef<ImageData | null>(null);
   const [shown, setShown] = useState(false);
+  const [size, setSize] = useState({ chat: CHAT_MAX, panel: CHAT_MAX / 2 });
   const reduceMotion = useReducedMotion();
 
   const paint = useCallback((target: HTMLCanvasElement | null) => {
@@ -57,9 +70,8 @@ export function AvatarChatLayout({ children, active }: { children: ReactNode; ac
       if (!document.hasFocus() || document.hidden) return release();
       if (lastFrame && performance.now() - lastFrame > 1800) release();
       session ||= crypto.randomUUID();
-      // The panel is a third of the layout, at most PANEL_MAX, and full height.
       const box = layout.current, ratio = window.devicePixelRatio || 1;
-      const width = box ? Math.round(Math.min(box.clientWidth / 3, PANEL_MAX) * ratio) : 0;
+      const width = box ? Math.round(chatStageLayout(box.clientWidth, box.clientHeight).panel * ratio) : 0;
       const height = box ? Math.round(box.clientHeight * ratio) : 0;
       channel.postMessage(width > 0 && height > 0 ? { session, width, height } : { session });
     }
@@ -92,9 +104,10 @@ export function AvatarChatLayout({ children, active }: { children: ReactNode; ac
     const box = layout.current, harness = box?.closest<HTMLElement>("section");
     if (!box || !harness || !shown) return;
     const align = () => {
-      const width = box.clientWidth;
-      harness.style.setProperty("--assistant-chat-width", `${Math.min(width * 2 / 3, CHAT_MAX)}px`);
-      harness.style.setProperty("--assistant-chat-offset", `${Math.min(width / 3, PANEL_MAX) / 2}px`);
+      const next = chatStageLayout(box.clientWidth, box.clientHeight);
+      setSize(current => current.chat === next.chat && current.panel === next.panel ? current : next);
+      harness.style.setProperty("--assistant-chat-width", `${next.chat}px`);
+      harness.style.setProperty("--assistant-chat-offset", `${next.panel / 2}px`);
     };
     align();
     const observer = new ResizeObserver(align);
@@ -111,8 +124,8 @@ export function AvatarChatLayout({ children, active }: { children: ReactNode; ac
       {shown && <motion.aside
         key="avatar"
         aria-label="Avatar"
-        className="relative w-1/3 shrink-0"
-        style={{ originY: 1, maxWidth: PANEL_MAX }}
+        className="pointer-events-none relative shrink-0"
+        style={{ originY: 1, width: size.panel }}
         initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82, y: 18 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9, y: 10 }}
@@ -125,8 +138,8 @@ export function AvatarChatLayout({ children, active }: { children: ReactNode; ac
       layout="position"
       layoutDependency={shown}
       transition={reduceMotion ? instant : slide}
-      className={`relative flex min-h-0 min-w-0 flex-col ${shown ? "w-2/3 shrink-0" : "flex-1"}`}
-      style={shown ? { maxWidth: CHAT_MAX } : undefined}
+      className={`relative flex min-h-0 min-w-0 flex-col ${shown ? "shrink-0" : "flex-1"}`}
+      style={shown ? { width: size.chat } : undefined}
     >{children}</motion.div>
   </div>;
 }

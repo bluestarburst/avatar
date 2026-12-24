@@ -5,7 +5,7 @@
 //! script before it plays and answers through `assistant_desktop_ctl_ui_reply`.
 use serde_json::{json, Value};
 use std::{path::PathBuf, time::Duration};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 pub const MOTION_EVENT: &str = "assistant-avatar-motion";
 /// Kept equal to `BUILTIN_MOTION_NAMES` in the renderer's motion library; a
@@ -13,7 +13,8 @@ pub const MOTION_EVENT: &str = "assistant-avatar-motion";
 pub const BUILTIN_MOTIONS: &[&str] = &[
     "think", "read", "write", "type", "talk", "story", "investigate", "stretch", "hum", "sip", "phone", "levitate",
     "pushups", "clap", "yawn", "shrug", "nod", "present", "carry", "point", "wave",
-    "cloud", "cloud-laugh", "belly", "wiggle", "drift", "swim", "cheer", "swoop", "peer", "perch-lean",
+    "cloud", "cloud-laugh", "belly", "wiggle", "drift", "swim", "cheer", "swoop", "peer",
+    "come-close", "go-far", "tour", "hide", "scold", "perch-lean",
 ];
 const MAX_SAVED: usize = 200;
 const MAX_BYTES: usize = 64 * 1024;
@@ -190,6 +191,8 @@ pub async fn drive(app: &tauri::AppHandle, step: &Value) -> Result<Value, String
     if app.get_webview_window("avatar").is_none() {
         return Ok(json!({ "shown": false }));
     }
+    // She comes to the computer she works on (`characterPresence.ts`).
+    let _ = app.emit_to("main", "assistant-character-working", step.stage != "end");
     let found = if step.stage == "end" {
         // The overlay finishes the last act and then sends her home itself.
         false

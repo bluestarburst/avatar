@@ -276,3 +276,46 @@ it("publishes the Apple chip, OS version and NVIDIA driver engine support depend
     gpu: "NVIDIA GeForce RTX 4090", osVersion: "Windows 10.0.26300.1", gpuDriver: "NVIDIA driver 580.97, CUDA 13.0",
   });
 });
+
+it("saves where the character may be at once, keeps it across a restart and never sends it to live peers", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+  native.ollama.mockImplementation(() => null);
+  type Saved = DeviceRuntimeSnapshot & { character?: { shown: boolean; activeAt: number; working: boolean } };
+  const rows: Array<{ deviceId: string; snapshot: Saved }> = [];
+  const replica = {
+    store: {
+      deviceRuntimeStates: async () => rows,
+      putDeviceRuntimeState: async (snapshot: Saved) => { rows.splice(0, 1, { deviceId: snapshot.deviceId, snapshot }); },
+    },
+    notifyChanged: vi.fn(),
+  } as unknown as DesktopHistoryReplication;
+  const publish = vi.fn(async () => undefined);
+  let character: Saved["character"] = { shown: true, activeAt: 5, working: false }, voiceModel: "pocket" | "omnivoice" = "pocket";
+  const readDeviceView = vi.fn(async () => ({
+    engines: [], installedModels: [], hardware: { ramBytes: null, vramBytes: null, gpu: null }, voiceModel,
+  }));
+  const options = {
+    deviceId: "desktop-host", allowPreparation: () => true, readDeviceView, setVoiceModel: vi.fn(),
+    manageModels: async () => ({ status: "ok" as const }), publish, replica: () => replica, committed: async () => undefined,
+    character: () => character,
+  };
+  let host = createDeviceRuntimeHost(options), stop = host.start();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(rows[0]!.snapshot.character).toEqual(character);
+
+  character = { shown: true, activeAt: 5, working: true };
+  await host.characterChanged();
+  expect(rows[0]!.snapshot.character).toEqual(character);
+  expect(readDeviceView).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(publish.mock.calls)).not.toContain("activeAt");
+  stop();
+
+  const last = character;
+  character = undefined; voiceModel = "omnivoice";
+  host = createDeviceRuntimeHost(options); stop = host.start();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(rows[0]!.snapshot).toMatchObject({ voiceModel: "omnivoice", character: last });
+  stop();
+});

@@ -257,6 +257,7 @@ async fn attach(
     let state = state.inner().clone();
     let executions = executions.inner().clone();
     on_main(window,move |window| {
+        let _=tauri::Emitter::emit_to(window.app_handle(),window_target::AVATAR_WINDOW_LABEL,"avatar-visibility",is_shown(window.app_handle()));
         #[cfg(target_os="macos")] {
             let active: Vec<_> = executions.0.lock().map_err(|_| "Guidance ownership lock failed.")?.current().cloned().collect();
             let mut owned=state.0.lock().map_err(|_|"Overlay ownership lock failed.")?;
@@ -269,7 +270,7 @@ async fn attach(
                 }
             }
             if let Some(handle)=*owned {
-                let visible=window.app_handle().state::<tray::TrayState>().visible.load(std::sync::atomic::Ordering::SeqCst);
+                let visible=tray::shown(&window.app_handle().state::<tray::TrayState>());
                 unsafe{ffi::assistant_avatar_overlay_set_visible(handle as *mut _,visible)};
                 let debug=window.app_handle().state::<tray::TrayState>().debug.load(std::sync::atomic::Ordering::SeqCst);
                 unsafe{ffi::assistant_avatar_overlay_debug(handle as *mut _,debug)};
@@ -720,6 +721,7 @@ pub fn init() -> tauri::plugin::TauriPlugin<Wry> { init_with_speech(None) }
 /// Host-owned Avatar mode on: show the settings tray. The host creates the
 /// `avatar` window itself. Call on the main thread.
 pub fn activate(app: &tauri::AppHandle<Wry>) -> Result<(), String> {
+    tray::turn_on(app)?;
     if tray::tray_installed(app) {
         return tray::set_tray_visible(app, true);
     }
@@ -728,7 +730,10 @@ pub fn activate(app: &tauri::AppHandle<Wry>) -> Result<(), String> {
 
 /// Host-owned Avatar mode off: release the native panel, hide the tray and
 /// close the avatar window. Hermes and the conversation are not touched.
-pub use tray::{import_model_from_path, overlay_picker_status, set_vrm_enabled, OverlayPickerStatus};
+pub use tray::{import_model_from_path, overlay_picker_status, set_here, set_vrm_enabled, OverlayPickerStatus};
+
+/// Whether the character window should be on screen now: she is on this computer and not hidden here.
+pub fn is_shown(app: &tauri::AppHandle<Wry>) -> bool { tray::shown(&tray::ensure_state(app)) }
 
 pub fn settings_action_from_app(app: &tauri::AppHandle<Wry>, id: &str) -> Result<(), String> {
     tray::settings_action(app, id)

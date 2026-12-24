@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { loadTs } from './load-ts.mjs';
 import { normalizeMotion } from '../src/motionScript.mjs';
-import { CARRIED, DRIVE_LIBRARY, FLOATING, MOTION_LIBRARY, SINKING, TRAVEL_LIBRARY } from '../src/motionLibrary.mjs';
+import { CARRIED, DRIVE_LIBRARY, FLOATING, MOTION_LIBRARY, SINKING, TRAVEL_LIBRARY, TRIP_LIBRARY } from '../src/motionLibrary.mjs';
 
 const { bodyVolumes, intrusion } = await loadTs('armSpace');
-const { createMotionLayer } = await loadTs('motionLayer');
+const { builtinMotion, createMotionLayer, lasting } = await loadTs('motionLayer');
 const { createPointingRig } = await loadTs('pointingPose');
 
 /** A whole body one unit tall with its arms hanging, stepped at 60 frames a second. */
@@ -41,7 +41,7 @@ function person() {
 }
 
 test('no motion jerks a joint or puts an arm through the body, from the first frame to the last', () => {
-  for (const spec of [...MOTION_LIBRARY, ...TRAVEL_LIBRARY, ...DRIVE_LIBRARY, CARRIED, FLOATING, SINKING]) {
+  for (const spec of [...MOTION_LIBRARY, ...TRAVEL_LIBRARY, ...DRIVE_LIBRARY, ...TRIP_LIBRARY, CARRIED, FLOATING, SINKING]) {
     // What it holds needs a browser to draw; the movement is the same without.
     const motion = normalizeMotion({ ...spec, props: undefined }), p = person();
     const vrm = { scene: p.body, meta: { metaVersion: '1' }, humanoid: { getNormalizedBoneNode: name => p.nodes[name] } };
@@ -58,6 +58,39 @@ test('no motion jerks a joint or puts an arm through the body, from the first fr
     assert.ok(jerk < (motion.name.startsWith('drive') ? 200 : 125), `${motion.name}: ${joint} jumps at ${(frame / 60).toFixed(2)} s (${jerk.toFixed(0)})`);
     assert.ok(deep < .04, `${motion.name}: an arm goes ${(deep * 100).toFixed(1)}% of its height into the body`);
   }
+});
+
+test('kept up for half a minute, lying in the air never shows where it goes round', () => {
+  for (const name of ['cloud', 'belly', 'drift']) {
+    const p = person(), motion = builtinMotion(name), seconds = lasting(motion, 26);
+    assert.ok(seconds > motion.duration + 5);
+    const vrm = { scene: p.body, meta: { metaVersion: '1' }, humanoid: { getNormalizedBoneNode: name => p.nodes[name] } };
+    const layer = createMotionLayer({ vrm, pivot: p.pivot, scene: p.scene, modelHeight: 1, floorLocal: 0, remember() {} });
+    for (let i = 0; i < seconds * 60 + 90; i++) {
+      p.reset();
+      if (i === 10) layer.play(motion, i / 60, 'request', seconds);
+      layer.apply(i / 60, 1 / 60); p.look(i);
+      if (i === Math.round(seconds * 60) - 60) assert.equal(layer.name, name, 'still at it a second before the end');
+    }
+    assert.equal(layer.name, null);
+    assert.ok(p.worst.jerk < 125, `${name}: ${p.worst.joint} jumps at ${(p.worst.frame / 60).toFixed(2)} s`);
+    layer.dispose();
+  }
+});
+
+test('her feet take hold of the ground gradually after a move, so her head never snaps', () => {
+  const p = person(), held = [];
+  const vrm = { scene: p.body, meta: { metaVersion: '1' }, humanoid: { getNormalizedBoneNode: name => p.nodes[name] } };
+  const layer = createMotionLayer({ vrm, pivot: p.pivot, scene: p.scene, modelHeight: 1, floorLocal: 0, remember() {} });
+  const motion = builtinMotion('cheer');
+  for (let i = 0; i < 600; i++) {
+    p.reset(); let amount = 0;
+    if (i === 90) layer.play(motion, i / 60, 'request', motion.duration);
+    layer.apply(i / 60, 1 / 60, value => { amount = value; }); held.push(amount);
+  }
+  assert.ok(held[80] > .9 && Math.min(...held.slice(150, 300)) < .01 && held.at(-1) > .9);
+  for (let i = 2; i < held.length; i++) assert.ok(Math.abs(held[i] - 2 * held[i - 1] + held[i - 2]) < .02, `at frame ${i}: ${held.slice(i - 2, i + 1)}`);
+  layer.dispose();
 });
 
 test('a script reaching for the pointer uses the hand on that side, without a jump when it changes', () => {

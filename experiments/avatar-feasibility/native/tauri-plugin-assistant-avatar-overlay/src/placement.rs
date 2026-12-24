@@ -15,7 +15,7 @@
 use serde::Deserialize;
 
 mod locomotion;
-pub use locomotion::MotionState;
+pub use locomotion::{MotionState, Trip};
 use locomotion::{Motion, Pending, Seat};
 
 /// What the avatar is resting on. The numbers are the plugin API's `placement` kinds.
@@ -117,6 +117,14 @@ pub struct Geometry {
     /// She is willing to go and work on `Engine::errand`.
     #[serde(default)]
     pub errand: Option<bool>,
+    /// The middle of her canvas, which stays put whatever her pose and size.
+    #[serde(default)]
+    pub centre_x: Option<f64>,
+    #[serde(default)]
+    pub centre_y: Option<f64>,
+    /// A trip through the depth of the screen she wants to make.
+    #[serde(default)]
+    pub trip: Option<Trip>,
 }
 
 /// Something in another application being operated: part of a window in physical
@@ -147,8 +155,8 @@ impl Geometry {
         [self.seat_x, self.seat_y, self.feet_y, self.hit.x, self.hit.y, self.hit.width, self.hit.height]
             .iter()
             .all(|value| value.is_finite() && *value >= 0.0 && *value <= 16384.0)
-            && [self.stand_x, self.stand_y, self.goal_x, self.goal_y].iter().flatten().all(|v| v.is_finite() && v.abs() <= 65536.0)
-            && [self.autonomy, self.stand_for, self.lift].iter().flatten().all(|v| v.is_finite())
+            && [self.stand_x, self.stand_y, self.goal_x, self.goal_y, self.centre_x, self.centre_y].iter().flatten().all(|v| v.is_finite() && v.abs() <= 65536.0)
+            && [self.autonomy, self.stand_for, self.lift, self.trip.map(|t| t.stay), self.trip.map(|t| t.reach)].iter().flatten().all(|v| v.is_finite())
             && self.hit.width > 0.0
             && self.hit.height > 0.0
     }
@@ -229,6 +237,8 @@ pub struct Output {
     pub origin: Option<Point>,
     /// The overlay must let the mouse through to windows beneath.
     pub ignore_cursor: bool,
+    /// The window she is behind; in front of everything without one.
+    pub layer: Option<isize>,
     pub scene: Option<Scene>,
 }
 
@@ -385,7 +395,7 @@ pub struct Engine {
     scene_dragging: bool,
     /// Where the window is, updated when the engine asks to move it.
     origin: Point,
-    scene_motion: Option<(&'static str, i8)>,
+    scene_motion: Option<(&'static str, i8, &'static str, i32)>,
     motion: Option<Motion>,
     pending: Option<Pending>,
     facing: f64,
@@ -395,6 +405,8 @@ pub struct Engine {
     next_wander: f64,
     rng: u64,
     last_goal: Option<Point>,
+    /// The last trip she was asked to make.
+    last_trip: u32,
     pub errand: Option<Errand>,
     /// The seat she left for an errand.
     home: Option<Seat>,
@@ -846,6 +858,7 @@ impl Engine {
         self.prev_secondary = frame.secondary_down;
         if pressed || secondary_pressed {
             self.pointer = (self.pointer.0.wrapping_add(1), local);
+            self.shoo();
         }
         if let Some(deadline) = self.pending_single {
             if frame.now >= deadline {
@@ -896,6 +909,9 @@ impl Engine {
         if !self.moving() {
             self.rise(frame);
         }
+        if !self.moving() {
+            self.set_off(frame);
+        }
         out.origin = match self.locomote(frame, desktop) {
             Some(moved) => moved,
             None => {
@@ -906,6 +922,7 @@ impl Engine {
                 moved
             }
         };
+        out.layer = self.layer();
         out.scene = self.scene(frame, out.origin);
         out
     }
@@ -983,7 +1000,7 @@ impl Engine {
         let visible = self.visible_content(&view)?;
         let dragging = self.dragging();
         let motion = self.motion_state(frame.now);
-        let motion_key = motion.map(|m| (m.kind, m.facing as i8));
+        let motion_key = motion.map(|m| (m.kind, m.facing as i8, m.stage, (m.size * 1000.0) as i32));
         if self.scene_origin == Some(position) && self.scene_visible == Some(visible) && self.scene_dragging == dragging && self.scene_motion == motion_key {
             return None;
         }
@@ -1018,7 +1035,7 @@ mod tests {
 
     // A 1000x800 CSS overlay, avatar 100x300 CSS centred, pelvis at (500, 220).
     fn geometry(placement: Option<i32>) -> Geometry {
-        Geometry { seat_x: 500.0, seat_y: 220.0, feet_y: 400.0, hit: Rect::new(450.0, 100.0, 100.0, 300.0), placement, support_ready: Some(true), stand_x: None, stand_y: None, autonomy: None, goal_x: None, goal_y: None, stand_for: None, lift: None, errand: None }
+        Geometry { seat_x: 500.0, seat_y: 220.0, feet_y: 400.0, hit: Rect::new(450.0, 100.0, 100.0, 300.0), placement, support_ready: Some(true), stand_x: None, stand_y: None, autonomy: None, goal_x: None, goal_y: None, stand_for: None, lift: None, errand: None, centre_x: None, centre_y: None, trip: None }
     }
 
     fn frame<'a>(monitors: &'a [Monitor], scale: f64, origin: Point) -> Frame<'a> {

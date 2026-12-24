@@ -68,6 +68,9 @@ export interface ConversationWorkspaceHostProtocolOptions {
   requestRateLimiter?: ConversationRequestRateLimiter;
 }
 
+type StreamDelta = Extract<ConversationWorkspacePayload, { kind: "stream_delta" }>;
+interface QueuedStreamDelta { delta: StreamDelta; settle: () => void }
+
 /**
  * Product-protocol owner for the Assistant host.
  *
@@ -102,6 +105,8 @@ export class ConversationWorkspaceHostProtocol {
   private readonly requestRateLimiter: ConversationRequestRateLimiter;
   private readonly subscriptions = new Map<string, Set<string>>();
   private readonly peerSubscriptions = new Map<string, Set<string>>();
+  /** Live reply pieces not yet sent, per device. An entry exists only while its queue is draining. */
+  private readonly streamQueues = new Map<string, QueuedStreamDelta[]>();
   private readonly activePeerConversations = new Set<string>();
   private readonly cancelledSpeech = new Set<string>();
   private readonly resultTransfers = new Map<string, { deviceId: string; conversationId: string; controller: AbortController; speech?: boolean; callId?: string }>();
@@ -375,36 +380,65 @@ export class ConversationWorkspaceHostProtocol {
     await this.replication?.localCommitted();
   }
 
+  /**
+   * Hand one live piece of a reply to every device watching the conversation.
+   * Each device has its own ordered queue, so a slow or sleeping one delays
+   * neither the others nor the reply. The promise settles once this piece has
+   * been sent or dropped everywhere; the turn itself must not wait for it.
+   */
   async publishStream(event: ConversationStreamProjection): Promise<void> {
+    const watching = new Set([
+      ...this.subscriptions.get(event.conversationId) ?? [],
+      ...this.replicationOptions ? this.peerSubscriptions.get(event.conversationId) ?? [] : [],
+    ]);
+    if (!watching.size) return;
     const delta = conversationStreamDelta(event, this.now().toISOString());
-    const interested = this.subscriptions.get(event.conversationId);
-    const peerInterested = this.peerSubscriptions.get(event.conversationId);
-    if (!interested?.size && !peerInterested?.size) return;
     traceStreamDelta("stream.publish", delta);
-    const tasks: Promise<unknown>[] = [];
-    if (interested?.size) {
-      tasks.push(Promise.all([...interested].map(async (deviceId) => {
-        const device = await this.getPairedDevice(deviceId);
-        if (!isCurrentPairing(device)) return;
-        await this.sendPayload(device, delta);
-      })));
+    await Promise.all([...watching].map(deviceId => new Promise<void>((settle) => {
+      const queue = this.streamQueues.get(deviceId);
+      if (queue) {
+        queue.push({ delta, settle });
+        return;
+      }
+      const started = [{ delta, settle }];
+      this.streamQueues.set(deviceId, started);
+      void this.drainStream(deviceId, started);
+    })));
+  }
+
+  private async drainStream(deviceId: string, queue: QueuedStreamDelta[]): Promise<void> {
+    for (let next = queue[0]; next; next = queue[0]) {
+      try {
+        await this.sendStreamDelta(deviceId, next.delta);
+        queue.shift();
+        next.settle();
+      } catch {
+        // Live pieces are ephemeral and replication carries the saved reply.
+        // Whatever piled up behind a device that cannot be reached would wait
+        // out the same timeout one piece at a time, so it goes too.
+        for (const missed of queue.splice(0)) missed.settle();
+      }
     }
-    if (peerInterested?.size && this.replicationOptions) {
-      const workspaceId = this.replicationOptions.store.accountWorkspaceId;
-      tasks.push(Promise.allSettled([...peerInterested].map(async (deviceId) => {
-        if (interested?.has(deviceId)) return;
-        const peer = this.replicationOptions?.settledPeer(deviceId);
-        if (!peer) return;
-        await this.send(await signConversationWorkspaceEnvelope(this.hostIdentity, {
-          targetDeviceId: peer.deviceId,
-          pairingEpoch: peer.pairingEpoch,
-          hostEpoch: workspaceId,
-          payload: delta,
-          issuedAt: this.now(),
-        }));
-      })));
+    this.streamQueues.delete(deviceId);
+  }
+
+  private async sendStreamDelta(deviceId: string, delta: StreamDelta): Promise<void> {
+    if (this.subscriptions.get(delta.conversationId)?.has(deviceId)) {
+      const device = await this.getPairedDevice(deviceId);
+      if (isCurrentPairing(device)) await this.sendPayload(device, delta);
+      return;
     }
-    await Promise.all(tasks);
+    const replication = this.replicationOptions;
+    if (!replication || !this.peerSubscriptions.get(delta.conversationId)?.has(deviceId)) return;
+    const peer = replication.settledPeer(deviceId);
+    if (!peer) return;
+    await this.send(await signConversationWorkspaceEnvelope(this.hostIdentity, {
+      targetDeviceId: peer.deviceId,
+      pairingEpoch: peer.pairingEpoch,
+      hostEpoch: replication.store.accountWorkspaceId,
+      payload: delta,
+      issuedAt: this.now(),
+    }));
   }
 
   async publishAgentScreenFrame(frame: AgentScreenFrame): Promise<number> {

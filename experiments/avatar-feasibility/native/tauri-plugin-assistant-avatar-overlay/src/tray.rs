@@ -10,6 +10,8 @@ pub struct TrayState {
     pub vrm_enabled: AtomicBool,
     pub animations:Mutex<std::collections::HashMap<String,PathBuf>>,
     pub visible: AtomicBool,
+    /// She is on another of the person's computers (`set_here`). Apart from `visible`, which is their own choice here.
+    pub away: AtomicBool,
     pub debug:AtomicBool,
     speech_item: Mutex<Option<CheckMenuItem<Wry>>>,
     debug_item:Mutex<Option<MenuItem<Wry>>>,
@@ -18,7 +20,7 @@ pub struct TrayState {
     menu: Mutex<Option<Menu<Wry>>>,
 }
 impl Default for TrayState {
-    fn default() -> Self { Self { speech_item: Mutex::new(None), menu:Mutex::new(None),debug:AtomicBool::new(false),debug_item:Mutex::new(None),animations:Mutex::new(std::collections::HashMap::new()),model_id: Mutex::new(None),vrm_enabled:AtomicBool::new(false), visible: AtomicBool::new(true), toggle: Mutex::new(None), icon: Mutex::new(None) } }
+    fn default() -> Self { Self { speech_item: Mutex::new(None), menu:Mutex::new(None),debug:AtomicBool::new(false),debug_item:Mutex::new(None),animations:Mutex::new(std::collections::HashMap::new()),model_id: Mutex::new(None),vrm_enabled:AtomicBool::new(false), visible: AtomicBool::new(true), away: AtomicBool::new(false), toggle: Mutex::new(None), icon: Mutex::new(None) } }
 }
 const PICKER_VERSION: u8 = 2;
 #[derive(serde::Serialize,serde::Deserialize,Default)]
@@ -138,6 +140,33 @@ fn label(visible: bool) -> &'static str { if visible { "Hide avatar" } else { "S
 /// Called on the native main thread. Hiding keeps the existing panel/content/host alive.
 pub fn set_visible(app: &AppHandle<Wry>, visible: bool) -> Result<bool,String> {
     let state=app.state::<TrayState>();
+    if visible && state.away.load(Ordering::SeqCst) {
+        // The host moves her between computers; asking for her here is a reason to.
+        state.visible.store(true,Ordering::SeqCst);
+        let _=app.emit_to("main","assistant-character-wanted",());
+        return Ok(false);
+    }
+    present(app,visible)?;
+    state.visible.store(visible,Ordering::SeqCst);
+    Ok(visible)
+}
+/// She is on one computer at a time. The host says whether that is this one;
+/// the person's own hide choice stays as it was. Called on the native main thread.
+pub fn set_here(app: &AppHandle<Wry>, here: bool) -> Result<(),String> {
+    let state=ensure_state(app);
+    if state.away.swap(!here,Ordering::SeqCst)==!here || app.get_webview_window(AVATAR_WINDOW_LABEL).is_none() { return Ok(()); }
+    present(app,shown(&state))
+}
+pub(crate) fn shown(state: &TrayState) -> bool { state.visible.load(Ordering::SeqCst) && !state.away.load(Ordering::SeqCst) }
+/// The person turned her on: an earlier hide no longer applies.
+pub(crate) fn turn_on(app: &AppHandle<Wry>) -> Result<(),String> {
+    let state=ensure_state(app);
+    state.visible.store(true,Ordering::SeqCst);
+    if app.get_webview_window(AVATAR_WINDOW_LABEL).is_none() { return Ok(()); }
+    present(app,shown(&state))
+}
+fn present(app: &AppHandle<Wry>, visible: bool) -> Result<(),String> {
+    let state=app.state::<TrayState>();
     let overlay=app.state::<OverlayState>();
     let handle=*overlay.0.lock().map_err(|_|"Overlay ownership lock failed.")?;
     #[cfg(target_os="macos")]
@@ -152,10 +181,9 @@ pub fn set_visible(app: &AppHandle<Wry>, visible: bool) -> Result<bool,String> {
     { let _=handle;super::win32::set_visible(app,visible)?; }
     #[cfg(not(any(target_os="macos",target_os="windows")))]
     { let _=handle;return Err("macOS overlay unavailable.".into()); }
-    state.visible.store(visible,Ordering::SeqCst);
     if let Some(item)=state.toggle.lock().map_err(|_|"Tray state lock failed.")?.as_ref() { item.set_text(label(visible)).map_err(|e|e.to_string())?; }
     let _=app.emit_to(AVATAR_WINDOW_LABEL,"avatar-visibility",visible);
-    Ok(visible)
+    Ok(())
 }
 fn actual_visible(app: &AppHandle<Wry>) -> bool {
     #[cfg(target_os="macos")]
@@ -402,6 +430,11 @@ pub fn install(app: &AppHandle<Wry>) -> tauri::Result<()> {
 mod tests {
     use super::*;
     #[test] fn visibility_labels_match_repeated_toggles() {let mut visible=true;for _ in 0..10 {assert_eq!(label(visible),if visible {"Hide avatar"} else {"Show avatar"});visible=!visible;}assert!(visible);}
+    #[test] fn being_away_does_not_change_the_persons_own_hide_choice() {
+        let state=TrayState::default();assert!(shown(&state));
+        state.away.store(true,Ordering::SeqCst);assert!(!shown(&state)&&state.visible.load(Ordering::SeqCst));
+        state.visible.store(false,Ordering::SeqCst);state.away.store(false,Ordering::SeqCst);assert!(!shown(&state));
+    }
     #[test] fn model_read_rejects_non_vrm_and_missing_selection() {assert!(read_model(Path::new("/not/a/model.txt")).is_err());assert!(read_model(Path::new("/not/a/model.vrm")).is_err());}
     #[test] fn model_ids_reject_unsafe_paths() {assert!(valid_model_id("abc-123"));assert!(!valid_model_id(""));assert!(!valid_model_id("../escape"));assert!(!valid_model_id("a/b"));}
 }

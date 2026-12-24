@@ -4,6 +4,7 @@ import {
   ConversationWorkspaceController,
   createPairingIdentity,
   InMemoryExecutorStore,
+  signConversationWorkspaceEnvelope,
   type ConversationWorkspaceEnvelope,
   type PairedDeviceRecord,
   type ToolResultImage,
@@ -18,7 +19,7 @@ import { DesktopConversationWorkspaceController } from "../src/desktopConversati
 import { ConversationHostService } from "../src/conversationHostService.js";
 import { ConversationWorkspaceHostProtocol } from "../src/conversationWorkspaceHostProtocol.js";
 
-import { clientPrompt, hostService, hostThread, askedApproval, turnLog, replicate, admittedTurn, TurnLog } from "./support/turnLog.js";
+import { clientPrompt, hostService, hostThread, askedApproval, turnLog, replicate, admittedTurn, TurnLog, loggedPrompt, history } from "./support/turnLog.js";
 function instantHarness(streamGate?: Promise<void>, finalGate?: Promise<void>, resultImage?: ToolResultImage, resultReport?: MarkdownReport): HarnessAdapter {
   const sessions = new Set<string>();
   return {
@@ -144,6 +145,66 @@ function instantHarness(streamGate?: Promise<void>, finalGate?: Promise<void>, r
 }
 
 describe("conversation workspace two-client convergence", () => {
+  it("finishes a reply, and keeps the other device live, while a sleeping device never answers", async () => {
+    const now = new Date("2026-07-13T12:00:00.000Z");
+    const host = await createPairingIdentity("desktop-host");
+    const awake = await createPairingIdentity("mobile-awake");
+    const asleep = await createPairingIdentity("mobile-asleep");
+    let protocol!: ConversationWorkspaceHostProtocol;
+    const harness = instantHarness(Promise.resolve());
+    const service = hostService({
+      repository: new InMemoryExecutorStore(), harness, hostDeviceId: host.deviceId,
+      onStream: (event) => protocol.publishStream(event),
+    });
+    const metadata = await service.initialize();
+    const pairings = new Map([awake, asleep].map(device =>
+      [device.deviceId, pairedRecord(device.deviceId, host.deviceId, device.publicKey, now)] as const));
+    const received: string[] = [];
+    const failures: Array<() => void> = [];
+    protocol = new ConversationWorkspaceHostProtocol({
+      hostIdentity: host, service,
+      getPairedDevice: async (deviceId) => pairings.get(deviceId),
+      listPairedDevices: async () => [...pairings.values()],
+      send: (envelope) => {
+        if (envelope.targetDeviceId === asleep.deviceId) {
+          return new Promise((_, reject) => { failures.push(() => reject(new Error("not currently routable"))); });
+        }
+        if (envelope.payload.kind === "stream_delta" && envelope.payload.text) received.push(envelope.payload.text);
+        return Promise.resolve();
+      },
+      now: () => now,
+    });
+    for (const device of [awake, asleep]) {
+      await protocol.handleEnvelope(await signConversationWorkspaceEnvelope(device, {
+        targetDeviceId: host.deviceId, pairingEpoch: "pairing-1", hostEpoch: metadata.hostEpoch,
+        payload: { kind: "subscribe_conversation", requestId: `watch-${device.deviceId}`, conversationId: "chat-sleep" },
+        issuedAt: now,
+      }));
+    }
+
+    await loggedPrompt(service, {
+      commandId: "prompt-sleep", subjectDigest: "a".repeat(64), conversationId: "chat-sleep",
+      senderDeviceId: awake.deviceId, userMessageId: "user-sleep", assistantMessageId: "assistant-sleep",
+      runId: "run-sleep", text: "Count", harnessKind: "hermes", createdAtMs: 1,
+    });
+    // The sleeping device has not even failed yet, and the reply is already saved.
+    await service.waitForIdle();
+    expect(history(service, "chat-sleep").messages.at(-1)).toMatchObject({ status: "final", text: "reply:Count" });
+    await vi.waitFor(() => expect(received.join("")).toContain("Streaming reply"));
+
+    // One failure drops everything that waited behind it, not one timeout each.
+    expect(failures).toHaveLength(1);
+    failures[0]!();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(failures).toHaveLength(1);
+
+    // The device is tried again with the next piece.
+    void protocol.publishStream({ conversationId: "chat-sleep", runId: "run-next", messageId: "next",
+      streamSequence: 0, kind: "text", text: "Again" });
+    await vi.waitFor(() => expect(failures).toHaveLength(2));
+    failures[1]!();
+  });
+
   it("streams one host response to two clients before committing the final message", async () => {
     const now = new Date("2026-07-26T12:00:00.000Z");
     const host = await createPairingIdentity("desktop-stream-host");

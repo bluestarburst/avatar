@@ -49,8 +49,8 @@ test("chat stages the model, rejects blank frames, releases on blur and recovers
   send({ session: "one", ack: true, width: 640, height: 1600 });
   send({ session: "one", width: 640, height: 1600 });
   await wait(60);
-  bridge.draw(canvas, render);
-  assert.deepEqual(stages.at(-1), [384, 960], "a tall chat panel gets a frame of its own shape");
+  bridge.draw({ width: 2680, height: 2200 }, render);
+  assert.deepEqual(stages.at(-1), [576, 1440], "a tall chat panel gets a frame of its own shape");
   send({ session: "one", ack: true });
   send({ session: "one", width: 300, height: 360 });
   await wait(60);

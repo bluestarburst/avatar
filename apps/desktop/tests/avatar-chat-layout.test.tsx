@@ -1,9 +1,21 @@
 // @vitest-environment happy-dom
 import { act, cleanup, render } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { AvatarChatLayout } from "../src/components/AvatarChatLayout.js";
+import { AvatarChatLayout, chatStageLayout } from "../src/components/AvatarChatLayout.js";
 
 vi.mock("../src/tauriBridge.js", () => ({isTauriEnvironment: () => true}));
+
+it("gives a tall window's spare room to the model and never narrows the chat for it", () => {
+  // The owner's full-screen window: the model used to stop at 360px wide and about half the height.
+  expect(chatStageLayout(1850, 1160)).toEqual({ chat: 720, panel: 733 });
+  expect(chatStageLayout(1200, 1160)).toEqual({ chat: 720, panel: 432 });
+  expect(chatStageLayout(900, 1160)).toEqual({ chat: 600, panel: 300 });
+  expect(chatStageLayout(2400, 500)).toEqual({ chat: 720, panel: 360 });
+  for (let width = 300; width <= 3000; width += 50) {
+    const { chat, panel } = chatStageLayout(width, 1400);
+    expect(chat + panel).toBeLessThanOrEqual(width + 1);
+  }
+});
 
 it("shows the panel only with a frame, recovers delayed focus and rejects frames from the previous window session", () => {
   vi.useFakeTimers();
@@ -37,8 +49,7 @@ it("shows the panel only with a frame, recovers delayed focus and rejects frames
     shown(true);
     expect(container.querySelector("aside canvas")).not.toBeNull();
     expect(paint).toHaveBeenCalled();
-    // The model panel is at most half the 720px chat column; the composer follows the column.
-    expect(container.querySelector<HTMLElement>("aside")!.style.maxWidth).toBe("360px");
+    // The composer follows the chat column.
     expect(harness.style.getPropertyValue("--assistant-chat-offset")).not.toBe("");
     const painted = paint.mock.calls.length;
     focused = false;

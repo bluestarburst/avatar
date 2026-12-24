@@ -48,6 +48,8 @@ import { createTypedTurnPreparation } from "./typedTurnPreparation.js";
 import { createDesktopCallSpeech } from "./desktopCallSpeech.js";
 import callPcmWorklet from "../../../packages/core/src/speech/callPcmWorklet.js?url&no-inline";
 import { subscribeVoiceLevel } from "./voiceLevel.js";
+import { createRemoteMotions } from "./remoteMotion.js";
+import { createCharacterPresence, type CharacterPresence } from "./characterPresence.js";
 import { LocalVoiceSettings } from "./components/LocalVoiceSettings.js";
 import { OverlaySettings } from "./components/OverlaySettings.js";
 import { ProviderPages } from "./settings/ProviderPages.js";
@@ -59,7 +61,7 @@ import { DEFAULT_MAX_VRAM_PERCENT } from "@assistant/core/harness-fleet";
 import { motion, useReducedMotion } from "framer-motion";
 import { AccountDeviceRoster, HostUpdatesSettings, AssistantCallPanel, ChatDiagnosticsBar, reachableDeviceIds, resolveChatDiagnostics, useAccountDeviceLedger, useForgottenDevices, useModelConfigs, useProfileTemplates } from "@assistant/ui";
 import { lastAccountEntitlementDenial, subscribeAccountEntitlementDenial } from "@assistant/core/auth";
-import { nativeAppMaintenance } from "./tauriBridge.js";
+import { getAvatarMode, nativeAppMaintenance, setCharacterHere } from "./tauriBridge.js";
 import * as tauriBridge from "./tauriBridge.js";
 import { serveCtlUi, type CtlUiHost, type CtlUiRequest } from "./ctlUiHost.js";
 import { ensureBundledRuntimeUpdates } from "./bundledRuntimeUpdates.js";
@@ -309,6 +311,7 @@ const EMPTY_DESKTOP_MESH_SNAPSHOT: BrowserMeshSnapshot = {
   llmDevices: [],
 };
 
+const remoteMotions = createRemoteMotions();
 const subscribeNoop = (): (() => void) => () => undefined;
 const getEmptyDesktopMeshSnapshot = () => EMPTY_DESKTOP_MESH_SNAPSHOT;
 // OpenRTC requires an avenue's close() to settle before it is activated again.
@@ -382,6 +385,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   const [newHarnessTaskSchedule, setNewHarnessTaskSchedule] = useState("0 9 * * *");
   const [hermesFeatureStatuses, setHermesFeatureStatuses] = useState<HermesFeatureStatus[]>([]);
   const [wakeEvent, setWakeEvent] = useState<{ message?: string }>();
+  const characterPresenceRef = useRef<CharacterPresence | undefined>(undefined);
   const [nativeVoice] = useState(() => createNativeVoiceSession({
     control: params => controlHermesGateway("voice.session", params),
     ensureConversation: () => {
@@ -397,6 +401,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
       }
       const controller = desktopWorkspaceControllerRef.current;
       if (!controller) throw new Error("Conversation storage is not ready.");
+      characterPresenceRef.current?.used();
       return controller.sendPrompt(text, conversationId);
     },
     stopPresentationSpeech: () => stopSpeaking(),
@@ -418,6 +423,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   const nativeVoiceState = useSyncExternalStore(nativeVoice.subscribe, nativeVoice.getSnapshot);
   // A paired device plays its own call; only a call made here speaks here.
   const localCall = nativeVoiceState.active && !nativeVoiceState.remote;
+  useEffect(() => { if (localCall) characterPresenceRef.current?.used(); }, [localCall]);
   useEffect(() => {
     if (!localCall) return;
     callSpeech.begin();
@@ -736,6 +742,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
     },
     replica: () => runtimeReplicaRef.current,
     committed: async () => { await workspaceHostProtocolRef.current?.replicaLocalCommitted(); },
+    character: () => characterPresenceRef.current?.state(),
     publish: createConnectedDeviceRuntimePublisher({
       hostDeviceId: runtimeDeviceId,
       authorityEpoch: () => harnessAuthorityEpochRef.current,
@@ -748,6 +755,42 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
     }),
   }), [runtimeDeviceId, runtimePreparationPolicy]);
   useEffect(() => deviceRuntimeHost.start(), [deviceRuntimeHost]);
+  // The desktop character is on one of the person's computers at a time (`characterPresence.ts`).
+  const [characterHomeId, setCharacterHomeId] = useState<string>();
+  useEffect(() => {
+    if (!isTauriEnvironment() || runtimeDeviceId === "this-computer") return;
+    const presence = createCharacterPresence({
+      deviceId: runtimeDeviceId,
+      shown: async () => { const mode = await getAvatarMode(); return Boolean(mode?.enabled && mode.overlaySupported); },
+      places: async () => (await runtimeReplicaRef.current?.store.deviceRuntimeStates())
+        ?.map(({ deviceId, snapshot }) => ({ deviceId, character: snapshot.character })),
+      connected: deviceId => runtimeMeshRef.current?.getSnapshot().connectedDevices.some(device => device.deviceId === deviceId) ?? false,
+      publish: () => deviceRuntimeHost.characterChanged(),
+      setHere: async here => { await setCharacterHere(here); },
+    });
+    characterPresenceRef.current = presence;
+    let active = true;
+    const stops = [presence.subscribe(() => setCharacterHomeId(presence.home()))];
+    const register = (registration: Promise<() => void>) => void registration
+      .then(stop => { if (active) stops.push(stop); else stop(); }).catch(() => undefined);
+    register(listen<boolean>("assistant-character-working", event => presence.working(event.payload)));
+    register(listen("assistant-character-wanted", () => presence.used()));
+    presence.refresh();
+    return () => {
+      active = false;
+      stops.forEach(stop => stop());
+      presence.dispose();
+      if (characterPresenceRef.current === presence) characterPresenceRef.current = undefined;
+    };
+  }, [runtimeDeviceId, deviceRuntimeHost]);
+  useEffect(() => { characterPresenceRef.current?.refresh(); }, [runtimeDeviceId, meshSnapshot.connectedDevices, historyReplication]);
+  useEffect(() => {
+    let timer: number | undefined;
+    const stop = historyReplication?.subscribe(() => {
+      timer ??= window.setTimeout(() => { timer = undefined; characterPresenceRef.current?.refresh(); }, 100);
+    });
+    return () => { stop?.(); window.clearTimeout(timer); };
+  }, [historyReplication]);
   useEffect(() => {
     deviceRuntimeHost.changed();
   }, [deviceRuntimeHost, historyReplication, state.hermesStatus, state.ollamaStatus, ttsModel]);
@@ -2025,10 +2068,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                 : { ...current, [conversationId]: { sourceConversationId, profileId } });
             },
             onCommitted: async () => {
-              await Promise.all([
-                workspaceHostProtocolRef.current?.publishCommitted(),
-                desktopWorkspaceControllerRef.current?.refresh(),
-              ]);
+              // Telling other devices must not hold the turn: one may be asleep.
+              void workspaceHostProtocolRef.current?.publishCommitted().catch(() => undefined);
+              await desktopWorkspaceControllerRef.current?.refresh();
             },
             onRunRoute: (run, route) => {
               setLiveRunRoutes(current => current[run.runId] === route ? current : { ...current, [run.runId]: route });
@@ -2087,6 +2129,11 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           },
           protocol: {
             replication: history?.protocolOptions,
+            onPeerStreamDelta: (delta) => {
+              const motion = remoteMotions(delta);
+              // Only the computer she is on plays it, and it may lack that motion; the reply does not depend on it.
+              if (motion) void emitTo("avatar", "assistant-avatar-motion", { id: "remote", kind: "play", ...motion }).catch(() => undefined);
+            },
             readRecentHistory: async (conversationId, maxItems) => {
               const live = runtimeReplicaRef.current;
               if (!live) return [];
@@ -3265,6 +3312,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
     try {
       const controller = visibleLocalControllerRef.current;
       if (!controller) throw new Error("Wait for the selected conversation workspace to finish loading.");
+      characterPresenceRef.current?.used();
       await controller.sendPrompt(text);
     } catch (error) {
       setDesktopWorkspaceNotice(workspaceMutationNotice(error, "send"));
@@ -3331,6 +3379,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
         voiceCaptureRef.current = null;
         const text = typeof event.payload?.text === "string" ? event.payload.text.trim() : "";
         if (!text || event.payload?.stop_phrase === true) return;
+        characterPresenceRef.current?.used();
         void desktopWorkspaceControllerRef.current?.sendPrompt(text, capture.conversationId)
           .catch((error) => {
             if (active) setDesktopWorkspaceNotice(workspaceMutationNotice(error, "send"));
@@ -5132,7 +5181,10 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                 }} />
             </>}
             character={<>
-              {isTauriEnvironment() ? <AvatarModeSettings onChanged={() => setPersonalityRevision(value => value + 1)}
+              {isTauriEnvironment() ? <AvatarModeSettings onChanged={() => { characterPresenceRef.current?.used(); setPersonalityRevision(value => value + 1); }}
+                elsewhere={characterHomeId && characterHomeId !== runtimeDeviceId
+                  ? settingsDevices.find(device => device.id === characterHomeId)?.name ?? "another computer" : undefined}
+                onBringHere={() => characterPresenceRef.current?.used()}
                 applyCharacter={async enabled => {
                   if (!historyReplication) throw new Error("Saved profiles are unavailable on this computer.");
                   const changed = await followAvatarMode(historyReplication.store, await avatarCharacters(), enabled);

@@ -207,11 +207,24 @@ function runtimeSnapshotFits(value: unknown): boolean {
   return new TextEncoder().encode(JSON.stringify(value)).byteLength <= DEVICE_RUNTIME_SNAPSHOT_MAX_BYTES;
 }
 
+/** Where the desktop character may be; every desktop derives the one place she is from these. */
+export const characterStateSchema = z.object({
+  /** This computer can show her and has her turned on. */
+  shown: z.boolean(),
+  /** When the person last used Avatar here, in milliseconds. */
+  activeAt: runtimeCount,
+  /** Computer use is running on this computer. */
+  working: z.boolean(),
+}).strict();
+export type CharacterState = z.infer<typeof characterStateSchema>;
+// Saved only: a peer on an older build rejects a live snapshot with a field it does not know.
+const deviceRuntimeStateObject = deviceRuntimeSnapshotObject.extend({ character: characterStateSchema.optional() });
+
 /** Every top-level field this build's runtime state carries. */
-export const DEVICE_RUNTIME_STATE_FIELDS: ReadonlySet<string> = new Set(Object.keys(deviceRuntimeSnapshotObject.shape));
+export const DEVICE_RUNTIME_STATE_FIELDS: ReadonlySet<string> = new Set(Object.keys(deviceRuntimeStateObject.shape));
 
 /** Last known settings only. Live progress is never written to the replicated log. */
-export const deviceRuntimeStateSchema = deviceRuntimeSnapshotObject
+export const deviceRuntimeStateSchema = deviceRuntimeStateObject
   .refine(runtimeSnapshotFits, "Runtime state is too large.")
   .refine(value => !containsRuntimeCredential(value), "Runtime state contains credential material.");
 export const deviceRuntimeSnapshotSchema = deviceRuntimeSnapshotObject.extend({

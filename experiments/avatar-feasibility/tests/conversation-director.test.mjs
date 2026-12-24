@@ -27,6 +27,12 @@ test("a feeling worth leaving the ground for names its move, and an apology neve
   assert.equal(reaction("hmm, that is weird").air, "peer");
   for (const text of ["sorry, it failed haha", "thanks!", "What time is it?"]) assert.equal(reaction(text).air, undefined);
 });
+test("an argument, a triumph and a call bring her up to the glass; small talk does not", () => {
+  assert.deepEqual([reaction("You're wrong, baka!").trip, reaction("You're wrong, baka!").face], ["scold", "cross"]);
+  assert.equal(reaction("We did it!").trip, "burst");
+  assert.equal(reaction("come here").trip, "come-close");
+  for (const text of ["hello", "thanks!", "What time is it?", "sorry, no way! it failed", "Is that right?"]) assert.equal(reaction(text).trip, undefined, text);
+});
 test("bounded replay, interrupted by a fresh turn", () => {
   const d = conversationDirector();
   for (let i=0;i<30;i++) d.observe("a",{messageId:String(i),role:"user",text:"thanks"},i*3);

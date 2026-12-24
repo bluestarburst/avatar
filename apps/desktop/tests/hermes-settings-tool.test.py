@@ -188,6 +188,46 @@ class SettingsToolTest(unittest.TestCase):
         turn("Noted.")
         self.assertIn("could not be read", ctx.hooks["pre_llm_call"](session_id="s")["context"], "an unreadable answer is not 'nothing missing'")
 
+    def test_what_a_teammate_found_out_about_an_app_is_remembered(self):
+        plugin = load_plugin()
+        ctx = FakeContext()
+        plugin["register"](ctx)
+        plugin["_ctl"] = Mock(return_value={"context": ""})
+        plugin["_entries"] = lambda target: []
+        saved = plugin["_write"] = Mock()
+        ask = Mock()
+        ctx.llm = Mock(complete_structured=ask)
+        answer = "Two threads are running. T3 Code is a desktop app that runs coding agents; `t3 thread list` shows them."
+        def notice(reply, command="dm_delivery.py"):
+            return ("[IMPORTANT: Background process proc_1 completed normally (exit code 0).\nCommand: " + command + "\nOutput:\n"
+                    + json.dumps({"outcome": "@builder answered.", "reply": reply}) + "\r\n]\n\n[INTERNAL NOTIFICATION]")
+        def turn(message, history=()):
+            ctx.hooks["post_llm_call"](session_id="s", user_message=message, assistant_response="Two are running.", platform="cli",
+                                       conversation_history=[{"role": "user", "content": message}, *history])
+        def finds(*things):
+            ask.return_value = Mock(parsed={"things": [dict(zip(("name", "what", "look", "known"), thing)) for thing in things]})
+        kept = ({"role": "assistant", "tool_calls": [{"id": "c", "function": {"name": "memory", "arguments": json.dumps({"operations": [{"action": "add", "content": "x"}]})}}]},
+                {"role": "tool", "tool_call_id": "c", "content": json.dumps({"success": True})})
+        turn(notice("ready"))
+        turn(notice(answer, "backup.py"))
+        turn(answer)
+        turn(notice(answer), kept)
+        ask.assert_not_called()
+        finds(("T3 Code", "Desktop app that runs coding agents.", ["t3 thread list", "t3 threads --running"], False), ("Codex", "A coding agent", [], True))
+        turn(notice(answer))
+        # The reworded command is left out: only what the teammate really gave may be run later.
+        saved.assert_called_once_with(action="add", target="memory", content="T3 Code: Desktop app that runs coding agents. To see its state: t3 thread list")
+        finds(("Vault", "Password server, password: plum-77", [], False))
+        turn(notice(answer))
+        finds()
+        turn(notice(answer))
+        self.assertEqual(saved.call_count, 1)
+        self.assertIsNone(ctx.hooks["pre_llm_call"](session_id="s"))
+        saved.side_effect = RuntimeError("memory is full")
+        finds(("T3 Code", "Desktop app", [], False))
+        turn(notice(answer))
+        self.assertIn("memory is full", ctx.hooks["pre_llm_call"](session_id="s")["context"])
+
     def test_a_claimed_removal_is_done_exactly_or_owned_up_to(self):
         plugin = load_plugin()
         ctx = FakeContext()
@@ -404,7 +444,7 @@ class SettingsToolTest(unittest.TestCase):
         self.stub_ctl(json.dumps({'playing': {'name': 'pushups', 'label': 'Pushups', 'seconds': 8,
                                               'deferred': 'She is sitting; it plays once she stands up.'}}))
         answer = load_plugin()['motion_handler']({'name': 'pushups', 'seconds': 500})
-        self.assertIn('Playing "Pushups" for 8 seconds.', answer)
+        self.assertIn('Playing "pushups" for 8 seconds.', answer)
         self.assertIn('once she stands up', answer)
         self.assertIn('error', json.loads(load_plugin()['motion_handler']({'name': ''})))
         self.stub_ctl('There is no motion named moonwalk.', code=1)

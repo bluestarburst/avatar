@@ -10,8 +10,10 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : t
  * `applyCharacter` writes it into the saved Avatar profile, and returns false when it kept the person's own text.
  * `children` are the overlay's own controls, shown only while it is on.
  */
-export function AvatarModeSettings({ applyCharacter, onChanged, children }: {
+export function AvatarModeSettings({ applyCharacter, onChanged, children, elsewhere, onBringHere }: {
   applyCharacter(enabled: boolean): Promise<boolean>; onChanged?(): void; children?: ReactNode;
+  /** The other computer the character is on now, by name. */
+  elsewhere?: string; onBringHere?(): void;
 }) {
   const [status, setStatus] = useState<AvatarModeStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -44,7 +46,11 @@ export function AvatarModeSettings({ applyCharacter, onChanged, children }: {
       description={status.overlaySupported
         ? "Optional. A 3D character sits on this computer's desktop and acts things out. Avatar also speaks in character on all your computers."
         : "Optional. Avatar speaks in character on all your computers. The desktop character isn't available on this platform yet."} />
-    {status.enabled && status.overlaySupported && <Button variant="outline" disabled={busy}
+    {status.enabled && status.overlaySupported && elsewhere && <div className="flex flex-wrap items-center justify-between gap-2">
+      <StatusText>{`The character is on ${elsewhere} now. It follows you to the computer you use.`}</StatusText>
+      <Button variant="outline" onClick={onBringHere}>Bring here</Button>
+    </div>}
+    {status.enabled && status.overlaySupported && !elsewhere && <Button variant="outline" disabled={busy}
       onClick={() => void emitTo("avatar", "avatar-replay-reactions").catch(error => setMessage(messageOf(error)))}>
       Replay recent reactions
     </Button>}

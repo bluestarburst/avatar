@@ -94,6 +94,7 @@ export function phaseMood(phase){
 
 /** Timed reaction curves layered over the resting mood. */
 const REACTIONS=Object.freeze({
+  cross:[{name:'angry',weight:.9,attack:.1,hold:1.3,release:.6}],
   concern:[{name:'sad',weight:.48,attack:.24,hold:1.25,release:.6}],
   curious:[{name:'surprised',weight:.34,attack:.14,hold:.5,release:.38}],
   warm:[{name:'relaxed',weight:.64,attack:.25,hold:1,release:.5}],
