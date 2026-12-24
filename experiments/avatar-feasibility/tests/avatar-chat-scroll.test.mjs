@@ -294,6 +294,15 @@ test('browser double click toggles hover history without leaving input toggled; 
   }finally{await f.done();}
 });
 
+test('flying up to the glass under the pointer does not open the chat; pointing at her does',async()=>{
+  const f=setup({fakeTime:true});try{
+    f.snapshot.workspace.projections.soul.messages=[f.message('m')];f.chat.update(f.snapshot);f.advance(30_000);
+    const at={hit:{x:45,y:42,width:260,height:330},placement:0,supportReady:true};
+    f.geometry({...at,through:true});f.chat.cursor({x:100,y:100});assert.equal(f.speech.hidden,true);
+    f.geometry(at);f.chat.cursor({x:100,y:100});assert.equal(f.speech.hidden,false);
+  }finally{await f.done();}
+});
+
 test('native AppKit double-click revisions toggle hover once, including coalesced polling and duplicate samples',async()=>{
   const f=setup({fakeTime:true});try{
     f.snapshot.workspace.projections.soul.messages=[f.message('m')];f.chat.update(f.snapshot);f.advance(30_000);
