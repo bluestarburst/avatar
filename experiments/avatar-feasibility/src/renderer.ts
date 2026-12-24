@@ -1,5 +1,6 @@
 import {createMotionRequests} from './motionRequests.js';
 import { createStance } from './standing';
+import { createFloorRest, measureGirth } from './lying.js';
 import {createLife,framing,type SceneAction,type Observation} from './life.js';
 import { sampleReveal, type ReplyEdgeSide } from './performance.js';
 import { createActivityMemory, createSupportTracker, fitBody, createBodyDirector, ledgeContact, overlayBudget, trackAnchor, type Anchor } from './embodiment.js';
@@ -12,7 +13,7 @@ import { createCloseCamera } from './closeCamera.js';
 import { gazeWeight,cursorNDC,createHoverAttention } from './gaze.mjs';
 import { retargetBakedMotion } from './bakedMotion.js';
 import { readDefaultAnimations, defaultAnimationCreditsUrl } from './defaultAnimations.js';
-import { isVRMA, retargetFBX, retargetVRMA, type AnimationKind } from './retarget.js';
+import { targetBones, isVRMA, retargetFBX, retargetVRMA, type AnimationKind } from './retarget.js';
 import { createLoadFence, sampleMotion, validateModelSize } from './motion.mjs';
 import { createAvatarScalePreference } from './chatState.mjs';
 import { createAttachedGesture } from './attachedGesture.js';
@@ -410,6 +411,9 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   let idleAlternate=false;let idleSwitchAt=45;
   let poseAlternate=false,poseSwitchAt=Infinity;
   let stableSupport:{x:number;y:number}|undefined;let captureSupportAt=0;
+  // Seconds one resting clip takes to give way to the next, and when what it rests on can be measured.
+  const BLEND=.7,SETTLED=BLEND+.05;
+  let floorRest:ReturnType<typeof createFloorRest>|undefined,floorContacts:THREE.Vector3[]|undefined,lain=0;
   let mixer:THREE.AnimationMixer|undefined;
   let active:THREE.AnimationAction|undefined;
   let novelAction:THREE.AnimationAction|undefined;
@@ -457,11 +461,11 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     fades.delete(next);
     // Coming back from a seated wave, the body underneath fades on three's own clock.
     if(active&&resumeTime!==undefined){fades.delete(active);next.crossFadeFrom(active,.35,false);}
-    else if(active)blend(next,active,.7);
+    else if(active)blend(next,active,BLEND);
     active=next;
     host.dataset.animation=kind;
     if(kind==='idle'||kind==='idle-alt'){const duration=next.getClip().duration;idleSwitchAt=elapsed+duration*Math.ceil(45/duration);}
-    if(resumeTime===undefined&&(kind.startsWith('sitting')||kind.startsWith('lying'))){const duration=next.getClip().duration;poseSwitchAt=elapsed+duration*Math.ceil(90/duration);captureSupportAt=elapsed+.4;}
+    if(resumeTime===undefined&&(kind.startsWith('sitting')||kind.startsWith('lying'))){const duration=next.getClip().duration;poseSwitchAt=elapsed+duration*Math.ceil(90/duration);captureSupportAt=elapsed+SETTLED;}
   }
   function installAnimation(kind:AnimationKind,bytes:ArrayBuffer){
     if(!vrm||!mixer)return;
@@ -476,7 +480,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     if(!vrm||!mixer)return;
     const previous=actions.get(kind);if(previous){if(attachedGesture?.invalidate(previous.getClip())){gestureUntil=0;active=undefined;}previous.stop();mixer.uncacheAction(previous.getClip());if(active===previous)active=undefined;}
     if(previous)fades.delete(previous);
-    const action=mixer.clipAction(clip);if(kind==='wave'||kind==='celebrate'){action.setLoop(THREE.LoopOnce,1);action.clampWhenFinished=true;}
+    const action=mixer.clipAction(targetBones(clip,vrm.scene));if(kind==='wave'||kind==='celebrate'){action.setLoop(THREE.LoopOnce,1);action.clampWhenFinished=true;}
     actions.set(kind,action);
     chooseAnimation();
   }
@@ -534,7 +538,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     }
     return true;
   }
-  function applyPlacement(kind:number){placementKind=kind;const nextLying=kind===3,nextSeated=kind===1||kind===2;if(lying!==nextLying||seated!==nextSeated){gestureUntil=0;attachedGesture?.cancel();springResetPending=true;poseAlternate=false;poseSwitchAt=Infinity;stableSupport=undefined;captureSupportAt=elapsed+.4;}lying=nextLying;seated=nextSeated;if(seated||lying)bodyYaw=0;applyPivotScale();if(modelPivot)modelPivot.rotation.set(0,bodyYaw,0);scaleProjection();if(elapsed>=gestureUntil)chooseAnimation();}
+  function applyPlacement(kind:number){placementKind=kind;const nextLying=kind===3,nextSeated=kind===1||kind===2;if(lying!==nextLying||seated!==nextSeated){gestureUntil=0;attachedGesture?.cancel();springResetPending=true;poseAlternate=false;poseSwitchAt=Infinity;stableSupport=undefined;captureSupportAt=elapsed+SETTLED;}lying=nextLying;seated=nextSeated;if(seated||lying)bodyYaw=0;applyPivotScale();if(modelPivot)modelPivot.rotation.set(0,bodyYaw,0);scaleProjection();if(elapsed>=gestureUntil)chooseAnimation();}
   function setStage(on: boolean) {
     if (on === staged) return;
     if (on) {
@@ -581,6 +585,11 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       }
       animateLiveliness(delta);
       animateMotion(delta);
+      lain=THREE.MathUtils.clamp(lain+(lying?delta:-delta)/BLEND,0,1);
+      if(lain>0){
+        vrm.scene.updateWorldMatrix(true,true);
+        floorContacts=floorRest?.(THREE.MathUtils.smootherstep(lain,0,1),modelHeight*developmentModelScale*autoScale);
+      }else floorContacts=undefined;
       const frame=framingState;
       if(frame && modelPivot){
         const h=modelHeight*developmentModelScale*autoScale;
@@ -1262,9 +1271,8 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const seat=flat(()=>project(hipWorld));
       const bounds=new THREE.Box3();for(const name of Object.keys(vrm.humanoid.humanBones) as import('@pixiv/three-vrm').VRMHumanBoneName[]){const node=vrm.humanoid.getRawBoneNode(name);if(node)bounds.expandByPoint(node.getWorldPosition(new THREE.Vector3()));}const soleY=bounds.min.y-modelHeight*developmentModelScale*autoScale*.02,standWorld=new THREE.Vector3(hipWorld.x,soleY,hipWorld.z);bounds.expandByScalar(modelHeight*developmentModelScale*autoScale*.09);const corners=[];for(const x of [bounds.min.x,bounds.max.x])for(const y of [bounds.min.y,bounds.max.y])for(const z of [bounds.min.z,bounds.max.z])corners.push(project(new THREE.Vector3(x,y,z)));
       const x=Math.max(0,Math.min(...corners.map(p=>p.x))),y=Math.max(0,Math.min(...corners.map(p=>p.y)));const right=Math.min(innerWidth,Math.max(...corners.map(p=>p.x))),bottom=Math.min(innerHeight,Math.max(...corners.map(p=>p.y)));
-      // Contact uses the evaluated skeleton, independent of generous pointer hit padding.
-      const floorContact=flat(()=>project(new THREE.Vector3(bounds.getCenter(new THREE.Vector3()).x,bounds.min.y+modelHeight*developmentModelScale*.06,bounds.getCenter(new THREE.Vector3()).z)).y);
-      const contact={x:seat.x,y:lying?Math.min(innerHeight,Math.max(0,floorContact)):seat.y};
+      // What lies on the floor touches the edge; the nearest part shows lowest and stays in view.
+      const contact={x:seat.x,y:lying&&floorContacts?Math.min(innerHeight,Math.max(0,flat(()=>Math.max(...floorContacts!.map(point=>project(point.clone()).y))))):seat.y};
       if(seated||lying){if(!stableSupport)stableSupport=contact;if(elapsed>=captureSupportAt){stableSupport=contact;captureSupportAt=Infinity;}}
       const support=(seated||lying)?stableSupport??contact:contact;
       pointerHit={x,y,width:Math.max(1,right-x),height:Math.max(1,bottom-y)};
@@ -1320,6 +1328,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const bounds = new THREE.Box3().setFromObject(next.scene);
       const size = bounds.getSize(new THREE.Vector3());
       const center = bounds.getCenter(new THREE.Vector3());
+      const girth = measureGirth(next, size.y);
       if (![size.x, size.y, size.z, center.x, center.y, center.z].every(Number.isFinite) || size.y <= 0) {
         nextLook?.dispose();VRMUtils.deepDispose(next.scene);
         throw new Error('This model has invalid geometry bounds.');
@@ -1364,6 +1373,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       plant=createStance(modelPivot,next.scene,
         name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName),
         node=>gazeBones.push({node,base:node.quaternion.clone()}));
+      floorRest=createFloorRest(name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName),node=>gazeBones.push({node,base:node.quaternion.clone()}),girth);floorContacts=undefined;
       motionLayer=createMotionLayer({viewer:()=>(staged?stageCamera:camera).position,surface:touchPoint,vrm:next,pivot:modelPivot,scene,modelHeight:size.y,floorLocal:feetOffset,remember:node=>gazeBones.push({node,base:node.quaternion.clone()})});
       resetBody();
       mood.reset();inertia.reset();idleTracker.reset(elapsed);sleepWeight=0;dragWeight=0;hopStart=patStart=-Infinity;lastHead=undefined;pokes.length=0;springBase.clear();mouth.reset();speech.reset();speechAccent=0;locomotion=null;stand=undefined;squashStart=-Infinity;

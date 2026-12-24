@@ -5,6 +5,15 @@ import { VRMUtils, type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm';
 export const TRAY_SLOTS=['idle','idle-alt','thinking','sitting','wave','fall','celebrate'] as const;
 export type TraySlot=typeof TRAY_SLOTS[number];
 export type AnimationKind=TraySlot|'sitting-alt'|'lying'|'lying-alt';
+/** Name every track by the bone itself. The mixer blends clips only where they name a bone alike: clips that
+ *  name it differently fight over it, and the one that ends leaves it in the T-pose. */
+export function targetBones(clip:THREE.AnimationClip,root:THREE.Object3D):THREE.AnimationClip{
+ for(const track of clip.tracks){
+  const dot=track.name.lastIndexOf('.'),node=root.getObjectByName(track.name.slice(0,dot));
+  if(node)track.name=node.uuid+track.name.slice(dot);
+ }
+ return clip;
+}
 /** VRM Animation files are binary glTF. */
 export function isVRMA(bytes:ArrayBuffer):boolean{const head=new Uint8Array(bytes,0,Math.min(4,bytes.byteLength));return head.length===4&&head[0]===0x67&&head[1]===0x6c&&head[2]===0x54&&head[3]===0x46;}
 /** Retarget a VRM Animation (.vrma) to this model, in place: hips keep only height. */

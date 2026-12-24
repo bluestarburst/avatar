@@ -639,12 +639,18 @@ class CompanionContracts(unittest.TestCase):
             self.assertTrue(answer)
             self.assertNotIn('not available to the companion profile', answer[0])
             self.assertIn('avatar', answer[0])
-            # Hermes uses a different dispatcher for concurrent calls. Its policy
-            # must also deny invented tools on those worker threads.
-            from agent.tool_executor import execute_tool_calls_concurrent
-            calls = [SimpleNamespace(id='parallel-' + str(i), type='function', function=SimpleNamespace(
+            # Several invented calls at once are refused by the same check, before
+            # Hermes hands a batch to its worker threads.
+            messages.clear()
+            reply.tool_calls = [SimpleNamespace(id='parallel-' + str(i), type='function', function=SimpleNamespace(
                 name='terminal', arguments=json.dumps({'command': f'printf forbidden > {destination}'}))) for i in range(2)]
-            execute_tool_calls_concurrent(agent, SimpleNamespace(tool_calls=calls), messages, state.session_id)
+            verdict = validate_tool_calls(agent, reply, 'tool_calls', messages=messages, conversation_history=[],
+                                          api_call_count=2, effective_task_id=state.session_id)
+            self.assertEqual(verdict.action, 'continue')
+            refusals = [m['content'].lower() for m in messages if m.get('role') == 'tool']
+            self.assertEqual(len(refusals), 2)
+            for refusal in refusals:
+                self.assertIn("tool 'terminal' does not exist", refusal)
             self.assertFalse(destination.exists())
         finally:
             reset_secret_scope(secret_token)

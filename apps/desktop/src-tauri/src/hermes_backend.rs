@@ -10157,15 +10157,15 @@ esac
         let home = directory.path().join("hermes").join("home");
         fs::create_dir_all(&home).unwrap();
         let release = ManagedRelease {
-            version: "0.23.5".into(),
-            tag: "v2026.9.25".into(),
+            version: HERMES_NATIVE_QUALIFIED_VERSION.into(),
+            tag: HERMES_NATIVE_QUALIFIED_TAG.into(),
             install_id: Some(uuid::Uuid::new_v4().to_string()),
         };
         let source = managed_release_source(&home, &release).unwrap();
         let bin = source.join("venv").join(bin_directory());
         fs::create_dir_all(&bin).unwrap();
         let hermes = bin.join(executable_name("hermes"));
-        fs::write(&hermes, "#!/bin/sh\necho 'hermes-agent 0.23.5'\n").unwrap();
+        fs::write(&hermes, format!("#!/bin/sh\necho 'hermes-agent {HERMES_NATIVE_QUALIFIED_VERSION}'\n")).unwrap();
         fs::set_permissions(&hermes, fs::Permissions::from_mode(0o755)).unwrap();
         fs::write(bin.join(executable_name("hermes-acp")), "ready").unwrap();
         let current_bin = directory.path().join("current");
@@ -10208,7 +10208,7 @@ esac
         drop(installing);
         startup.join().unwrap();
         write_release_record(&paths, HERMES_PENDING_RELEASE_RECORD, &release).unwrap();
-        assert_eq!(read_pending_release(&paths).unwrap().version, "0.23.5");
+        assert_eq!(read_pending_release(&paths).unwrap().version, HERMES_NATIVE_QUALIFIED_VERSION);
         let pinned = crate::NativeProductIdentity::namespaced("app.openrtc.avatar.qa-20261003", 7357, 7358)
             .unwrap().with_existing_runtime_only().unwrap();
         let pending_bytes = fs::read(paths.hermes_home.join(HERMES_PENDING_RELEASE_RECORD)).unwrap();
@@ -10223,14 +10223,14 @@ esac
         assert_eq!(hermes_python_path(&prepared), paths.tool_dir.join("hermes-agent/bin/python"));
         fs::write(bin.join("python"), "managed interpreter").unwrap();
         assert_eq!(hermes_python_path(&prepared), bin.join("python"));
-        assert_eq!(status_from_paths(&prepared).version.as_deref(), Some("0.23.5"));
+        assert_eq!(status_from_paths(&prepared).version.as_deref(), Some(HERMES_NATIVE_QUALIFIED_VERSION));
         fs::remove_file(&paths.uv_path).unwrap();
         let status = status_from_paths(&prepared);
         assert_eq!(status.status, "ready", "an installed release remains usable without an installer");
         assert_eq!(status.missing_setup, [format!("uv {HERMES_UV_VERSION}")]);
         fs::write(&paths.uv_path, b"bundled uv").unwrap();
         assert_eq!(prepare_runtime_paths(paths.clone()).unwrap().hermes_path, hermes);
-        assert_eq!(read_managed_release(&paths).unwrap().version, "0.23.5");
+        assert_eq!(read_managed_release(&paths).unwrap().version, HERMES_NATIVE_QUALIFIED_VERSION);
         assert!(!paths
             .hermes_home
             .join(HERMES_PENDING_RELEASE_RECORD)

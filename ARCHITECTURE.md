@@ -851,6 +851,15 @@ To retire or rename a profile:
   current activity and ownership. Refusal returns false. This operation is
   absent from the agent settings dispatcher.
   Existing Hermes computer use, Fabric and remote approvals run independently.
+- **Resting on an edge.** Lying on the screen's bottom edge plays a lying clip,
+  then `lying.ts` lays the body on a floor: the trunk and legs decide its
+  height, using limb thickness measured from the model's own mesh; the chest
+  comes down until the elbows touch; elbows, flat hands, knees and a stretched
+  leg's foot are put on it, and a hand resting on the body stays there. The
+  geometry reports that floor as the support point, measured once the 0.7
+  second blend into the pose has finished, and native placement puts it on the
+  edge. Every clip names its bones through `targetBones`; the mixer cannot
+  blend clips that name a bone differently and leaves it in the T-pose.
 - **Avatar motion scripts.** Gestures and activities are keyframed JSON
   scripts (`motionScript.mjs` format, built-ins in `motionLibrary.mjs`) played
   by `motionLayer.ts` after liveliness and before pointing and gaze. Bone
