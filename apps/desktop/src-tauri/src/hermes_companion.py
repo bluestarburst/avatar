@@ -993,8 +993,10 @@ out to be identical, and then as that request's answer: Hermes still runs the to
 applies approvals and writes history. Any difference discards it. Loopback models
 only, so a guess never costs money or leaves this computer's own endpoint.
 
-Heard only. When a reply is interrupted, the call says how much was played. Later
-requests show the model that much of the reply. Stored history keeps the full text.
+Heard only. When a reply is interrupted, the call says how much was played. Until
+another reply is interrupted, requests show the model that much of it. Older ones are
+whole again: a history of cut replies teaches a model to stop mid-sentence. Stored
+history always keeps the full text.
 
 Public Hermes edges: the pre_llm_call hook and llm_execution middleware.
 """
@@ -1178,7 +1180,7 @@ def _replies(messages):
 
 
 def as_heard(messages):
-    """The same messages, with interrupted replies cut where the person stopped hearing."""
+    """The same messages, with the latest interrupted reply cut where the person stopped hearing."""
     global _heard, _cuts
     with _lock:
         if _cuts is None:
@@ -1201,10 +1203,10 @@ def as_heard(messages):
                     break
             if _heard is not None and time.monotonic() - at > 120:
                 _heard = None
-        cut = {index: _cuts[place] for index, _, place in replies if place in _cuts}
-        if not cut:
-            return messages
-        return [{**message, 'content': cut[index]} if index in cut else message for index, message in enumerate(messages)]
+        for index, _, place in reversed(replies):
+            if place in _cuts:
+                return [*messages[:index], {**messages[index], 'content': _cuts[place]}, *messages[index + 1:]]
+        return messages
 
 
 def _remember(session_id, url, before, body, response):

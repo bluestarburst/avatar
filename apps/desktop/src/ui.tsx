@@ -44,6 +44,7 @@ import { applyProfilePreferences, createNativeProfileOps, type ProfileOps } from
 import { queueProfileWrite } from "./settings/profileWriteQueue.js";
 import { NativeVoiceControls } from "./components/NativeVoiceControls.js";
 import { createNativeVoiceSession } from "./nativeVoiceSession.js";
+import { createTypedTurnPreparation } from "./typedTurnPreparation.js";
 import { createDesktopCallSpeech } from "./desktopCallSpeech.js";
 import callPcmWorklet from "../../../packages/core/src/speech/callPcmWorklet.js?url&no-inline";
 import { subscribeVoiceLevel } from "./voiceLevel.js";
@@ -402,6 +403,10 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
     createMicrophone: () => new BrowserCallAudio(callPcmWorklet),
     onFloor: floor => callSpeech.follow(floor),
     onSpeaking: conversationId => workspaceHostServiceRef.current?.prepareTurn(conversationId),
+  }));
+  const [prepareTypedTurn] = useState(() => createTypedTurnPreparation({
+    keepModelReady: async () => isTauriEnvironment() ? invoke<boolean>("assistant_desktop_ollama_residency") : false,
+    prepareTurn: conversationId => workspaceHostServiceRef.current?.prepareTurn(conversationId),
   }));
   const [callSpeech] = useState(() => createDesktopCallSpeech({
     stream: streamHostCallSpeech,
@@ -4423,10 +4428,10 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
       ? desktopWorkspace.drafts[desktopWorkspace.activeConversationId] ?? ""
       : undefined}
     onDraftChange={desktopWorkspaceReady && desktopWorkspace.activeConversationId
-      ? (draft) => (visibleLocalControllerRef.current)?.setDraft(
-          desktopWorkspace.activeConversationId!,
-          draft,
-        )
+      ? (draft) => {
+          visibleLocalControllerRef.current?.setDraft(desktopWorkspace.activeConversationId!, draft);
+          if (chatReady) prepareTypedTurn(desktopWorkspace.activeConversationId!, draft);
+        }
       : undefined}
     onSend={sendDesktopConversationPrompt}
     onCancel={cancelDesktopConversationPrompt}

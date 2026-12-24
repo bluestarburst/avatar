@@ -1048,12 +1048,15 @@ To retire or rename a profile:
   into a loopback model's prompt cache while the caller talks and drafts the
   reply from the words heard at a pause. A draft runs no tool and writes no
   history; it is used only when the real request matches it exactly, and is
-  otherwise dropped. Later requests carry an interrupted reply only as far as it
-  was heard, followed by a dash. The stored chat keeps the full text.
+  otherwise dropped. Later requests carry the latest interrupted reply only as
+  far as it was heard, followed by a dash. Earlier ones are whole again, because
+  a model shown many cut replies starts to stop mid-sentence. The stored chat
+  keeps the full text.
   When a call opens, and when an `audio` answer says the caller is `speaking`,
   `ConversationHostService.prepareTurn` chooses the model route and opens the
   chat session. The next message uses that once, within 30 seconds, and only
-  while the saved profiles, model configs and session are unchanged.
+  while the saved profiles, model configs and session are unchanged. Typing
+  prepares the same way only when “Keep the model ready” is on.
   **Local response speech (Pocket TTS).** Once Hermes is ready the desktop warms
   the selected installed voice, falling back to the other installed engine.
   Native rendering reuses one application-owned Hermes Python helper for the

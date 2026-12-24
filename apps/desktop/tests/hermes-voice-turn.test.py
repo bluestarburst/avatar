@@ -132,7 +132,8 @@ class VoiceTurn(unittest.TestCase):
         self.plugin.progress({'kind': 'heard', 'text': 'It is'})
         self.plugin.progress({'kind': 'draft', 'text': 'Why?'})
         self.assertEqual([entry['content'] for entry in self.plugin._job.body['messages'] if entry['role'] == 'assistant'],
-                         ['It is deep. It is salty.', 'It is deep.\u2014', 'It is\u2014'])
+                         ['It is deep. It is salty.', 'It is deep. It is salty.', 'It is\u2014'],
+                         'only the latest interruption stays cut')
         for _ in range(200):
             if self.plugin._job.done.is_set(): break
             time.sleep(.01)
