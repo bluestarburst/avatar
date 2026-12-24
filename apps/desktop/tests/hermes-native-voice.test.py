@@ -143,6 +143,11 @@ class NativeVoiceContracts(unittest.TestCase):
         self.feed((4, 0))
         self.said(1)
         self.wait(lambda: not adapter._speaking)
+        self.play(True, text='A long explanation that is still being spoken.')
+        self.assertEqual(self.feed((.3, 1000))[-1], 'duck')
+        answer = adapter.control(dict(action='audio', session_id=self.capture, sequence=self.sequence, pcm=pcm))
+        self.assertIs(answer['speaking'], True)
+        self.sequence += 1
 
     def play(self, enabled, **fields):
         return adapter.control(dict(action='playback', session_id=self.capture, enabled=enabled, **fields))['floor']

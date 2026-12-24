@@ -518,7 +518,9 @@ def control(body):
                 samples = np.frombuffer(data, dtype='<i2')
                 for start in range(0, len(samples), 1600):
                     _hear(capture, gateway, rec, samples[start:start + 1600])
-            return dict(active=True, sessionId=capture, muted=_muted, speaker=_speaker, floor=_floor.floor, speaking=_speaking)
+            # Words over a reply count from the moment it is lowered, before they are judged.
+            return dict(active=True, sessionId=capture, muted=_muted, speaker=_speaker, floor=_floor.floor,
+                        speaking=_speaking or _floor.floor != 'play')
         if body['action'] == 'playback':
             if not active or _capture != capture:
                 raise ValueError('This call no longer owns playback')
