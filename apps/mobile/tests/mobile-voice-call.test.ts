@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { callVoiceModel, createMobileVoiceCall } from "../src/mobileVoiceCall.js";
-import type { CallAudioSource } from "../src/callAudio.js";
+import type { CallAudioSource } from "@assistant/core/browser";
 import type { VoiceCallRequest } from "@assistant/core/conversation";
 
 it("sends ordered, bounded microphone input and releases capture when native iOS ends the call", async () => {
@@ -236,6 +236,36 @@ it("orders playback notifications even when a short clip finishes before acknowl
   release();
   await Promise.all([start, end]);
   expect(sent).toEqual([true, false]);
+  await call.stop();
+});
+
+it("follows the host's floor and sends back what was heard without ending the call", async () => {
+  let frame!: (pcm: string) => void;
+  const floors = ["duck", "pause", "play", "play", "stop"] as const;
+  const requests: VoiceCallRequest[] = [];
+  const onFloor = vi.fn();
+  const call = createMobileVoiceCall({
+    createAudio: () => ({ start: async (_id, audio) => { frame = audio; }, stop: async () => {}, mute: async () => {}, speaker: async () => {} }),
+    stopSpeech: vi.fn(), onFloor,
+    control: async request => {
+      requests.push(request);
+      return { active: request.action !== "stop", status: "Listening", pending: false,
+        floor: request.action === "audio" ? floors[request.sequence] : "play" };
+    },
+  });
+  await call.start("assistant-companion", "pocket");
+  await call.setPlaying(true, { text: "A sentence." });
+  for (let i = 0; i < floors.length; i++) {
+    frame("AAAA");
+    await vi.waitFor(() => expect(requests.filter(r => r.action === "audio")).toHaveLength(i + 1));
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  expect(onFloor.mock.calls.flat()).toEqual(["duck", "pause", "play", "stop"]);
+  await call.setPlaying(false, { heard: "A" });
+  expect(requests.filter(r => r.action === "playback")).toEqual([
+    expect.objectContaining({ enabled: true, text: "A sentence." }), expect.objectContaining({ enabled: false, heard: "A" }),
+  ]);
+  expect(call.getSnapshot().active).toBe(true);
   await call.stop();
 });
 

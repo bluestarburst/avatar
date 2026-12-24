@@ -86,6 +86,7 @@ export * from "./conversation/deviceEnrollment.js";
 export * from "./conversation/deviceEnrollmentExchange.js";
 export * from "./conversation/protocol.js";
 export * from "./speech/localTts.js";
+export * from "./speech/browserCallAudio.js";
 export * from "./harness-fleet/index.js";
 export * from "./inference/channel.js";
 export * from "./inference/protocol.js";

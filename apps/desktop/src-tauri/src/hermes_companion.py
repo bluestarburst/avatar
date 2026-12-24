@@ -980,22 +980,350 @@ def register(ctx):
 '''
 
 
-def install_settings_plugin(home, *, verify_only=False):
-    """Write Avatar's settings tool into the conversation profile; true when it was stale."""
+# Spoken turns. The conversation's model turn runs in Hermes' gateway process, the
+# call in its dashboard process (hermes_voice.py), so the two talk over a local pipe.
+VOICE_TURN_PLUGIN = 'assistant-voice-turn'
+VOICE_TURN_PLUGIN_SOURCE = r'''"""Spoken replies: started early in private, and remembered only as far as heard.
+
+Head start. While the person is still talking, the call sends their progress here.
+'warm' has the local model read the conversation so far. 'draft' asks it to answer
+the words heard up to a pause. A draft never runs a tool, never reaches the chat and
+is not written anywhere. It is used only when Hermes' own request for the turn turns
+out to be identical, and then as that request's answer: Hermes still runs the tools,
+applies approvals and writes history. Any difference discards it. Loopback models
+only, so a guess never costs money or leaves this computer's own endpoint.
+
+Heard only. When a reply is interrupted, the call says how much was played. Later
+requests show the model that much of the reply. Stored history keeps the full text.
+
+Public Hermes edges: the pre_llm_call hook and llm_execution middleware.
+"""
+import hashlib
+import http.client
+import json
+import logging
+import os
+import re
+import secrets
+import socket
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+logger = logging.getLogger(__name__)
+LOCAL = {'127.0.0.1', 'localhost', '::1'}
+KEPT = 20.0      # Seconds an unused draft stays valid.
+FINISH = 0.4     # Longest wait for a matching draft that is almost done.
+WARMING = 8.0    # A read already under way is quicker to wait for than to repeat.
+CUTS = 200
+CUT = '\u2014'
+NOT_BODY = ('timeout', 'extra_headers', 'extra_query', 'extra_body', 'stream', 'stream_options')
+
+_lock = threading.RLock()
+_home = None
+_said = {}       # session -> what the person said, before Hermes adds context
+_last = None     # the conversation as last sent, with its reply
+_job = None      # the one private request in flight or finished
+_heard = None    # (text, time) of an interruption not matched to a reply yet
+_cuts = None     # place of a full reply -> the part that was heard
+_door = False
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
+def body_of(request):
+    """The JSON Hermes is about to send, or None when it is not plain JSON."""
+    try:
+        body = {key: value for key, value in request.items() if key not in NOT_BODY}
+        body.update(request.get('extra_body') or {})
+        return json.loads(json.dumps(body))
+    except (TypeError, ValueError):
+        return None
+
+
+class Job:
+    """One private request to the same local model. cancel() closes its connection."""
+
+    def __init__(self, kind, url, body, key=None):
+        self.kind, self.key, self.body = kind, key, body
+        self.url, self.done, self.answer = url, threading.Event(), None
+        self.connection, self.cancelled, self.started, self.after = None, False, time.monotonic(), None
+
+    def run(self):
+        try:
+            if self.cancelled:
+                return
+            parts = urlsplit(self.url)
+            self.connection = http.client.HTTPConnection(parts.hostname, parts.port, timeout=KEPT)
+            self.connection.request('POST', parts.path.rstrip('/') + '/chat/completions',
+                                    json.dumps(self.body).encode('utf-8'), {'Content-Type': 'application/json'})
+            reply = self.connection.getresponse()
+            data = reply.read()
+            if reply.status == 200 and not self.cancelled:
+                self.answer = json.loads(data)
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            logger.debug('voice head start ended: %s', type(error).__name__)
+        finally:
+            self.done.set()
+            if self.connection is not None:
+                self.connection.close()
+
+    def cancel(self):
+        self.cancelled = True
+        try:
+            sock = self.connection and self.connection.sock
+            if sock is not None:
+                sock.shutdown(socket.SHUT_RDWR)
+                if os.name == 'nt':
+                    socket.close(sock.detach())  # Windows does not wake a waiting read on shutdown.
+        except OSError:
+            pass
+
+
+def _start(job, after=None):
+    job.after = after
+
+    def work():
+        if after is not None:
+            after.done.wait(WARMING)
+        job.run()
+    threading.Thread(target=work, name='avatar-voice-head-start', daemon=True).start()
+
+
+def progress(message):
+    """One message from the call: warm, draft, heard or end."""
+    global _job, _heard
+    kind, text = message.get('kind'), message.get('text')
+    with _lock:
+        if kind == 'heard' and isinstance(text, str) and text.strip():
+            _heard = (text.strip(), time.monotonic())
+            kind = 'warm'  # The cut changes what the model must read, so read that while they talk.
+        if kind == 'end':
+            if _job is not None:
+                _job.cancel()
+            _job = None
+        elif kind in ('warm', 'draft') and _last is not None:
+            messages = as_heard([*_last['before'], _last['reply'], _last['ask']])[:-1]
+            warming = _job if _job is not None and _job.kind == 'warm' and not _job.cancelled else None
+            if kind == 'warm':
+                if warming is None or warming.done.is_set() or warming.body['messages'] != messages:
+                    if _job is not None:
+                        _job.cancel()
+                    limit = 'max_completion_tokens' if 'max_completion_tokens' in _last['body'] else 'max_tokens'
+                    _job = Job('warm', _last['url'], {**_last['body'], 'messages': messages, limit: 1})
+                    _start(_job)
+            elif isinstance(text, str) and text.strip():
+                body = {**_last['body'], 'messages': [*messages, {**_last['ask'], 'content': text.strip() + _last['context']}]}
+                key = digest(body)
+                if _job is None or _job.key != key or _job.cancelled:
+                    if _job is not None and warming is None:
+                        _job.cancel()
+                    _job = Job('draft', _last['url'], body, key)
+                    _start(_job, after=warming)
+
+
+def _take(body):
+    """The private answer to exactly this request, or None. Clears the way otherwise."""
+    global _job
+    with _lock:
+        job, _job = _job, None
+    if job is None:
+        return None
+    if job.kind == 'warm':
+        if body and body['messages'][:len(job.body['messages'])] == job.body['messages']:
+            job.done.wait(WARMING)
+        else:
+            job.cancel()
+        return None
+    if body is None or job.key != digest(body) or time.monotonic() - job.started > KEPT:
+        job.cancel()
+    else:
+        job.done.wait(FINISH)
+        if job.answer is not None:
+            return job.answer
+        job.cancel()
+    if job.after is not None:
+        job.after.done.wait(WARMING)
+    return None
+
+
+def _squeeze(text):
+    return re.sub(r'\s+', ' ', text).strip()
+
+
+def _cuts_path():
+    return Path(_home) / 'runtime' / 'assistant-voice-heard.json'
+
+
+def _write(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fresh = path.with_name(path.name + '.new')
+    with open(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as file:
+        json.dump(value, file, ensure_ascii=False)
+    os.replace(fresh, path)
+
+
+def _replies(messages):
+    """Each spoken reply with its place: its text and the message it answered. Text alone can repeat."""
+    asked = None
+    for index, message in enumerate(messages):
+        content = message.get('content')
+        if message.get('role') == 'user':
+            asked = content
+        elif message.get('role') == 'assistant' and isinstance(content, str) and not message.get('tool_calls'):
+            yield index, content, digest([asked, content.strip()])
+
+
+def as_heard(messages):
+    """The same messages, with interrupted replies cut where the person stopped hearing."""
+    global _heard, _cuts
+    with _lock:
+        if _cuts is None:
+            try:
+                loaded = json.loads(_cuts_path().read_text(encoding='utf-8'))
+                _cuts = loaded if isinstance(loaded, dict) else {}
+            except (OSError, ValueError):
+                _cuts = {}
+        replies = list(_replies(messages))
+        if _heard is not None and messages and messages[-1].get('role') == 'user':
+            heard, at = _heard
+            for _, content, place in reversed(replies):
+                if _squeeze(content).startswith(_squeeze(heard)):
+                    if len(_squeeze(content)) > len(_squeeze(heard)):
+                        _cuts[place] = heard + CUT
+                        for old in list(_cuts)[:-CUTS]:
+                            del _cuts[old]
+                        _write(_cuts_path(), _cuts)
+                    _heard = None
+                    break
+            if _heard is not None and time.monotonic() - at > 120:
+                _heard = None
+        cut = {index: _cuts[place] for index, _, place in replies if place in _cuts}
+        if not cut:
+            return messages
+        return [{**message, 'content': cut[index]} if index in cut else message for index, message in enumerate(messages)]
+
+
+def _remember(session_id, url, before, body, response):
+    """Keep the finished exchange, so the next turn's request can be foreseen."""
+    global _last
+    _open_door()
+    message = response.choices[0].message
+    asks = [entry for entry in body['messages'] if entry.get('role') == 'user']
+    said, content = _said.get(session_id), asks[-1].get('content') if asks else None
+    if (getattr(message, 'tool_calls', None) or not isinstance(message.content, str) or not message.content.strip()
+            or not isinstance(said, str) or not isinstance(content, str) or not content.startswith(said.strip())):
+        return
+    reply = {'role': 'assistant', 'content': message.content.strip()}
+    earlier = [entry for entry in body['messages'] if entry.get('role') == 'assistant']
+    thought = getattr(message, 'reasoning_content', None) or getattr(message, 'reasoning', None) or ''
+    # Hermes sends a reply's own thinking back with it, under the names earlier replies carry.
+    if 'reasoning_content' in earlier[-1] if earlier else thought:
+        reply['reasoning_content'] = thought
+    if thought and (not earlier or any('reasoning' in entry for entry in earlier)):
+        reply['reasoning'] = thought
+    with _lock:
+        _last = dict(session=session_id, url=url, before=before, body=body, reply=reply, ask=asks[-1],
+                     context=content[len(said.strip()):])
+
+
+def pre_llm_call(session_id='', user_message='', **kwargs):
+    if isinstance(user_message, str):
+        _said[session_id] = user_message
+        while len(_said) > 64:
+            _said.pop(next(iter(_said)))
+
+
+def llm_execution(request=None, next_call=None, session_id='', platform='', base_url='', api_mode='', **kwargs):
+    if platform == 'cron' or not isinstance(request, dict) or not isinstance(request.get('messages'), list):
+        return next_call(request)
+    before = request['messages']
+    messages = as_heard(before)
+    if messages is not before:
+        request = {**request, 'messages': messages}
+    if api_mode != 'chat_completions' or urlsplit(str(base_url)).hostname not in LOCAL:
+        return next_call(request)
+    body = body_of(request)
+    ready = _take(body)
+    response = None
+    if ready is not None:
+        try:
+            from openai.types.chat import ChatCompletion
+            response = ChatCompletion.model_validate(ready)
+            logger.info('voice head start: used the reply prepared while the person was finishing')
+        except ValueError:
+            response = None
+    if response is None:
+        response = next_call(request)
+    try:
+        if body is not None:
+            _remember(session_id, str(base_url), json.loads(json.dumps(before)), body, response)
+    except Exception:
+        logger.debug('voice head start not kept', exc_info=True)
+    return response
+
+
+def _open_door():
+    """Listen for the call, once, in the process that runs turns. Authenticated and local."""
+    global _door
+    with _lock:
+        if _door:
+            return
+        _door = True
+    from multiprocessing.connection import Listener
+    key = secrets.token_bytes(32)
+    listener = Listener(authkey=key)
+    _write(Path(_home) / 'runtime' / 'assistant-voice-turn.json', {'address': listener.address, 'key': key.hex()})
+
+    def listen():
+        while True:
+            try:
+                with listener.accept() as call:
+                    message = json.loads(call.recv_bytes(20000))
+                if isinstance(message, dict):
+                    progress(message)
+            except Exception as error:
+                logger.debug('voice turn message refused: %s', type(error).__name__)
+                time.sleep(0.05)
+    threading.Thread(target=listen, name='avatar-voice-turn', daemon=True).start()
+
+
+def register(ctx):
+    global _home
+    from hermes_constants import get_hermes_home
+    _home = str(get_hermes_home())
+    ctx.register_hook('pre_llm_call', pre_llm_call)
+    ctx.register_middleware('llm_execution', llm_execution)
+'''
+VOICE_TURN_PLUGIN_MANIFEST = {'name': VOICE_TURN_PLUGIN, 'version': '1.0.0',
+    'description': 'Starts spoken replies early in private, and shows the model only what was heard of an interrupted one',
+    'provides_hooks': ['pre_llm_call']}
+
+
+def _install_conversation_plugin(home, name, source, manifest, verify_only):
     from utils import atomic_write_text, atomic_yaml_write
     from utils import fast_safe_load
-    directory = Path(home) / 'plugins' / SETTINGS_PLUGIN
-    entry, manifest = directory / '__init__.py', directory / 'plugin.yaml'
+    directory = Path(home) / 'plugins' / name
+    entry, listing = directory / '__init__.py', directory / 'plugin.yaml'
     try:
-        stale = (not entry.is_file() or entry.read_text(encoding='utf-8') != SETTINGS_PLUGIN_SOURCE
-                 or fast_safe_load(manifest.read_text(encoding='utf-8')) != SETTINGS_PLUGIN_MANIFEST)
+        stale = (not entry.is_file() or entry.read_text(encoding='utf-8') != source
+                 or fast_safe_load(listing.read_text(encoding='utf-8')) != manifest)
     except (OSError, ValueError):
         stale = True
     if stale and not verify_only:
         directory.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(entry, SETTINGS_PLUGIN_SOURCE)
-        atomic_yaml_write(manifest, SETTINGS_PLUGIN_MANIFEST, sort_keys=False)
+        atomic_write_text(entry, source)
+        atomic_yaml_write(listing, manifest, sort_keys=False)
     return stale
+
+
+def install_settings_plugin(home, *, verify_only=False):
+    """Write Avatar's settings tool and spoken-turn plugin into the conversation profile; true when either was stale."""
+    return any([_install_conversation_plugin(home, SETTINGS_PLUGIN, SETTINGS_PLUGIN_SOURCE, SETTINGS_PLUGIN_MANIFEST, verify_only),
+                _install_conversation_plugin(home, VOICE_TURN_PLUGIN, VOICE_TURN_PLUGIN_SOURCE, VOICE_TURN_PLUGIN_MANIFEST, verify_only)])
 
 
 def configure_worker_scope():
@@ -1772,9 +2100,9 @@ def conversation_tool_updates(config):
     plugins = dict(config.get('plugins') or {})
     enabled = list(plugins.get('enabled') or [])
     disabled = list(plugins.get('disabled') or [])
-    wanted_enabled = [name for name in dict.fromkeys([*enabled, SETTINGS_PLUGIN, STATUS_PLUGIN])
+    wanted_enabled = [name for name in dict.fromkeys([*enabled, SETTINGS_PLUGIN, VOICE_TURN_PLUGIN, STATUS_PLUGIN])
                       if name != RETIRED_DELEGATION_PLUGIN]
-    wanted_disabled = [name for name in disabled if name not in (SETTINGS_PLUGIN, STATUS_PLUGIN)]
+    wanted_disabled = [name for name in disabled if name not in (SETTINGS_PLUGIN, VOICE_TURN_PLUGIN, STATUS_PLUGIN)]
     if wanted_enabled != enabled or wanted_disabled != disabled:
         updates['plugins'] = {**plugins, 'enabled': wanted_enabled, 'disabled': wanted_disabled}
     toolsets = config.get('platform_toolsets') or {}
@@ -1882,9 +2210,9 @@ def configure_profiles(value, persona):
                 for key, credential in credentials.items(): save_provider_env_credential(key, credential)
             existing = load_config()
             plugins = dict(existing.get('plugins') or {})
-            plugins['enabled'] = list(dict.fromkeys([*(plugins.get('enabled') or []), SCOPE_PLUGIN, SETTINGS_PLUGIN, STATUS_PLUGIN]))
+            plugins['enabled'] = list(dict.fromkeys([*(plugins.get('enabled') or []), SCOPE_PLUGIN, SETTINGS_PLUGIN, VOICE_TURN_PLUGIN, STATUS_PLUGIN]))
             plugins['disabled'] = [name for name in plugins.get('disabled', [])
-                                   if name not in (SCOPE_PLUGIN, SETTINGS_PLUGIN, STATUS_PLUGIN)]
+                                   if name not in (SCOPE_PLUGIN, SETTINGS_PLUGIN, VOICE_TURN_PLUGIN, STATUS_PLUGIN)]
             install_settings_plugin(companion)
             install_status_plugin(companion)
             plugin_home = companion / 'plugins' / SCOPE_PLUGIN
@@ -2294,7 +2622,7 @@ def background_config_updates(config):
     enabled = list(plugins.get('enabled') or [])
     disabled = list(plugins.get('disabled') or [])
     wanted_enabled = [name for name in dict.fromkeys([*enabled, BACKGROUND_PLUGIN, STATUS_PLUGIN])
-                      if name != SETTINGS_PLUGIN]
+                      if name not in (SETTINGS_PLUGIN, VOICE_TURN_PLUGIN)]
     wanted_disabled = [name for name in disabled if name not in (BACKGROUND_PLUGIN, STATUS_PLUGIN)]
     updates = {}
     if wanted_enabled != enabled or wanted_disabled != disabled:

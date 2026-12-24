@@ -35,6 +35,11 @@ const RENDER_TIMEOUT_MS = 30_000;
 /** Host speech that never arrives is abandoned. Long text renders for longer, so the budget scales with it. */
 const RECEIVE_TIMEOUT_MS = 30_000;
 const RECEIVE_MS_PER_CHAR = 60;
+/** A reply under someone's voice: still audible, but easy to talk over. */
+const DUCKED_GAIN = 0.2;
+const FLOOR_RAMP_SECONDS = 0.08;
+/** Conversational speech, for a clause whose length is not known yet. */
+const SPOKEN_CHARS_PER_SECOND = 15;
 
 /** Lip-sync cue for an avatar: live loudness (0..1), a precomputed envelope at
  * `rate` frames per second (native playback), or a stop. */
@@ -122,15 +127,80 @@ export class LocalTtsEngine {
   /** Receives lip-sync cues (speech loudness) while this engine plays audio. */
   onSpeech?: (cue: SpeechCue) => void;
   private speechTaps = new WeakMap<BaseAudioContext, AudioNode>();
+  private floor: "play" | "duck" | "pause" = "play";
+  private readonly floorGains = new WeakMap<BaseAudioContext, GainNode>();
+  private suspending?: ReturnType<typeof setTimeout>;
+  /** Clips of the current playback, on their context's clock. */
+  private heardClips: { at: number; seconds: number }[] = [];
+  private heardAll = false;
+
+  /** Quiet or hold the current reply while someone may be talking over it. Later clauses keep the setting. */
+  setFloor(floor: "play" | "duck" | "pause"): void {
+    if (floor === this.floor) return;
+    this.floor = floor;
+    if (this.audioContext) this.applyFloor(this.audioContext);
+  }
+
+  private applyFloor(context: AudioContext): void {
+    clearTimeout(this.suspending);
+    const gain = this.floorGains.get(context)?.gain;
+    const level = this.floor === "play" ? 1 : this.floor === "duck" ? DUCKED_GAIN : 0;
+    if (gain) {
+      const now = context.currentTime;
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(gain.value, now);
+      gain.linearRampToValueAtTime(level, now + FLOOR_RAMP_SECONDS);
+    }
+    if (this.floor !== "pause") {
+      if (context.state === "suspended") void context.resume().catch(() => undefined);
+      return;
+    }
+    // Stopping the clock holds every scheduled clip, so the reply resumes on the same word.
+    this.suspending = setTimeout(() => {
+      if (this.floor === "pause" && context.state === "running") void context.suspend().catch(() => undefined);
+    }, gain ? FLOOR_RAMP_SECONDS * 1000 : 0);
+  }
+
+  /** Held or not, how much of the current clause has been played (0..1). `chars` estimates one still arriving. */
+  heardFraction(chars: number): number {
+    const context = this.audioContext;
+    if (!context || !this.heardClips.length) return 0;
+    const now = context.currentTime - (context.outputLatency || context.baseLatency || 0);
+    let played = 0, total = 0;
+    for (const clip of this.heardClips) {
+      total += clip.seconds;
+      played += Math.min(clip.seconds, Math.max(0, now - clip.at));
+    }
+    if (!this.heardAll) total = Math.max(total, chars / SPOKEN_CHARS_PER_SECOND);
+    return total > 0 ? Math.min(1, played / total) : 0;
+  }
+
+  private beginPlayback(context: AudioContext): void {
+    this.audioContext = context;
+    this.heardClips = [];
+    this.heardAll = false;
+    if (this.floor !== "play") this.speechOutput(context);
+    if (this.floor !== "play" || this.floorGains.has(context)) this.applyFloor(context);
+  }
   /** Speech routes through one analyser per context; its loudness drives avatar lip sync. */
   private speechOutput(context: BaseAudioContext): AudioNode {
     const existing = this.speechTaps.get(context);
     if (existing) return existing;
     // Without a lip-sync listener (or analyser support) speech goes straight out.
-    if (!this.onSpeech || typeof context.createAnalyser !== "function") return context.destination;
+    let output: AudioNode = context.destination;
+    if (typeof context.createGain === "function") {
+      const gain = context.createGain();
+      gain.connect(output);
+      this.floorGains.set(context, gain);
+      output = gain;
+    }
+    if (!this.onSpeech || typeof context.createAnalyser !== "function") {
+      this.speechTaps.set(context, output);
+      return output;
+    }
     const analyser = context.createAnalyser();
     analyser.fftSize = 1024;
-    analyser.connect(context.destination);
+    analyser.connect(output);
     this.speechTaps.set(context, analyser);
     const data = new Float32Array(analyser.fftSize);
     let last = 0, ticks = 0;
@@ -301,7 +371,7 @@ export class LocalTtsEngine {
       if (context.state === "suspended") {
         throw new Error("Local speech playback is blocked. Tap play again to allow audio.");
       }
-      this.audioContext = context;
+      this.beginPlayback(context);
 
       await this.prepare(model);
       this.assertCurrentPlayback(playbackGeneration);
@@ -397,7 +467,7 @@ export class LocalTtsEngine {
       await unlock;
       this.assertCurrentPlayback(generation);
       if (context.state === "suspended") throw new Error("Tap play again to allow audio.");
-      this.audioContext = context;
+      this.beginPlayback(context);
       this.setState({ phase: "generating", message: "Preparing speech on your host…" });
       const bytes = await this.untilReceived(load(controller.signal), controller,
         Math.max(RECEIVE_TIMEOUT_MS, spokenChars * RECEIVE_MS_PER_CHAR));
@@ -409,7 +479,9 @@ export class LocalTtsEngine {
       const source = context.createBufferSource();
       source.buffer = buffer; source.connect(this.speechOutput(context)); this.source = source;
       this.setState({ phase: "playing", message: "Playing speech from your host on this device." });
-      await playToEnd(source, buffer.duration, controller.signal);
+      this.heardClips = [{ at: context.currentTime, seconds: buffer.duration }];
+      this.heardAll = true;
+      await playToEnd(source, buffer.duration, controller.signal, () => this.floor === "pause");
       this.assertCurrentPlayback(generation);
       this.source = undefined; this.audioContext = undefined;
       this.setState({ phase: "ready", message: "Host speech finished." });
@@ -451,7 +523,7 @@ export class LocalTtsEngine {
       await unlock;
       this.assertCurrentPlayback(generation);
       if (context.state === "suspended") throw new Error("Tap play again to allow audio.");
-      this.audioContext = context;
+      this.beginPlayback(context);
       this.setState({ phase: "generating", message: "Preparing speech on your host…" });
       const markPlaying = () => {
         if (this.state.phase === "playing") return;
@@ -467,7 +539,7 @@ export class LocalTtsEngine {
           if (samples.some(sample => Math.abs(sample) > 64)) markPlaying();
         },
         finish: () => {
-          finished = true;
+          finished = this.heardAll = true;
           if (!heardPcm) throw new Error("Host ended the speech stream without audio.");
           if (this.state.phase !== "playing") markPlaying();
         },
@@ -484,8 +556,10 @@ export class LocalTtsEngine {
           source.connect(this.speechOutput(context));
           this.source = source;
           sources.push(source);
+          this.heardClips = [{ at: context.currentTime, seconds: buffer.duration }];
+          this.heardAll = true;
           markPlaying();
-          await playToEnd(source, buffer.duration, controller.signal);
+          await playToEnd(source, buffer.duration, controller.signal, () => this.floor === "pause");
         },
       });
       this.assertCurrentPlayback(generation);
@@ -685,6 +759,7 @@ export class LocalTtsEngine {
     const startAt = Math.max(playhead.time, now);
     source.start(startAt);
     playhead.time = startAt + samples.length / 24_000;
+    this.heardClips.push({ at: startAt, seconds: samples.length / 24_000 });
     sources.push(source);
     this.streamSources.push(source);
     this.source = source;
@@ -694,7 +769,9 @@ export class LocalTtsEngine {
     const last = sources.at(-1);
     if (!last) return Promise.resolve();
     const now = typeof context.currentTime === "number" ? context.currentTime : 0;
-    return waitUntilEnded(last, Math.max(0, endTime - now), signal);
+    // A slow stream can finish playing before its end is announced; `ended` has already fired.
+    if (now >= endTime) return Promise.resolve();
+    return waitUntilEnded(last, endTime - now, signal, () => this.floor === "pause");
   }
 
   private async playSamples(
@@ -743,8 +820,19 @@ function pcmSamples(pcm: Uint8Array): Int16Array {
   return samples;
 }
 
-function waitUntilEnded(source: AudioBufferSourceNode, seconds: number, signal?: AbortSignal): Promise<void> {
+function waitUntilEnded(source: AudioBufferSourceNode, seconds: number, signal?: AbortSignal, held = () => false): Promise<void> {
   return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout>;
+    // A reply held for the caller is not stalled; its remaining time starts over when released.
+    const watch = () => {
+      let paused = false;
+      const check = () => {
+        if (held()) { paused = true; timer = setTimeout(check, 1000); }
+        else if (paused) watch();
+        else finish(new Error("Speech playback stalled."));
+      };
+      timer = setTimeout(check, seconds * 1000 + 3000);
+    };
     const finish = (error?: Error) => {
       clearTimeout(timer);
       source.removeEventListener("ended", ended);
@@ -755,17 +843,17 @@ function waitUntilEnded(source: AudioBufferSourceNode, seconds: number, signal?:
     };
     const ended = () => finish();
     const abort = () => finish(new DOMException("Speech playback cancelled.", "AbortError"));
-    const timer = setTimeout(() => finish(new Error("Speech playback stalled.")), seconds * 1000 + 3000);
+    watch();
     if (signal?.aborted) return abort();
     signal?.addEventListener("abort", abort, { once: true });
     source.addEventListener("ended", ended, { once: true });
   });
 }
 
-function playToEnd(source: AudioBufferSourceNode, seconds: number, signal?: AbortSignal): Promise<void> {
+function playToEnd(source: AudioBufferSourceNode, seconds: number, signal?: AbortSignal, held?: () => boolean): Promise<void> {
   try { source.start(); }
   catch (error) { return Promise.reject(error instanceof Error ? error : new Error(String(error))); }
-  return waitUntilEnded(source, seconds, signal);
+  return waitUntilEnded(source, seconds, signal, held);
 }
 
 function validateGeneratedSpeech(samples: Float32Array, sampleRate: number): void {

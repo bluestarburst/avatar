@@ -14,7 +14,8 @@ it("requires an explicit start, shows native preparation, and leaves a clear sto
   const preparation = new Promise(resolve => { confirm = resolve; });
   const control = vi.fn(async (params: Record<string, unknown>) => params.action === "start" ? preparation : { active: false });
   const session = createNativeVoiceSession({ control, ensureConversation: async () => ({ conversationId: "main" }),
-    sendPrompt: async () => undefined, stopPresentationSpeech() {} });
+    sendPrompt: async () => undefined, stopPresentationSpeech() {},
+    createMicrophone: () => ({ async start() {}, async stop() {}, async mute() {}, async speaker() {} }) });
   function View() {
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
     return <NativeVoiceControls state={state} disabled={false} onStart={() => void session.start("pocket")} onStop={() => void session.stop()} />;
@@ -28,7 +29,7 @@ it("requires an explicit start, shows native preparation, and leaves a clear sto
   confirm({ active: true });
   const stop = await screen.findByRole("button", { name: "Stop voice" });
   await vi.waitFor(() => expect((stop as HTMLButtonElement).disabled).toBe(false));
-  expect(screen.getByRole("status").textContent).toContain("Listening");
+  await vi.waitFor(() => expect(screen.getByRole("status").textContent).toContain("Listening"));
   await user.click(stop);
   await screen.findByRole("button", { name: "Start voice" });
   expect(control.mock.calls.map(([params]) => params.action)).toEqual(["start", "stop"]);

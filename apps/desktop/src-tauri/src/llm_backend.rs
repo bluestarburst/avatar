@@ -606,29 +606,23 @@ pub(crate) fn system_memory_bytes() -> Option<u64> {
             .and_then(|value| value.parse::<u64>().ok())?;
         Some(kb * 1024)
     } else if cfg!(target_os = "windows") {
-        let output = command_stdout(
-            "powershell",
-            &[
-                "-NoProfile",
-                "-Command",
-                "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
-            ],
-        )
-        .or_else(|| {
-            command_stdout(
-                "pwsh",
-                &[
-                    "-NoProfile",
-                    "-Command",
-                    "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
-                ],
-            )
-        })?;
-        output.trim().parse().ok()
+        windows_memory().map(|(total, _)| total)
     } else {
         None
     }
 }
+
+/// Total and available physical memory. Asked on every status read, so never through a shell.
+#[cfg(windows)]
+pub(crate) fn windows_memory() -> Option<(u64, u64)> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some((status.ullTotalPhys, status.ullAvailPhys))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn windows_memory() -> Option<(u64, u64)> { None }
 
 fn memory_bytes_override_from_env(value: Option<String>) -> Option<u64> {
     // Test lanes use this to prove first-open model auto-selection without
@@ -651,6 +645,13 @@ fn command_stdout(command: &str, args: &[&str]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_reports_its_memory_without_starting_a_process() {
+        let (total, available) = windows_memory().unwrap();
+        assert!(total > 1 << 30 && available > 0 && available < total);
+    }
 
     #[test]
     fn copies_of_a_source_include_gpu_capped_and_earlier_context_copies() {

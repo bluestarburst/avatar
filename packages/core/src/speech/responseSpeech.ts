@@ -45,13 +45,16 @@ export function nextSpeechSentence(text: string, start: number, final: boolean):
 }
 
 type Turn = { text: string; consumed: number; ignored: boolean; warm?: Promise<void> };
+/** `lead` and `clause` are canonical text: what came before this clause, and the clause itself. */
+type Clause = { message: SpeechSentence; turn: Turn; lead: string; clause: string };
 
 /** One playback queue for chat/avatar. Streaming sentences and the final tail are spoken exactly once. */
 export class ResponseSpeech {
   private readonly turns = new Map<string, Turn>();
   private readonly retired = new Set<string>();
   private readonly startedAt = Date.now();
-  private queue: { message: SpeechSentence; turn: Turn }[] = [];
+  private queue: Clause[] = [];
+  private current?: Clause;
   private draining = false;
   private generation = 0;
   private playback = new AbortController();
@@ -77,7 +80,19 @@ export class ResponseSpeech {
     this.preload?.(next.message, this.playback.signal);
   }
 
+  /** The canonical text of the reply up to `fraction` of the clause now playing, in whole words. */
+  heard(fraction: number): string | undefined {
+    if (!this.current) return undefined;
+    const { lead, clause } = this.current;
+    let end = Math.round(clause.length * Math.min(1, Math.max(0, fraction)));
+    while (end > 0 && end < clause.length && !/\s/u.test(clause[end]!)) end--;
+    const heard = (lead + clause.slice(0, end)).trim();
+    // An interruption on the very first word still leaves a reply that was cut short.
+    return heard || clause.trim().split(/\s+/u, 1)[0];
+  }
+
   stop(): void {
+    this.current = undefined;
     this.generation++;
     this.playback.abort();
     this.playback = new AbortController();
@@ -115,7 +130,7 @@ export class ResponseSpeech {
         const start = turn.consumed;
         turn.consumed = end;
         const text = spokenText(message.text.slice(start, end));
-        if (text) this.queue.push({ turn, message: { ...message, text, parts: [], speechRange: { start, end } } });
+        if (text) this.queue.push({ turn, lead: message.text.slice(0, start), clause: message.text.slice(start, end), message: { ...message, text, parts: [], speechRange: { start, end } } });
       }
       if (final) { this.retired.add(message.messageId); turn.text = ""; }
     }
@@ -149,12 +164,16 @@ export class ResponseSpeech {
         try {
           await this.untilStopped(entry.turn.warm ?? Promise.resolve(), signal);
           if (entry.turn.ignored || generation !== this.generation) continue;
+          this.current = entry;
           await this.untilStopped(Promise.resolve(this.speak(entry.message)), signal);
         } catch {
           // Skip only this clause. A failed host clip must not silence the
           // reply's remaining clauses, and a stop already cleared the queue.
         }
-        finally { this.playing = this.prefetched = undefined; }
+        finally {
+          this.playing = this.prefetched = undefined;
+          if (this.current === entry) this.current = undefined;
+        }
       }
     } finally { this.draining = false; }
   }

@@ -104,6 +104,7 @@ const HERMES_VOICE_METER_MANIFEST: &str = include_str!("../resources/hermes-plug
 const HERMES_VOICE_METER_SOURCE: &str = include_str!("../resources/hermes-plugins/assistant-voice-meter/__init__.py");
 const HERMES_VOICE_SOURCE: &str = include_str!("hermes_voice.py");
 const HERMES_VOICE_STT_SOURCE: &str = include_str!("hermes_voice_stt.py");
+const HERMES_VOICE_DUPLEX_SOURCE: &str = include_str!("hermes_voice_duplex.py");
 const HERMES_NATIVE_CONVERSATION_SOURCE: &str = include_str!("hermes_native_conversation.py");
 const HERMES_OLLAMA_RESIDENCY_SOURCE: &str = include_str!("hermes_ollama_residency.py");
 
@@ -4113,6 +4114,8 @@ pub async fn gateway_control(
         if start {
             let model: crate::local_tts::VoiceModel = serde_json::from_value(params["model"].clone())
                 .map_err(|_| "voice_unavailable: Choose OmniVoice or Pocket TTS.".to_string())?;
+            // A call made while the app is still settling waits, as a message does.
+            drop(crate::assistant_setup::await_runtime_configuration_reader_for(NATIVE_CONVERSATION_SETUP_WAIT).await?);
             let voice_app = app.clone();
             tauri::async_runtime::spawn_blocking(move || crate::local_tts::prepare(&voice_app, model))
                 .await.map_err(|_| "voice_unavailable: Voice preparation stopped.".to_string())?
@@ -4124,7 +4127,8 @@ pub async fn gateway_control(
             }
             // Subscribe before recording: the first listening/transcript event may
             // precede the HTTP result. No raw host URL or credentials enter the UI.
-            gateway_client(app, true)?.call("voice.toggle".into(),
+            let owner = crate::assistant_setup::await_runtime_configuration_reader_for(NATIVE_CONVERSATION_SETUP_WAIT).await?;
+            gateway_client_owned(app, true, owner)?.call("voice.toggle".into(),
                 json!({"action":"status","profile":"default"})).await
                 .map_err(|error| format!("hermes: {error}"))?;
         }
@@ -4354,10 +4358,10 @@ fn validate_gateway_launch_profile(params: &Value) -> Result<(), String> {
 fn validate_native_voice_control(params: &Value) -> Result<(), String> {
     let valid = params.as_object().is_some_and(|object| {
         let action = object.get("action").and_then(Value::as_str);
-        object.keys().all(|key| matches!(key.as_str(), "action" | "session_id" | "model" | "enabled" | "source" | "sequence" | "pcm"))
+        object.keys().all(|key| matches!(key.as_str(), "action" | "session_id" | "model" | "enabled" | "sequence" | "pcm" | "heard" | "text"))
             && matches!(action, Some("status" | "start" | "stop" | "mute" | "speaker" | "audio" | "playback"))
             && (!matches!(action, Some("mute" | "speaker" | "playback")) || object.get("enabled").is_some_and(Value::is_boolean))
-            && object.get("source").is_none_or(|v| matches!(v.as_str(), Some("remote" | "microphone")))
+            && ["heard", "text"].iter().all(|key| object.get(*key).is_none_or(|v| v.as_str().is_some_and(|text| text.len() <= 32_000)))
             && (action != Some("audio") || (object.get("sequence").and_then(Value::as_u64).is_some()
                 && object.get("pcm").and_then(Value::as_str).is_some_and(|v| !v.is_empty() && v.len() <= 22000)))
             && (action == Some("status") || object.get("session_id").and_then(Value::as_str)
@@ -4569,7 +4573,7 @@ pub async fn background_service(app: tauri::AppHandle, enabled: Option<bool>) ->
 }
 
 /// Packaged files Hermes loads from its `plugins` directory.
-fn management_adapter_sources() -> [(&'static str, &'static str); 12] {
+fn management_adapter_sources() -> [(&'static str, &'static str); 13] {
     [
         ("assistant-native-conversation/dashboard/api.py", HERMES_NATIVE_CONVERSATION_SOURCE),
         ("assistant-native-conversation/dashboard/report_receipts.py", HERMES_REPORT_RECEIPTS_SOURCE),
@@ -4577,6 +4581,7 @@ fn management_adapter_sources() -> [(&'static str, &'static str); 12] {
         ("assistant-native-conversation/dashboard/hermes_local_runtime.py", HERMES_LOCAL_RUNTIME_SOURCE),
         ("assistant-native-conversation/dashboard/hermes_voice.py", HERMES_VOICE_SOURCE),
         ("assistant-native-conversation/dashboard/hermes_voice_stt.py", HERMES_VOICE_STT_SOURCE),
+        ("assistant-native-conversation/dashboard/hermes_voice_duplex.py", HERMES_VOICE_DUPLEX_SOURCE),
         ("assistant-native-conversation/dashboard/hermes_companion.py", HERMES_COMPANION_SOURCE),
         ("assistant-native-conversation/dashboard/hermes_delegation.py", HERMES_DELEGATION_SOURCE),
         ("assistant-native-conversation/dashboard/hermes_persona_control.py", HERMES_PERSONA_CONTROL_SOURCE),
@@ -4623,10 +4628,11 @@ fn prepare_management_profile(paths: &HermesPaths) -> Result<(), String> {
         let persona = serde_json::to_string(HERMES_PERSONA_CONTROL_SOURCE).map_err(|e| e.to_string())?;
         let voice = serde_json::to_string(HERMES_VOICE_SOURCE).map_err(|e| e.to_string())?;
         let voice_stt = serde_json::to_string(HERMES_VOICE_STT_SOURCE).map_err(|e| e.to_string())?;
+        let voice_duplex = serde_json::to_string(HERMES_VOICE_DUPLEX_SOURCE).map_err(|e| e.to_string())?;
         let meter = serde_json::to_string(&json!({"plugin.yaml": HERMES_VOICE_METER_MANIFEST, "__init__.py": HERMES_VOICE_METER_SOURCE}))
             .map_err(|e| e.to_string())?;
         let residency = hermes_ollama_residency_install_source();
-        let script = format!("import sys,os\nimport hermes_bootstrap\nexec({source})\nif not qualified_conversation(): raise SystemExit(2)\nprepare_enabled_features()\ninstall_plugin(Path(os.environ['HERMES_HOME']), {source}, {reports}, {{'hermes_models':{models},'hermes_local_runtime':{local_runtime},'hermes_companion':{companion},'hermes_delegation':{delegation},'hermes_persona_control':{persona},'hermes_voice':{voice},'hermes_voice_stt':{voice_stt}}}, {meter})\n{residency}\nfrom pm import sync_venv\ntry:\n sync_venv(['audio-io', 'discord', 'wake-sherpa'], explicit=True)\nexcept Exception as error:\n print('Native voice dependency preparation unavailable: ' + type(error).__name__, file=sys.stderr)\nprint('NATIVE_CONVERSATION_PLUGIN_READY', file=sys.__stdout__)\n");
+        let script = format!("import sys,os\nimport hermes_bootstrap\nexec({source})\nif not qualified_conversation(): raise SystemExit(2)\nprepare_enabled_features()\ninstall_plugin(Path(os.environ['HERMES_HOME']), {source}, {reports}, {{'hermes_models':{models},'hermes_local_runtime':{local_runtime},'hermes_companion':{companion},'hermes_delegation':{delegation},'hermes_persona_control':{persona},'hermes_voice':{voice},'hermes_voice_stt':{voice_stt},'hermes_voice_duplex':{voice_duplex}}}, {meter})\n{residency}\nfrom pm import sync_venv\ntry:\n sync_venv(['audio-io', 'discord', 'wake-sherpa'], explicit=True)\nexcept Exception as error:\n print('Native voice dependency preparation unavailable: ' + type(error).__name__, file=sys.stderr)\nprint('NATIVE_CONVERSATION_PLUGIN_READY', file=sys.__stdout__)\n");
         if !probe_hermes_script(paths, &script, &[],
             StdDuration::from_secs(600), &scoped_env(paths), None).and_then(|(ok, text)| ok.then_some(text))
             .is_some_and(|value| value.contains("NATIVE_CONVERSATION_PLUGIN_READY")) {

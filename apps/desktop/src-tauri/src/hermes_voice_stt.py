@@ -40,53 +40,104 @@ def is_available():
     return importlib.util.find_spec('sherpa_onnx') is not None and models_ready()
 
 
-class SileroBargeMonitor:
-    """Detects a speech rising edge for Pocket / Hermes TTS barge-in."""
+class SileroSpeech:
+    """Whether each 16 kHz block holds speech. Silero supports only 8 and 16 kHz."""
 
     def __init__(self):
-        self._detector = None
-        self._speaking = False
-        self._rate = None
-
-    def reset(self):
-        self._detector = None
-        self._speaking = False
-        self._rate = None
-
-    @property
-    def speaking(self):
-        return self._speaking
-
-    def prepare(self, sample_rate):
-        """Load the Silero detector for a rate before the first audio block arrives."""
-        if self._detector is not None and self._rate == sample_rate:
-            return
         import sherpa_onnx
         config = sherpa_onnx.VadModelConfig()
-        config.sample_rate = int(sample_rate)
+        config.sample_rate = 16000
         config.num_threads = 1
         config.silero_vad.model = str(silero_model_path())
         config.silero_vad.threshold = 0.5
         config.silero_vad.min_speech_duration = 0.08
         config.silero_vad.min_silence_duration = 0.25
         self._detector = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=30)
-        self._rate = sample_rate
-        self._speaking = False
 
-    def speech_active(self, pcm16, sample_rate):
-        """Feed one block and return whether Silero currently hears speech."""
-        if pcm16 is None or len(pcm16) == 0:
-            return self._speaking
-        self.prepare(sample_rate)
-        floats = (pcm16.astype('float32') / 32768.0).tolist()
-        self._detector.accept_waveform(floats)
-        speaking = self._detector.is_speech_detected() if hasattr(self._detector, 'is_speech_detected') else self._detector.detected()
-        self._speaking = bool(speaking)
-        return self._speaking
+    def __call__(self, pcm16):
+        self._detector.accept_waveform((pcm16.astype('float32') / 32768.0).tolist())
+        while not self._detector.empty():
+            self._detector.pop()  # Only the live state matters; do not fill its segment buffer.
+        return bool(self._detector.is_speech_detected())
 
-    def rising_edge(self, pcm16, sample_rate):
-        previously = self._speaking
-        return self.speech_active(pcm16, sample_rate) and not previously
+
+class LiveUtterance:
+    """Rolling transcription of one utterance while it is still being spoken.
+
+    Parakeet is an offline model, so this re-reads the utterance: every 0.8 s of
+    new speech for a partial, and once at each short pause. The pause reading is
+    normally the final one, so the text is ready before Hermes ends the turn.
+    Long speech is closed at pauses to bound each reading. Counted in samples.
+    """
+    RATE = 16000
+    FRAME = 320                     # 20 ms
+    LEVEL = 200                     # Hermes' own speech level (RMS).
+    PARTIAL = int(0.8 * RATE)
+    PAUSE = int(0.2 * RATE)
+    LEAD = int(0.5 * RATE)
+    CLOSE_AFTER = 12 * RATE
+    CLOSE_PAUSE = int(0.6 * RATE)
+
+    def __init__(self, transcribe, on_speech=None, on_pause=None):
+        self._transcribe, self._on_speech, self._on_pause = transcribe, on_speech, on_pause
+        self._audio = bytearray()
+        self._closed = []           # Finished parts of a long utterance.
+        self._text = ''
+        self._scanned = self._voiced = self._first = self._read = self._paused = 0
+        self._loud = 0              # Voiced samples, to ignore clicks.
+        self._loudest_after = 0     # Loudest frame since the last reading.
+        self._heard = False
+
+    @property
+    def text(self):
+        return ' '.join(part for part in [*self._closed, self._text] if part)
+
+    def push(self, chunk):
+        import numpy as np
+        self._audio.extend(chunk)
+        end = len(self._audio) // 2
+        while end - self._scanned >= self.FRAME:
+            frame = np.frombuffer(bytes(self._audio[self._scanned * 2:(self._scanned + self.FRAME) * 2]), '<i2').astype('f4')
+            level = float(np.sqrt((frame * frame).mean()))
+            self._scanned += self.FRAME
+            self._loudest_after = max(self._loudest_after, level)
+            if level > self.LEVEL:
+                self._first = self._first or max(1, self._scanned - self.FRAME)
+                self._voiced = self._scanned
+                self._loud += self.FRAME
+        if self._loud < self.PAUSE:
+            return
+        if not self._heard:
+            self._heard = True
+            if self._on_speech:
+                self._on_speech()
+        quiet = self._scanned - self._voiced
+        if quiet >= self.PAUSE and self._paused < self._voiced:
+            self._paused = self._voiced
+            self._decode()
+            if self._on_pause and self.text:
+                self._on_pause(self.text)
+        elif quiet < self.PAUSE and self._scanned - max(self._read, self._first) >= self.PARTIAL:
+            self._decode()
+        if quiet >= self.CLOSE_PAUSE and self._voiced - self._first > self.CLOSE_AFTER and self._read >= self._voiced:
+            self._closed.append(self._text)
+            del self._audio[:self._scanned * 2]
+            self._text = ''
+            self._scanned = self._voiced = self._first = self._read = self._paused = self._loudest_after = 0
+
+    def finish(self):
+        """The whole utterance. Instant when nothing was said after the last pause."""
+        unread = self._voiced > self._read or self._loudest_after > self.LEVEL / 2
+        if self._first and unread:
+            self._decode()
+        return self.text
+
+    def _decode(self):
+        import numpy as np
+        start = max(0, self._first - self.LEAD)
+        audio = np.frombuffer(bytes(self._audio[start * 2:len(self._audio) // 2 * 2]), '<i2').astype('f4') / 32768.0
+        self._text = self._transcribe(audio)
+        self._read, self._loudest_after = self._scanned, 0
 
 
 class ParakeetEngine:
@@ -123,7 +174,13 @@ class ParakeetEngine:
         if not 8000 <= sample_rate <= 96000 or not pcm:
             raise RuntimeError('Microphone sample rate is unsupported or audio is empty')
         import numpy as np
-        audio = np.asarray(pcm, dtype=np.float32) / 32768.0
+        return self.transcribe_samples(np.asarray(pcm, dtype=np.float32) / 32768.0, sample_rate)
+
+    def transcribe_samples(self, audio, sample_rate=16000):
+        """Text for mono float samples (-1..1) at their own rate."""
+        self.warm()
+        import numpy as np
+        audio = np.array(audio, dtype=np.float32)
         # Remove microphone DC bias before estimating gain. A sustained
         # offset can otherwise hide quiet speech from the peak check.
         audio -= audio.mean()
@@ -133,8 +190,7 @@ class ParakeetEngine:
             stream = self.recognizer.create_stream()
             stream.accept_waveform(sample_rate, audio)
             self.recognizer.decode_stream(stream)
-            text = stream.result.text.strip()
-        return text
+            return stream.result.text.strip()
 
 
 def read_pcm16_mono(file_path):

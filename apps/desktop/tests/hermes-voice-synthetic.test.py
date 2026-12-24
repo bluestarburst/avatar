@@ -1,18 +1,13 @@
-"""Synthetic voice fixtures for Parakeet STT, Silero barge-in, and queue contracts.
+"""Synthetic voice fixtures for Parakeet STT, live transcripts and floor decisions.
 
-No live microphone or downloaded model weights are required. Hermes gateway
-integration stays behind ``ASSISTANT_TEST_HERMES_SOURCE`` like
-``hermes-native-voice.test.py``.
+No live microphone, Hermes source or downloaded model weights are required.
 """
 import importlib.util
 import math
 import os
 import struct
-import sys
 import tempfile
-import types
 import unittest
-import uuid
 import wave
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -26,7 +21,6 @@ voice_spec = importlib.util.spec_from_file_location('avatar_voice', ROOT / 'herm
 adapter = importlib.util.module_from_spec(voice_spec)
 voice_spec.loader.exec_module(adapter)
 
-SOURCE = os.environ.get('ASSISTANT_TEST_HERMES_SOURCE')
 
 
 def pcm_sine(rate, seconds, amplitude, frequency=440.0):
@@ -88,42 +82,8 @@ class SyntheticSttFixtures(unittest.TestCase):
             self.assertAlmostEqual(float(samples.mean()), 0, places=5)
             self.assertGreater(float(samples.max()), 0.04)
 
-    def test_barge_in_fixture_calls_voice_stop_path(self):
-        gateway = MagicMock()
-        voice = types.SimpleNamespace(_tts_playing=types.SimpleNamespace(is_set=lambda: False, set=lambda: None))
-        adapter._capture = 'capture-id'
-        adapter._barge_in('capture-id', gateway, voice)
-        gateway._end_voice_chat.assert_called_once_with(stop_loop=False, stop_tts=True)
-        gateway._broadcast_global_event.assert_called_once()
-        self.assertEqual(gateway._broadcast_global_event.call_args[0][1]['type'], 'voice.barge_in')
 
-
-class _ScriptedVad:
-    """Stands in for sherpa_onnx's Silero detector; speech is scripted per block."""
-    script = []
-    instances = 0
-
-    def __init__(self, config, buffer_size_in_seconds):
-        type(self).instances += 1
-        self.speech = False
-
-    def accept_waveform(self, _floats):
-        self.speech = type(self).script.pop(0) if type(self).script else False
-
-    def is_speech_detected(self):
-        return self.speech
-
-
-class _FakeMonitor:
-    """Scripted SileroBargeMonitor: speech_active() answers from a list."""
-    def __init__(self, answers):
-        self.answers = list(answers)
-
-    def speech_active(self, _pcm, _rate):
-        return self.answers.pop(0)
-
-
-class SyntheticPrewarmAndEchoSafeBarge(unittest.TestCase):
+class SyntheticPrewarm(unittest.TestCase):
     def test_prewarm_skips_unavailable_engine_and_retries_after_a_failed_load(self):
         provider = MagicMock(is_available=MagicMock(return_value=True))
         provider.warm.side_effect = [RuntimeError('model load failed'), None]
@@ -146,83 +106,70 @@ class SyntheticPrewarmAndEchoSafeBarge(unittest.TestCase):
         register = source[source.index('def register(ctx):'):source.index('def _register_pocket_tts')]
         self.assertNotIn('_prewarm', register, 'registration runs in every plugin-discovering process')
 
-    def test_silero_prepare_loads_once_per_rate_and_confirms_speech_per_block(self):
-        import numpy as np
-        vad = types.SimpleNamespace(VadModelConfig=MagicMock(return_value=MagicMock()),
-                                    VoiceActivityDetector=_ScriptedVad)
-        _ScriptedVad.instances, _ScriptedVad.script = 0, [False, True, True, False]
-        with tempfile.TemporaryDirectory(prefix='avatar-silero-') as root, \
-                patch.dict(sys.modules, {'sherpa_onnx': vad}), patch.dict(os.environ, ASSISTANT_SPEECH_MODELS_ROOT=root):
-            monitor = stt.SileroBargeMonitor()
-            monitor.prepare(16000)
-            monitor.prepare(16000)
-            self.assertEqual(_ScriptedVad.instances, 1, 'prepare must not reload the same detector')
-            block = np.zeros(1600, dtype=np.int16)
-            self.assertEqual([monitor.speech_active(block, 16000) for _ in range(4)], [False, True, True, False])
-            self.assertFalse(monitor.speaking)
 
-    def test_echo_safe_barge_needs_declared_echo_cancellation_and_sustained_speech(self):
-        import numpy as np
-        block = np.zeros(1600, dtype=np.int16)
-        state = dict(_capture='capture', _echo_cancelled=True, _remote=True, _remote_playing=True, _muted=False,
-                     _barge_speech_samples=0)
-        with patch.multiple(adapter, **state), patch.object(adapter, '_barge_in') as barge_in:
-            # Three blocks (0.3 s) of speech followed by silence is a backchannel, not an interruption.
-            with patch.object(adapter, '_barge_monitor', _FakeMonitor([True, True, True, False, True, True, True, False])):
-                for _ in range(8):
-                    adapter._echo_safe_barge('capture', 'gateway', 'voice', 16000, block)
-            barge_in.assert_not_called()
-            # Four blocks (0.4 s) of continuous speech interrupts exactly once.
-            with patch.object(adapter, '_barge_monitor', _FakeMonitor([True, True, True, True, True])):
-                for _ in range(5):
-                    adapter._echo_safe_barge('capture', 'gateway', 'voice', 16000, block)
-            barge_in.assert_called_once_with('capture', 'gateway', 'voice')
-
-    def test_echo_safe_barge_gate_lets_mute_hangup_and_undeclared_echo_win(self):
-        monitor = _FakeMonitor([])
-        open_state = dict(_capture='capture', _echo_cancelled=True, _remote=True, _remote_playing=True, _muted=False)
-        with patch.multiple(adapter, **open_state), patch.object(adapter, '_barge_monitor', monitor):
-            self.assertTrue(adapter._echo_safe_barge_active('capture'))
-            for override in (dict(_muted=True), dict(_echo_cancelled=False), dict(_remote_playing=False),
-                             dict(_remote=False), dict(_capture=None)):
-                with patch.multiple(adapter, **override):
-                    self.assertFalse(adapter._echo_safe_barge_active('capture'), override)
-            self.assertFalse(adapter._echo_safe_barge_active('another-call'), 'a stale call must not interrupt')
-        with patch.multiple(adapter, **open_state), patch.object(adapter, '_barge_monitor', None):
-            self.assertFalse(adapter._echo_safe_barge_active('capture'))
-
-    def test_echo_cancellation_flag_must_be_a_boolean_before_any_capture_starts(self):
-        with self.assertRaisesRegex(ValueError, 'Invalid native voice operation'):
-            adapter.control(dict(action='start', session_id=str(uuid.uuid4()), source='remote', echo_cancelled='yes'))
+def frames(seconds, loud):
+    return b'\x00\x00' * int(seconds * 16000) if not loud else struct.pack('<hh', loud, -loud) * int(seconds * 8000)
 
 
-@unittest.skipUnless(SOURCE, 'Set ASSISTANT_TEST_HERMES_SOURCE for Hermes-backed synthetic voice tests')
-class HermesContinuousVoiceSynthetic(unittest.TestCase):
-    def test_continuous_multi_turn_fixture_submits_separate_transcripts(self):
-        sys.path.insert(0, SOURCE)
-        import hermes_bootstrap  # noqa: F401
-        from hermes_cli.config import save_config
-        from hermes_constants import set_hermes_home_override, reset_hermes_home_override
-        temp = tempfile.TemporaryDirectory(prefix='avatar-voice-gateway-')
-        self.addCleanup(temp.cleanup)
-        home = Path(temp.name)
-        token = set_hermes_home_override(home)
-        self.addCleanup(reset_hermes_home_override, token)
-        save_config({'tts': {'provider': 'pocket'}}, merge_existing=True)
-        provider = types.SimpleNamespace(
-            warm=lambda: None,
-            is_available=lambda: True,
-            transcribe=MagicMock(side_effect=[
-                dict(success=True, transcript='first question', provider=adapter.PROVIDER),
-                dict(success=True, transcript='follow-up question', provider=adapter.PROVIDER),
-            ]),
-        )
-        with patch.object(adapter, '_provider', provider), patch.object(adapter, 'qualified', return_value=True):
-            wav = home / 'speech.wav'
-            write_wav(wav, 16_000, pcm_sine(16_000, 0.2, 9000))
-            first = provider.transcribe(str(wav))
-            second = provider.transcribe(str(wav))
-        self.assertEqual([first['transcript'], second['transcript']], ['first question', 'follow-up question'])
+class LiveUtterance(unittest.TestCase):
+    """The rolling transcript, with a decoder that reports how much audio it read."""
+
+    def setUp(self):
+        self.reads, self.pauses, self.starts = [], [], []
+        def read(samples):
+            self.reads.append(round(len(samples) / 16000, 2))
+            return f'text {len(self.reads)}'
+        self.live = stt.LiveUtterance(read, on_speech=lambda: self.starts.append(1), on_pause=self.pauses.append)
+
+    def push(self, *spans):
+        for seconds, loud in spans:
+            data = frames(seconds, loud)
+            for start in range(0, len(data), 3200):
+                self.live.push(data[start:start + 3200])
+
+    def test_final_text_is_ready_at_the_pause_and_finishing_reads_nothing_more(self):
+        self.push((1, 0), (.6, 3000), (.9, 0))
+        self.assertEqual((self.reads, self.pauses, self.starts), ([1.3], ['text 1'], [1]))
+        self.assertEqual(self.live.finish(), 'text 1')
+        self.assertEqual(len(self.reads), 1)
+
+    def test_speech_after_the_pause_is_read_again_and_quiet_words_are_not_lost(self):
+        self.push((.6, 3000), (.4, 0), (.6, 3000), (.3, 0))
+        self.assertEqual(self.pauses, ['text 1', 'text 3'])
+        self.push((.3, 150))  # Below Hermes' speech level, but not silence.
+        self.assertEqual(self.live.finish(), 'text 4')
+
+    def test_a_click_is_not_speech_and_silence_is_never_read(self):
+        self.push((2, 0), (.1, 9000), (3, 0))
+        self.assertEqual((self.reads, self.starts, self.live.finish() if not self.live._first else ''), ([], [], ''))
+
+    def test_long_speech_is_closed_at_a_pause_so_each_reading_stays_short(self):
+        self.push((13, 3000), (.8, 0), (1, 3000), (.3, 0))
+        self.assertLess(self.reads[-1], 3)
+        self.assertEqual(self.live.finish(), ' '.join([self.pauses[0], f'text {len(self.reads)}']))
+
+
+class FloorDecisions(unittest.TestCase):
+    """What counts as an interruption, without any audio."""
+
+    def test_words_decide(self):
+        floor = adapter._sibling('hermes_voice_duplex')
+        for text, spoken, expected in (
+                ('Mm hmm.', ['It has a garden.'], 'play'), ('mm-hmm', ['It has a garden.'], 'play'),
+                ('I see.', ['It has a garden.'], 'play'), ('Yeah, okay.', ['It has a garden.'], 'play'),
+                ('Yeah.', ['Shall I book it?'], 'stop'), ('It.', ['It has a garden.'], 'stop'),
+                ('Yeah but wait', ['It has a garden.'], 'stop'), ('No.', ['It has a garden.'], 'stop'),
+                ('', ['It has a garden.'], 'play'), (None, [], 'stop')):
+            self.assertEqual(floor.judge(text, spoken, 16000), expected, text)
+        self.assertEqual(floor.judge(None, [], 4000), 'play', 'a short unreadable noise is not an interruption')
+
+    def test_our_own_words_are_echo_and_other_words_are_not(self):
+        echo = adapter._sibling('hermes_voice_duplex').is_echo
+        reply = 'The first option is a small hotel near the harbor. It has a garden, a library, and breakfast.'
+        for text in ('is a small hotel near the harbour', 'has a garden a library and', 'arden, a library, and breakf'):
+            self.assertTrue(echo(text, reply), text)
+        for text in ('tell me about the second one', 'is there a pool', 'garden', 'hold on', ''):
+            self.assertFalse(echo(text, reply), text)
 
 
 if __name__ == '__main__':

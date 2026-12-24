@@ -44,6 +44,8 @@ import { applyProfilePreferences, createNativeProfileOps, type ProfileOps } from
 import { queueProfileWrite } from "./settings/profileWriteQueue.js";
 import { NativeVoiceControls } from "./components/NativeVoiceControls.js";
 import { createNativeVoiceSession } from "./nativeVoiceSession.js";
+import { createDesktopCallSpeech } from "./desktopCallSpeech.js";
+import callPcmWorklet from "../../../packages/core/src/speech/callPcmWorklet.js?url&no-inline";
 import { subscribeVoiceLevel } from "./voiceLevel.js";
 import { LocalVoiceSettings } from "./components/LocalVoiceSettings.js";
 import { OverlaySettings } from "./components/OverlaySettings.js";
@@ -86,6 +88,7 @@ import {
   type PairedDeviceRecord,
   type ConversationWireMessage,
   KITTEN_TTS_MODEL,
+  BrowserCallAudio,
   LocalTtsEngine,
   ResponseSpeech,
   type KittenVoice,
@@ -115,6 +118,7 @@ import {
   transcriptMessages,
   visibleConversationMessages,
   withLiveReplies,
+  type CallFloor,
 } from "@assistant/core/conversation";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -395,8 +399,25 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
       return controller.sendPrompt(text, conversationId);
     },
     stopPresentationSpeech: () => stopSpeaking(),
+    createMicrophone: () => new BrowserCallAudio(callPcmWorklet),
+    onFloor: floor => callSpeech.follow(floor),
+  }));
+  const [callSpeech] = useState(() => createDesktopCallSpeech({
+    stream: streamHostCallSpeech,
+    render: renderHostMessageSpeech,
+    playback: (enabled, detail) => { void nativeVoice.setPlaying(enabled, detail); },
+    settings: () => ({ model: ttsSettingsRef.current.model === "pocket" ? "pocket" : "omnivoice", speed: ttsSettingsRef.current.speed }),
+    onError: error => setTtsState({ phase: "error", message: error instanceof Error ? error.message : String(error) }),
   }));
   const nativeVoiceState = useSyncExternalStore(nativeVoice.subscribe, nativeVoice.getSnapshot);
+  // A paired device plays its own call; only a call made here speaks here.
+  const localCall = nativeVoiceState.active && !nativeVoiceState.remote;
+  useEffect(() => {
+    if (!localCall) return;
+    callSpeech.begin();
+    return () => callSpeech.end();
+  }, [localCall, callSpeech]);
+  useEffect(() => { if (localCall && nativeVoiceState.speaker === false) callSpeech.silence(); }, [localCall, nativeVoiceState.speaker, callSpeech]);
 
   const wakeProfileRef = useRef<string | null>(null);
   const restoredWakeProfileRef = useRef<string | null>(null);
@@ -985,8 +1006,8 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   // Browser speech drives the desktop avatar's lip sync; native playback emits its own cues.
   useEffect(() => {
     const engine = ttsEngineRef.current;
-    engine.onSpeech = cue => { void emitTo("avatar", "assistant-avatar-speech", cue).catch(() => undefined); };
-    return () => { engine.onSpeech = undefined; };
+    engine.onSpeech = callSpeech.onSpeech = cue => { void emitTo("avatar", "assistant-avatar-speech", cue).catch(() => undefined); };
+    return () => { engine.onSpeech = callSpeech.onSpeech = undefined; };
   }, []);
   const speechPreferencesReadyRef = useRef(false);
   const responseSpeechRef = useRef(new ResponseSpeech(
@@ -2101,17 +2122,19 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
             ensureMessageSpeechVoice: (model, install) => ensureHostVoice(model, install),
             controlVoiceCall: async request => {
               const current = nativeVoice.getSnapshot();
+              let floor: CallFloor | undefined;
               if (request.action === "start") {
                 const main = await desktopWorkspaceControllerRef.current?.ensureAssistantConversation({ select: false });
                 if (main?.conversationId !== request.conversationId) throw new VoiceCallFailure("conversation");
                 if (current.active && current.sessionId !== request.callId) throw new VoiceCallFailure("busy");
-                await nativeVoice.start(request.model, { sessionId: request.callId, source: "remote" });
+                await nativeVoice.start(request.model, { sessionId: request.callId });
               } else {
                 if (current.sessionId !== request.callId || !current.active) return { active: false, pending: false, status: "Call ended" };
                 if (request.action === "stop") await nativeVoice.stop();
                 else if (request.action === "mute") await nativeVoice.setMuted(request.enabled);
-                else await controlHermesGateway("voice.session", { action: request.action, session_id: request.callId,
-                  ...(request.action === "audio" ? { sequence: request.sequence, pcm: request.pcm } : { enabled: request.enabled }) });
+                else floor = (await controlHermesGateway("voice.session", { action: request.action, session_id: request.callId,
+                  ...(request.action === "audio" ? { sequence: request.sequence, pcm: request.pcm }
+                    : { enabled: request.enabled, ...(request.text ? { text: request.text } : {}), ...(request.heard ? { heard: request.heard } : {}) }) }) as { floor?: CallFloor }).floor;
               }
               const state = nativeVoice.getSnapshot();
               if (state.error) throw voiceCallFailureFromNative(state.error);
@@ -2120,6 +2143,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                 ...(state.muted !== undefined ? { muted: state.muted } : {}),
                 ...(state.speaker !== undefined ? { speaker: state.speaker } : {}),
                 ...(state.startedAt !== undefined ? { startedAt: state.startedAt } : {}),
+                ...(floor ? { floor } : {}),
               };
             },
             accountId: authSession?.principalId,
@@ -2218,6 +2242,8 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
         const messages = Object.values(snapshot.projections).flatMap(projection => projection.messages);
         responseSpeechRef.current.observe(messages, speechPreferencesReadyRef.current && ttsSettingsRef.current.autoRead && !nativeVoice.getSnapshot().active,
           Object.values(snapshot.projections).flatMap(projection => projection.streaming));
+        const call = nativeVoice.getSnapshot();
+        if (call.active && !call.remote && call.conversationId) callSpeech.observe(snapshot.projections[call.conversationId], call.speaker !== false);
         setDesktopWorkspace(snapshot);
       });
       setDesktopWorkspace(controller.getSnapshot());
@@ -3237,7 +3263,15 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
       // Levels go straight to the call meter; they change no voice state.
       if (!active || event.type === "voice.level") return;
       if (event.type === "voice.barge_in") {
-        stopSpeaking();
+        // The speaker is told with its own audio reply, once it knows what was heard.
+        // Here only the rest of that reply is cancelled. The call goes on.
+        const call = nativeVoice.getSnapshot();
+        const controller = desktopWorkspaceControllerRef.current;
+        if (event.sessionId !== call.sessionId || !call.conversationId || !controller) return;
+        const run = findCancellableConversationRun(controller.getSnapshot().projections[call.conversationId]?.runs ?? []);
+        if (run?.state === "running" || run?.state === "queued") void controller.cancelRun(call.conversationId, run.runId).catch(error => {
+          setDesktopWorkspaceNotice(workspaceMutationNotice(error, "cancel"));
+        });
         return;
       }
       voiceProjection.applyGatewayEvent(event, nativeVoice.getSnapshot().sessionId ?? voiceCaptureRef.current?.sessionId);
@@ -4442,8 +4476,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
       "view.open": {
         describe: "Show a page. args: {\"view\": \"chat\"|\"devices\"|\"account\"|\"settings\", \"section\"?: settings section id}",
         run: args => {
-          const { view, section } = (args ?? {}) as { view?: DesktopNavigationView; section?: string };
+          const { view, section: requested } = (args ?? {}) as { view?: DesktopNavigationView; section?: string };
           if (!view || !["chat", "devices", "account", "settings"].includes(view)) throw new Error("view must be chat, devices, account or settings.");
+          const section = requested ?? (view === "devices" || view === "account" ? view : undefined);
           if (section) setSettingsSection(current => ({ id: section, revision: (current?.revision ?? 0) + 1 }));
           setPrimaryView(view);
           return { view, section: section ?? null };

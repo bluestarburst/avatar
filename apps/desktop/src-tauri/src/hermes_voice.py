@@ -1,10 +1,14 @@
-"""Qualified Avatar controls for Hermes' continuous recorder and speaker.
+"""Qualified Avatar controls for Hermes' continuous recorder.
 
-No capture, VAD, sentence queue, playback worker or agent loop lives here.
-Transcripts enter the existing product conversation delivery path. Hermes owns
-rearming, silence limits, stop phrases, transcription and streaming speech.
+Every call, on this computer or a phone, sends echo-cancelled microphone audio
+here and plays the reply itself. Hermes owns endpointing, rearming, silence
+limits, stop phrases and transcription dispatch. hermes_voice_duplex.py decides
+who has the floor while a reply plays. Transcripts enter the existing product
+conversation delivery path; no capture, playback or agent loop lives here.
 """
 import base64
+import collections
+import concurrent.futures
 import contextlib
 import importlib
 import importlib.util
@@ -27,21 +31,18 @@ DISPLAY_NAME = 'Local Parakeet Ultra (sherpa-onnx)'
 _lock = threading.RLock()
 _capture = None
 _provider = None
-_barge_monitor = None
+_floor = None
+_floor_speech = None
+_waiting = []
 _stt = None
 _muted = False
 _speaker = True
-_remote = False
 _remote_playing = False
 _audio_sequence = 0
 _last_audio = 0.0
-_echo_cancelled = False
-_barge_speech_samples = 0
+_spoken = collections.deque(maxlen=3)
 _retired_captures = {}
 _retired_lock = threading.Lock()
-# Remote speech must persist this long before it interrupts playback, so a
-# backchannel ("mm-hmm") does not cut off a reply.
-BARGE_CONFIRM_SECONDS = 0.4
 
 
 def qualified():
@@ -52,24 +53,49 @@ def qualified():
         return False
 
 
+def _sibling(name):
+    path = Path(__file__).with_name(name + '.py')
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None or not path.is_file():
+        raise RuntimeError('Voice speech support is missing from this host build.')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _voice_stt():
     global _stt
     if _stt is None:
-        path = Path(__file__).with_name('hermes_voice_stt.py')
-        spec = importlib.util.spec_from_file_location('hermes_voice_stt', path)
-        if spec is None or spec.loader is None:
-            raise RuntimeError('Voice speech support is missing from this host build.')
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        _stt = module
+        _stt = _sibling('hermes_voice_stt')
     return _stt
 
 
 def register(ctx):
     """Hermes STT provider backed by Parakeet Ultra INT8 and host-managed Silero VAD."""
     global _provider
-    from agent.transcription_provider import TranscriptionProvider
+    from agent.transcription_provider import TranscriptionProvider, TranscriptionStreamSession
     stt = _voice_stt()
+
+    class LiveSession(TranscriptionStreamSession):
+        """Hermes' public live-transcription session over the same local model."""
+
+        def __init__(self, engine):
+            self.utterance = stt.LiveUtterance(
+                engine.transcribe_samples,
+                on_speech=lambda: _tell_turn('warm'), on_pause=lambda text: _tell_turn('draft', text=text))
+
+        def push_audio(self, chunk):
+            self.utterance.push(chunk)
+
+        def partial_transcript(self):
+            return self.utterance.text
+
+        def finalize(self):
+            try:
+                return dict(success=True, transcript=self.utterance.finish(), provider=PROVIDER)
+            except Exception:
+                logging.getLogger(__name__).warning('Live Parakeet transcription failed', exc_info=True)
+                return dict(success=False, transcript='', provider=PROVIDER, error='Live transcription failed.')
 
     class ParakeetUltra(TranscriptionProvider):
         name = PROVIDER
@@ -83,6 +109,13 @@ def register(ctx):
 
         def warm(self):
             self.engine.warm()
+
+        @property
+        def streaming_capable(self):
+            return self.is_available()
+
+        def open_stream_session(self, *, language=None, prompt=None):
+            return LiveSession(self.engine)
 
         def transcribe(self, file_path, *, model=None, language=None, **extra):
             try:
@@ -268,24 +301,81 @@ def _prewarm(provider):
         return False
 
 
-def _echo_safe_barge_active(capture):
-    """Whether remote speech may interrupt playback on this capture.
+def _tell_turn(kind, **fields):
+    """Send the caller's progress to the conversation profile's turn plugin.
 
-    Only a client that declared echo cancellation gets this. Mute, hang-up and
-    any other owner of the capture always win.
+    The model turn runs in Hermes' gateway process, not this one. This is only a
+    head start: a missing or closed listener changes nothing about the call.
     """
-    return (_capture == capture and _echo_cancelled and _remote and _remote_playing
-            and not _muted and _barge_monitor is not None)
+    if _capture is None:
+        return
+    message = json.dumps(dict(fields, kind=kind)).encode('utf-8')
+
+    def send():
+        try:
+            from multiprocessing.connection import Client
+            from hermes_constants import get_process_hermes_home
+            home = Path(get_process_hermes_home()).resolve()
+            if home.parent.name != 'profiles':
+                home = home / 'profiles' / 'assistant-companion'
+            door = json.loads((home / 'runtime' / 'assistant-voice-turn.json').read_text(encoding='utf-8'))
+            with Client(door['address'], authkey=bytes.fromhex(door['key'])) as turn:
+                turn.send_bytes(message)
+        except Exception as error:
+            logging.getLogger(__name__).debug('voice turn head start not delivered: %s', type(error).__name__)
+    _turn_mail.submit(send)
 
 
-def _echo_safe_barge(capture, gateway, voice, rate, flat):
-    """Interrupt remote playback only after sustained speech, never on a blip."""
-    global _barge_speech_samples
-    speaking = _barge_monitor.speech_active(flat, rate)
-    _barge_speech_samples = _barge_speech_samples + len(flat) if speaking else 0
-    if _barge_speech_samples >= rate * BARGE_CONFIRM_SECONDS:
-        _barge_speech_samples = 0
-        _barge_in(capture, gateway, voice)
+_turn_mail = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix='avatar-voice-turn')
+
+
+def _new_floor():
+    """Floor control for one call: Silero for speech, Parakeet for the words."""
+    import numpy as np
+    engine = _provider.engine
+
+    def transcribe(samples):
+        try:
+            return engine.transcribe_samples(samples.astype('float32') / 32768.0)
+        except Exception:
+            logging.getLogger(__name__).warning('Interruption check could not read the words', exc_info=True)
+            return None
+
+    def run(work, done):
+        threading.Thread(target=lambda: done(work()), name='avatar-voice-floor', daemon=True).start()
+
+    return _sibling('hermes_voice_duplex').Floor(
+        np, _voice_stt().SileroSpeech(), transcribe, lambda: list(_spoken), run)
+
+
+def _hear(capture, gateway, rec, samples):
+    """Pass one microphone block through floor control into Hermes' recorder."""
+    import numpy as np
+    if _muted:
+        blocks, adopted = [np.zeros_like(samples)], False
+    else:
+        before = _floor.floor
+        blocks, adopted = _floor.feed(samples)
+        if _floor.floor == 'stop' and before != 'stop':
+            _barge_in(capture, gateway)
+    # Hermes is briefly deaf while it rearms between turns. Keep those blocks,
+    # so the first words of the next sentence are not lost.
+    _waiting.extend((block, adopted) for block in blocks)
+    if not rec.is_recording:
+        while sum(len(block) for block, held in _waiting if not held) > 2 * 16000:
+            _waiting.pop(next(i for i, (_block, held) in enumerate(_waiting) if not held))
+        return
+    pending, _waiting[:] = list(_waiting), []
+    for block, _held in pending:
+        rec._on_audio_block(np, block.reshape(-1, 1))
+    spoke = _floor.quiet < sum(len(block) for block, _held in pending) and _floor.run_length >= 0.3 * 16000
+    if any(held for _block, held in pending) or len(pending) > 1 and spoke:
+        # These arrived at once, so Hermes' clock saw no speech length. It was
+        # already confirmed here; restore that and the silence since the last word.
+        now = time.monotonic()
+        with rec._lock:
+            rec._has_spoken = True
+            rec._silence_start = now - _floor.quiet / 16000 if not _floor.talking else 0.0
 
 
 def discord_control(body):
@@ -329,70 +419,11 @@ def discord_control(body):
         if issues:
             raise ValueError(' '.join(issues))
         _provider.warm()
-        save_config({'stt': {'enabled': True, 'provider': PROVIDER, 'streaming': False}}, merge_existing=True)
+        save_config({'stt': {'enabled': True, 'provider': PROVIDER}}, merge_existing=True)
         config = load_config()
     prepared = not issues and (config.get('stt') or {}).get('provider') == PROVIDER and (config.get('stt') or {}).get('enabled') is True and stt.models_ready()
     return dict(prepared=prepared, provider=engine if engine in {'omnivoice', 'pocket'} else None,
                 stt=DISPLAY_NAME, issues=issues)
-
-
-def _install_speaker_guard():
-    """Bridge the native gateway speaker's completion to its continuous recorder.
-
-    The pinned gateway gives the speaker a separate done event; the recorder
-    waits on hermes_cli.voice._tts_playing. Use that native feedback guard while
-    our continuous capture owns the microphone. Keep the gateway's own event
-    as well, so its full-duplex listener retains correct pending-audio evidence.
-    """
-    from speech.synthesis import speaker as tts_tool_speaker
-    from tui_gateway import server
-    if not getattr(server._arm_full_duplex_listener, '_avatar_call', False):
-        native_arm = server._arm_full_duplex_listener
-        def arm():
-            # The continuous recorder owns this chained call's microphone.
-            # A second native full-duplex listener would bypass mute and compete
-            # with it for CoreAudio. Other Hermes surfaces keep native behavior.
-            if _capture is None:
-                return native_arm()
-        arm._avatar_call = True
-        server._arm_full_duplex_listener = arm
-    if not getattr(server._voice_tts_enabled, '_avatar_voice_profile', False):
-        native_enabled = server._voice_tts_enabled
-        def enabled():
-            from hermes_cli import voice
-            if _capture is not None and voice.is_continuous_active():
-                from hermes_constants import get_hermes_home, get_process_hermes_home
-                main = Path(get_process_hermes_home()).resolve() / 'profiles/assistant-companion'
-                if Path(get_hermes_home()).resolve() != main:
-                    return False  # Worker turns must not speak or cut the companion's audio.
-            return native_enabled()
-        enabled._avatar_voice_profile = True
-        server._voice_tts_enabled = enabled
-    if getattr(tts_tool_speaker.stream_tts_to_speaker, '_avatar_voice_guard', False):
-        return
-    native = tts_tool_speaker.stream_tts_to_speaker
-
-    def speak(text_queue, stop_event, done, *args, **kwargs):
-        from hermes_cli import voice
-        if _capture is None:
-            return native(text_queue, stop_event, done, *args, **kwargs)
-        capture = _capture
-        class CaptureDone:
-            def clear(self):
-                if _capture == capture and not stop_event.is_set():
-                    voice._tts_playing.clear()
-            def set(self):
-                if _capture == capture and not stop_event.is_set():
-                    voice._tts_playing.set()
-        try:
-            # A cancelled pipeline can finish after the next turn starts. Its
-            # completion must never rearm capture over the new spoken reply.
-            return native(text_queue, stop_event, CaptureDone(), *args, **kwargs)
-        finally:
-            done.set()
-
-    speak._avatar_voice_guard = True
-    tts_tool_speaker.stream_tts_to_speaker = speak
 
 
 def _install_voice_events():
@@ -412,23 +443,21 @@ def _install_voice_events():
     server._voice_emit = emit
 
 
-def _barge_in(capture, gateway, voice):
-    gateway._end_voice_chat(stop_loop=False, stop_tts=True)
-    voice._tts_playing.set()
+def _barge_in(capture, gateway):
+    """The caller took the floor. The client is told with its audio reply; the
+    desktop cancels the reply still being written. The call itself goes on."""
     if _capture == capture:
         gateway._broadcast_global_event('assistant.voice',
                                         dict(sessionId=capture, type='voice.barge_in', payload={}))
 
 
 def control(body):
-    global _capture, _muted, _speaker, _remote, _remote_playing, _audio_sequence, _last_audio, _barge_monitor
-    global _echo_cancelled, _barge_speech_samples
+    global _capture, _muted, _speaker, _remote_playing, _audio_sequence, _last_audio, _floor
     if (not isinstance(body, dict)
-            or set(body) - {'action', 'session_id', 'enabled', 'source', 'sequence', 'pcm', 'echo_cancelled'}
+            or set(body) - {'action', 'session_id', 'enabled', 'sequence', 'pcm', 'heard', 'text'}
             or body.get('action') not in {'status', 'start', 'stop', 'mute', 'speaker', 'audio', 'playback'}
             or (body.get('action') in {'mute', 'speaker', 'playback'} and type(body.get('enabled')) is not bool)
-            or type(body.get('echo_cancelled', False)) is not bool
-            or body.get('source', 'microphone') not in {'microphone', 'remote'}):
+            or any(not isinstance(body.get(key, ''), str) or len(body.get(key, '')) > 8000 for key in ('heard', 'text'))):
         raise ValueError('Invalid native voice operation')
     if body['action'] != 'audio' and not qualified():
         raise ValueError('This Hermes version is not qualified for Avatar continuous voice')
@@ -452,14 +481,14 @@ def control(body):
         active = _capture is not None and voice.is_continuous_active() and gateway._voice_mode_enabled()
         if body['action'] == 'status':
             return dict(active=active, sessionId=_capture if active else None, stt=PROVIDER,
-                        muted=_muted, speaker=_speaker, source='remote' if _remote else 'microphone',
+                        muted=_muted, speaker=_speaker,
                         available=_provider is not None and _provider.is_available())
         capture = body.get('session_id')
         if not isinstance(capture, str) or str(uuid.UUID(capture)) != capture:
             raise ValueError('Invalid voice capture identity')
         if body['action'] == 'audio':
-            if not active or not _remote or _capture != capture:
-                raise ValueError('This call no longer owns the remote microphone')
+            if not active or _capture != capture:
+                raise ValueError('This call no longer owns the microphone')
             sequence, pcm = body.get('sequence'), body.get('pcm')
             if type(sequence) is not int or sequence != _audio_sequence or not isinstance(pcm, str) or len(pcm) > 22000:
                 raise ValueError('Invalid or out-of-order call audio')
@@ -473,20 +502,31 @@ def control(body):
             _last_audio = time.monotonic()
             import numpy as np
             rec = voice._continuous_recorder
-            if rec is not None and rec.is_recording:
-                rec._on_audio_block(np, np.frombuffer(data, dtype='<i2').reshape(-1, 1))
-            return dict(active=True, sessionId=capture, muted=_muted, speaker=_speaker)
+            if rec is not None:
+                samples = np.frombuffer(data, dtype='<i2')
+                for start in range(0, len(samples), 1600):
+                    _hear(capture, gateway, rec, samples[start:start + 1600])
+            return dict(active=True, sessionId=capture, muted=_muted, speaker=_speaker, floor=_floor.floor)
         if body['action'] == 'playback':
-            if not active or not _remote or _capture != capture:
-                raise ValueError('This call no longer owns remote playback')
+            if not active or _capture != capture:
+                raise ValueError('This call no longer owns playback')
             _remote_playing = body['enabled']
-            return dict(active=True)
+            if _remote_playing and body.get('text'):
+                _spoken.append(body['text'])  # What our own echo would say.
+            before = _floor.floor
+            _floor.set_playing(_remote_playing)
+            if _floor.floor == 'stop' and before != 'stop':
+                _barge_in(capture, gateway)
+            if body.get('heard'):
+                _tell_turn('heard', text=body['heard'])
+            return dict(active=True, floor=_floor.floor)
         if body['action'] in {'mute', 'speaker'}:
             if not active or _capture != capture:
                 raise ValueError('This call no longer owns the microphone')
             if body['action'] == 'mute':
                 _muted = body['enabled']
-                _barge_speech_samples = 0  # Pre-mute speech must not count toward an interruption.
+                _floor.reset()  # Pre-mute speech must not count toward an interruption.
+                _waiting.clear()
                 rec = voice._continuous_recorder
                 if rec is not None:
                     # Discard the partial utterance; unmute must never submit
@@ -496,11 +536,13 @@ def control(body):
                         rec._reset_detection_state()
                         rec._start_time = time.monotonic()
                         rec._peak_rms = 0
+                    # The live transcript also holds those words: start a new one.
+                    live = rec._detach_live()
+                    if live is not None:
+                        live.cancel()
+                        rec._open_live_session(16000)
             else:
                 _speaker = body['enabled']
-                gateway._set_voice_tts(_speaker and not _remote)
-                if not _speaker:
-                    voice._tts_playing.set()
             return dict(active=True, sessionId=capture, muted=_muted, speaker=_speaker)
         if body['action'] == 'stop':
             if _capture != capture:
@@ -508,7 +550,6 @@ def control(body):
                     return dict(active=False)
                 raise ValueError('Another voice capture owns the microphone')
             gateway._end_voice_chat(stop_loop=True, stop_tts=True)
-            voice._tts_playing.set()
             if _capture == capture:
                 gateway._vr_on_status('idle')
             _release_capture(capture)
@@ -527,46 +568,53 @@ def control(body):
         from speech.wake_word.listener import is_listening
         if is_listening():
             raise ValueError('Pause wake-word listening before starting continuous voice.')
-        save_config({'stt': {'enabled': True, 'provider': PROVIDER, 'streaming': False},
+        save_config({'stt': {'enabled': True, 'provider': PROVIDER, 'streaming': True},
                      'voice': {'beep_enabled': False}}, merge_existing=True)
         _provider.warm()
-        stt = _voice_stt()
-        _barge_monitor = stt.SileroBargeMonitor()
+        _floor = _new_floor()
+        _waiting.clear()
+        _spoken.clear()
         if capture in _retired_captures:
             raise ValueError('This voice start was cancelled')
-        _install_speaker_guard()
         _install_voice_events()
         with gateway._voice_sid_lock:
             gateway._voice_event_sid = capture
         _capture = capture
         _muted, _speaker = False, True
-        _remote = body.get('source') == 'remote'
-        # Only a remote client can declare echo cancellation for its own speaker.
-        _echo_cancelled = _remote and body.get('echo_cancelled', False)
-        _barge_speech_samples = 0
         _remote_playing, _audio_sequence, _last_audio = False, 0, time.monotonic()
         os.environ['HERMES_VOICE'] = '1'
-        gateway._set_voice_tts(not _remote)
+        gateway._set_voice_tts(False)  # The client plays every reply; see hermes_voice_duplex.
         voice.set_voice_busy_probe(lambda: _muted or _remote_playing or gateway._any_session_running())
-        if _remote:
-            from speech.voice.mode import AudioRecorder
-            class RemoteRecorder(AudioRecorder):
-                def _ensure_stream(self):
-                    # Only the input mechanism changes. Native Hermes retains
-                    # VAD, utterance limits, STT, stop phrases and rearming.
-                    self._sample_rate = 16000
-            voice._continuous_recorder = RemoteRecorder()
+        from speech.voice.mode import AudioRecorder
+
+        class CallRecorder(AudioRecorder):
+            """Hermes' recorder fed by the call. Only the input mechanism changes."""
+
+            def start(self, *args, **kwargs):
+                # A silence/transcription callback may finish after hang-up.
+                # Fence native rearming with the same capture owner as Stop.
+                with _lock:
+                    if _capture == capture and gateway._voice_mode_enabled():
+                        return super().start(*args, **kwargs)
+
+            def _ensure_stream(self):
+                self._sample_rate = 16000
+
+            def stop(self):
+                # Hermes already tracks sustained speech and tolerated dips.
+                # A brief noise peak or empty timeout must not reach STT.
+                if not self._has_spoken:
+                    self.cancel()
+                    return None
+                return super().stop()
+        voice._continuous_recorder = CallRecorder()
 
         def transcript(text):
-            if _capture != capture or _muted or not gateway._voice_mode_enabled():
-                return
-            if _speaker and not _remote:
-                voice._tts_playing.clear()  # Hold capture while product prompt delivery starts.
-            gateway._vr_transcript({'text': text})
+            if _capture == capture and not _muted and gateway._voice_mode_enabled():
+                gateway._vr_transcript({'text': text})
 
         def ended(**payload):
             gateway._end_voice_chat(stop_loop=False, stop_tts=True)
-            voice._tts_playing.set()
             gateway._vr_transcript(payload)
 
         def status(value):
@@ -578,7 +626,6 @@ def control(body):
                     return  # Hermes' no-speech timer is not a speech turn.
             if value == 'idle':
                 gateway._end_voice_chat(stop_loop=False, stop_tts=True)
-                voice._tts_playing.set()
             gateway._vr_on_status(value)
             if value == 'idle':
                 _release_capture(capture)
@@ -586,65 +633,6 @@ def control(body):
         cfg = gateway._voice_cfg_dict()
         number = gateway._voice_cfg_number
         try:
-            if voice._continuous_recorder is None:
-                voice._continuous_recorder = voice.create_audio_recorder()
-            rec = voice._continuous_recorder
-            if rec is not None and not getattr(rec, '_avatar_call', False):
-                native_start = rec.start
-                def rearm(*args, **kwargs):
-                    # A silence/transcription callback may finish after hang-up.
-                    # Fence native rearming with the same capture owner as Stop.
-                    with _lock:
-                        if _capture == capture and gateway._voice_mode_enabled():
-                            return native_start(*args, **kwargs)
-                rec.start = rearm
-                native_stop = rec.stop
-                def stop_recording():
-                    # Hermes already tracks sustained speech and tolerated dips.
-                    # A brief noise peak or empty timeout must not reach STT.
-                    if not getattr(rec, '_has_spoken', True):
-                        rec.cancel()
-                        return None
-                    return native_stop()
-                rec.stop = stop_recording
-                native_stream = rec._ensure_stream
-                def ensure_stream():
-                    # Hermes chooses the device's actual sample rate before
-                    # opening CoreAudio. Start its silence budget only after
-                    # that potentially slow acquisition has finished.
-                    native_stream()
-                    rec._start_time = time.monotonic()
-                    if _capture == capture and _barge_monitor is not None:
-                        try:
-                            # Load Silero now, so the first audio block is not delayed.
-                            _barge_monitor.prepare(rec._sample_rate)
-                        except Exception:
-                            logging.getLogger(__name__).warning('Silero barge-in preparation failed', exc_info=True)
-                rec._ensure_stream = ensure_stream
-                native_block = rec._on_audio_block
-                def block(np, audio):
-                    if _capture == capture and (_muted or _remote_playing or _remote and gateway._any_session_running()):
-                        if _echo_safe_barge_active(capture):
-                            # Speech only interrupts; it is never transcribed as
-                            # a turn, because the audio below is still silence.
-                            try:
-                                _echo_safe_barge(capture, gateway, voice, rec._sample_rate, audio.reshape(-1))
-                            except Exception:
-                                logging.getLogger(__name__).warning('Echo-safe barge-in check failed', exc_info=True)
-                        # Feed silence through Hermes, so its native timeouts
-                        # and stop behavior still run without retaining speech.
-                        audio = np.zeros_like(audio)
-                    elif (_capture == capture and _barge_monitor is not None and not _muted
-                          and not voice._tts_playing.is_set()):
-                        try:
-                            flat = audio.reshape(-1)
-                            if _barge_monitor.rising_edge(flat, rec._sample_rate):
-                                _barge_in(capture, gateway, voice)
-                        except Exception:
-                            logging.getLogger(__name__).warning('Silero barge-in check failed', exc_info=True)
-                    return native_block(np, audio)
-                rec._on_audio_block = block
-                rec._avatar_call = True
             if capture in _retired_captures:
                 raise ValueError('This voice start was cancelled')
             started = voice.start_continuous(
@@ -657,35 +645,33 @@ def control(body):
                 auto_restart=True)
             if not started:
                 raise ValueError('Hermes could not acquire the microphone')
-            if _remote:
-                def expire():
-                    # This is the microphone consent lease, not a peer retry
-                    # or connection owner. Lost clients cannot leave a call on.
-                    while _capture == capture:
-                        time.sleep(1)
-                        if _capture == capture and time.monotonic() - _last_audio > 15:
-                            control(dict(action='stop', session_id=capture))
-                            return
-                threading.Thread(target=expire, name='hermes-remote-mic-lease', daemon=True).start()
+
+            def expire():
+                # This is the microphone consent lease, not a peer retry
+                # or connection owner. Lost clients cannot leave a call on.
+                while _capture == capture:
+                    time.sleep(1)
+                    if _capture == capture and time.monotonic() - _last_audio > 15:
+                        control(dict(action='stop', session_id=capture))
+                        return
+            threading.Thread(target=expire, name='avatar-call-mic-lease', daemon=True).start()
         except Exception:
             gateway._end_voice_chat(stop_loop=True, stop_tts=True)
-            voice._tts_playing.set()
             _release_capture(capture)
             raise
         return dict(active=True, sessionId=capture, stt=PROVIDER, muted=False, speaker=True)
 
 
 def _release_capture(capture):
-    global _capture, _barge_monitor, _echo_cancelled, _barge_speech_samples
+    global _capture, _floor
     if _capture != capture:
         return
-    _echo_cancelled, _barge_speech_samples = False, 0
     from hermes_cli import voice
     rec = voice._continuous_recorder
     if rec is not None:
-        rec.shutdown()  # cancel() alone keeps Hermes' input stream open.
+        rec.shutdown()
         voice._continuous_recorder = None
-    _capture = None
-    if _barge_monitor is not None:
-        _barge_monitor.reset()
-        _barge_monitor = None
+    _tell_turn('end')
+    _capture = _floor = None
+    _waiting.clear()
+    _spoken.clear()
