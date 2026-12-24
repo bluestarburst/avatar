@@ -2025,10 +2025,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                 : { ...current, [conversationId]: { sourceConversationId, profileId } });
             },
             onCommitted: async () => {
-              await Promise.all([
-                workspaceHostProtocolRef.current?.publishCommitted(),
-                desktopWorkspaceControllerRef.current?.refresh(),
-              ]);
+              // Telling other devices must not hold the turn: one may be asleep.
+              void workspaceHostProtocolRef.current?.publishCommitted().catch(() => undefined);
+              await desktopWorkspaceControllerRef.current?.refresh();
             },
             onRunRoute: (run, route) => {
               setLiveRunRoutes(current => current[run.runId] === route ? current : { ...current, [run.runId]: route });

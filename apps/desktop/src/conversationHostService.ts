@@ -1082,7 +1082,7 @@ export class ConversationHostService {
         && await this.replicatedExecution?.agentShowsThinking?.(turn.profileId);
       const projection = await this.projectHarnessEvent(owned.run, turn.event, owned.sequence++, nextParts[0],
         showThinking ? owned.parts : undefined);
-      if (projection) await this.notifyStream(projection, owned.run);
+      if (projection) this.notifyStream(projection, owned.run);
     }
     if (turn.phase === "finished") {
       const text = turn.text || owned.text;
@@ -1298,7 +1298,7 @@ export class ConversationHostService {
     const parts: CanonicalConversationPart[] = [];
     this.liveReplies.set(run.assistantMessageId, { conversationId: run.conversationId, runId: run.runId, text: "", parts });
     try {
-      await this.notifyStream({
+      this.notifyStream({
         conversationId: run.conversationId,
         runId: run.runId,
         messageId: run.assistantMessageId,
@@ -1341,7 +1341,7 @@ export class ConversationHostService {
             const tool = parts.find((part) => part.kind === "tool" && part.toolCallId === event.toolCallId);
             if (image.success && tool?.kind === "tool") {
               tool.resultImages = [...(tool.resultImages ?? []).filter((previous) => previous.assetId !== image.data.assetId), image.data].slice(0, 16);
-              await this.notifyStream({ conversationId: run.conversationId, runId: run.runId,
+              this.notifyStream({ conversationId: run.conversationId, runId: run.runId,
                 messageId: run.assistantMessageId, streamSequence: streamSequence++, kind: "tool", part: tool }, run);
             }
             try {
@@ -1391,7 +1391,7 @@ export class ConversationHostService {
             turnMetrics = sanitizeReplyMetrics(event.metrics);
             observeTurn(run.conversationId.split(":task:")[0] || run.conversationId, event.metrics);
           }
-          if (projected) await this.notifyStream(projected, run);
+          if (projected) this.notifyStream(projected, run);
         }
       }
       finalText ||= accumulatedText;
@@ -1704,21 +1704,22 @@ export class ConversationHostService {
     }
   }
 
-  private async notifyStream(
+  private notifyStream(
     event: ConversationStreamProjection,
     run?: ConversationRunSummary,
-  ): Promise<void> {
+  ): void {
     if (event.kind === "text" && event.text) {
       const previous = this.liveReplies.get(event.messageId);
       this.liveReplies.set(event.messageId, { conversationId: event.conversationId, runId: event.runId,
         text: ((previous?.text ?? "") + event.text).slice(0, 20_000), parts: previous?.parts ?? [] });
       if (this.liveReplies.size > 128) this.liveReplies.delete(this.liveReplies.keys().next().value!);
     }
+    // Streaming is explicitly ephemeral. Durable final state and cursor
+    // synchronization remain authoritative when a subscriber disconnects, so
+    // the turn never waits for a piece to reach another device.
     try {
-      await this.onStream?.(event);
+      void this.onStream?.(event)?.catch(() => this.reportProjectionFailure(run));
     } catch {
-      // Streaming is explicitly ephemeral. Durable final state and cursor
-      // synchronization remain authoritative when a subscriber disconnects.
       this.reportProjectionFailure(run);
     }
   }
