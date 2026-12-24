@@ -7555,10 +7555,9 @@ fn create_scoped_dirs(paths: &HermesPaths) -> Result<(), String> {
     Ok(())
 }
 
+/// Puts the bundled ripgrep where Hermes looks for it, replacing the copy an
+/// earlier app version left there.
 fn install_bundled_rg(paths: &HermesPaths) -> Result<(), String> {
-    if paths.rg_path.exists() {
-        return Ok(());
-    }
     let Some(candidate) = paths
         .bundled_rg_candidates
         .iter()
@@ -7566,17 +7565,36 @@ fn install_bundled_rg(paths: &HermesPaths) -> Result<(), String> {
     else {
         return Ok(());
     };
-    fs::copy(candidate, &paths.rg_path).map_err(|error| error.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut permissions = fs::metadata(&paths.rg_path)
-            .map_err(|error| error.to_string())?
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&paths.rg_path, permissions).map_err(|error| error.to_string())?;
+    let installed = paths.rg_path.exists();
+    if installed && same_file_contents(candidate, &paths.rg_path) {
+        return Ok(());
+    }
+    // Rename into place: overwriting a signed executable breaks it on macOS.
+    let staged = paths
+        .rg_path
+        .with_file_name(format!(".rg-{}", uuid::Uuid::new_v4()));
+    let result = fs::copy(candidate, &staged).and_then(|_| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))?;
+        }
+        fs::rename(&staged, &paths.rg_path)
+    });
+    if let Err(error) = result {
+        let _ = fs::remove_file(&staged);
+        // A search may be running the old copy; it works until the next start.
+        if !installed {
+            return Err(error.to_string());
+        }
     }
     Ok(())
+}
+
+fn same_file_contents(left: &Path, right: &Path) -> bool {
+    let size = |path: &Path| fs::metadata(path).map(|data| data.len()).ok();
+    size(left) == size(right)
+        && matches!((fs::read(left), fs::read(right)), (Ok(a), Ok(b)) if a == b)
 }
 
 fn has_managed_profile_models(paths: &HermesPaths) -> bool {
@@ -10827,6 +10845,36 @@ esac
         assert!(management_adapter_is_current(&paths), "Windows text writes must not trigger another adapter refresh");
         if let Some(value) = previous { env::set_var("ASSISTANT_HERMES_NATIVE_CONVERSATION_VERSION", value); }
         else { env::remove_var("ASSISTANT_HERMES_NATIVE_CONVERSATION_VERSION"); }
+    }
+
+    #[test]
+    fn bundled_ripgrep_replaces_the_copy_from_an_earlier_app_version() {
+        let root = tempfile::tempdir().unwrap();
+        let bundled = root.path().join("bundled-rg");
+        let paths = HermesPaths {
+            uv_path: root.path().join("uv"),
+            rg_path: root.path().join("rg"),
+            fabric_path: root.path().join("fabric"),
+            fabric_secret_dir: root.path().join("secrets"),
+            fabric_database: root.path().join("fabric.sqlite"),
+            app_bin_dir: root.path().join("bin"),
+            python_install_dir: root.path().join("python"),
+            tool_dir: root.path().join("tools"),
+            tool_bin_dir: root.path().join("bin"),
+            cache_dir: root.path().join("cache"),
+            hermes_home: root.path().join("home"),
+            hermes_path: root.path().join("hermes"),
+            hermes_acp_path: root.path().join("hermes-acp"),
+            bundled_rg_candidates: vec![root.path().join("missing"), bundled.clone()],
+        };
+        for version in ["ripgrep 15", "ripgrep 16"] {
+            fs::write(&bundled, version).unwrap();
+            install_bundled_rg(&paths).unwrap();
+            assert_eq!(fs::read_to_string(&paths.rg_path).unwrap(), version);
+        }
+        fs::remove_file(&bundled).unwrap();
+        install_bundled_rg(&paths).unwrap();
+        assert_eq!(fs::read_to_string(&paths.rg_path).unwrap(), "ripgrep 16");
     }
 
     #[test]
