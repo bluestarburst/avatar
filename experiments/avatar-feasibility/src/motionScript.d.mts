@@ -39,6 +39,8 @@ export function motionProgress(motion: Motion, time: number): { u: number; done:
 export function sampleMotionScript(motion: Motion, time: number): MotionSample;
 export const ROOT_LIMITS: Record<keyof RootPose, [number, number]>;
 export const AIR_FLOURISHES: string[];
+export function lingers(motion: Motion, span: number[] | undefined, seconds: number): number;
+export function lingerTime(motion: Motion, span: number[] | undefined, seconds: number, time: number): number;
 export function airborne(motion: Motion): boolean;
 export function mirrorMotion(motion: Motion): Motion;
 export function toolMotion(toolId: string | null | undefined): string;
@@ -47,6 +49,7 @@ export const STANDING_FLOURISHES: Array<[string, number]>;
 export const SEATED_FLOURISHES: Array<[string, number]>;
 export function createFlourishes(random?: () => number): {
   reset(): void;
+  rest(until:number): void;
   dismiss(elapsed:number): void;
-  pick(elapsed: number, state: { expressive?:boolean; lively?:boolean; seated: boolean; energy: number; sleepy: boolean }): string | null;
+  pick(elapsed: number, state: { expressive?:boolean; lively?:boolean; floats?:boolean; boredom?:number; seated: boolean; energy: number; sleepy: boolean }): string | null;
 };

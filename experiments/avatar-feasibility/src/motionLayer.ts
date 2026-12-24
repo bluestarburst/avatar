@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { VRM, VRMHumanBoneName } from '@pixiv/three-vrm';
-import { airborne, mirrorMotion, normalizeMotion, sampleMotionScript, type HandTarget, type RootPose } from './motionScript.mjs';
-import { CARRIED, DRIVE_LIBRARY, FLOATING, MOTION_LIBRARY, SINKING, TRAVEL_LIBRARY } from './motionLibrary.mjs';
+import { airborne, lingers, lingerTime, mirrorMotion, normalizeMotion, sampleMotionScript, type HandTarget, type RootPose } from './motionScript.mjs';
+import { CARRIED, DRIVE_LIBRARY, FLOATING, LINGER, MOTION_LIBRARY, SINKING, TRAVEL_LIBRARY, TRIP_LIBRARY } from './motionLibrary.mjs';
 import { drifting, follow, followHz, spring, type Spring } from './motionSprings.mjs';
 import { bodyVolumes, clearOf, newElbow, roundTo, swingElbow, turnToReach, within, type Elbow } from './armSpace.js';
 import { createMotionProp, type MotionProp, type PropFrame } from './motionProps.js';
@@ -12,6 +12,14 @@ interface Playing { clock?: number; offset:number; motion: MotionScript; start: 
 
 const BUILTIN = new Map<string, MotionScript>(MOTION_LIBRARY.map(motion => [motion.name, normalizeMotion(motion)]));
 export function builtinMotion(name: string): MotionScript | undefined { return BUILTIN.get(name); }
+
+const span = (motion: MotionScript): number[] | undefined => BUILTIN.get(motion.name) === motion ? (LINGER as Record<string, number[]>)[motion.name] : undefined;
+/** How long a motion runs when asked for about `seconds`. Lying about in the air can go on; most one-shots cannot. */
+export const lasting = (motion: MotionScript, seconds: number) => motion.loop ? seconds : lingers(motion, span(motion), seconds);
+const length = ({ motion, seconds }: Playing) => motion.loop ? Infinity : span(motion) && Number.isFinite(seconds) ? Math.max(motion.duration, seconds) : motion.duration;
+const TRIP = new Map(TRIP_LIBRARY.map(motion => [motion.name, normalizeMotion(motion)]));
+/** What she does at the end of a trip through depth. */
+export function tripMotion(name: 'close' | 'scold' | 'burst' | 'peek') { return TRIP.get(`trip-${name}`); }
 
 // Native movement is authored travelling to the viewer's right.
 const TRAVEL = new Map(TRAVEL_LIBRARY.map(motion => {
@@ -74,7 +82,9 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
   // `afloat` is how much nothing holds it up; `lens` how close the camera comes.
   let depth = false, afloat = 0, lens = 0, facing = 0, shown = 0;
   // `standing` is how much a gesture is made on the ground, `planted` how much its feet hold their place.
-  let standing = 0, planted = 0;
+  let standing = 0;
+  // A spring, so taking hold of the ground never moves her all at once.
+  const planted = spring();
   // A new motion of its own starts gently; work and flight keep their clock.
   let pace = 1;
   // Turned this far, in degrees, to have what it touches in front of the arm.
@@ -176,7 +186,7 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
     remaining(elapsed: number) {
       const active = next ?? (stopping ? null : current);
       if (active?.source !== 'request') return 0;
-      const whole = Math.min(active.seconds, active.motion.loop ? Infinity : active.motion.duration);
+      const whole = Math.min(active.seconds, length(active));
       return Math.max(.05, active === next ? whole : whole - (elapsed - active.start));
     },
     offset(name:string, elapsed:number){
@@ -204,10 +214,10 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
     stop() { stopping = true; next = null; },
     /** `drift` is how native movement carries it, in body heights a second: right and up. */
     apply(elapsed: number, delta: number, plant?: (amount: number) => void, drift = { x: 0, y: 0 }, grounded = Boolean(plant)) {
-      const holdFeet = (on: boolean) => { planted = near(planted, on ? 1 : 0, 7, delta); if (planted > .002) plant?.(planted); };
+      const holdFeet = (on: boolean) => { const held = THREE.MathUtils.clamp(follow(planted, on ? 1 : 0, 1, delta, .98), 0, 1); if (held > .0005) plant?.(held); };
       const result = { yaw: 0, face: {} as Record<string, number>, weight: 0, lens: 0 };
       if (current && !stopping && elapsed - current.start >= current.seconds) stopping = true;
-      if (current && !current.motion.loop && !stopping && current.clock === undefined && current.offset + elapsed - current.start >= current.motion.duration) stopping = true;
+      if (current && !current.motion.loop && !stopping && current.clock === undefined && current.offset + elapsed - current.start >= length(current)) stopping = true;
       weight = near(weight, current && !stopping ? 1 : 0, 7, delta);
       if (stopping && weight < .02) {
         weight = 0;
@@ -216,7 +226,7 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
       }
       if (!current && settled()) { bones.clear(); for (const axis of AXES) root[axis].x = root[axis].v = 0; arms.left.live = arms.right.live = false; toward = standing = 0; holdFeet(grounded); return result; }
       const playing = current && !stopping ? current : null;
-      const sample = current && sampleMotionScript(current.motion, current.clock ?? current.offset + elapsed - current.start);
+      const sample = current && sampleMotionScript(current.motion, current.clock ?? lingerTime(current.motion, span(current.motion), length(current), current.offset + elapsed - current.start));
       let pose = playing && sample;
       const w = weight * weight * (3 - 2 * weight);
       result.weight = w;

@@ -1,7 +1,7 @@
 ---
 name: assistant-avatar-motion
 description: Use the avatar CLI to act out a desktop gesture, story, activity or exercise. Author a short JSON motion with poses and props when no existing motion fits.
-version: 1.3.0
+version: 1.4.0
 ---
 
 # Acting through the desktop avatar
@@ -20,6 +20,12 @@ already have automatic animation. Let those run between requests.
   `cloud` (lounges on nothing), `cloud-laugh`, `belly` (chin on its hands, feet
   kicking), `wiggle` (hugs itself and sways), `drift`, `swim` (up to the
   screen), `cheer`, `swoop` (pops up close) and `peer`. Seated: `perch-lean`.
+- The screen is the front of a deep room. `come-close` brings it right up until it
+  fills the screen, `go-far` takes it far off and small, `tour` flies round the room,
+  `hide` goes behind one of the person's windows and peeks over it, and `scold`
+  argues right up at the glass. Each returns by itself; `--seconds` is how long it
+  stays there. Use them for a real peak of feeling, not in every reply: up close it
+  covers what the person is doing (a click sends it back).
 - Use `avatar motion list` to find saved variants or check a name before saving.
   For a specific sequence, rhythm or prop, adapt one example below. Send the
   whole script once via `avatar motion play -` (JSON on stdin), a single inline
@@ -51,7 +57,8 @@ Computer use needs no motion from you: it flies over and acts out each step itse
 - Default to one shot and omit `--seconds`. With `"loop":true`, duration is
   one cycle. Playback defaults to the longer of 8 seconds or two cycles.
   Use `--seconds N` (0.5–120) to limit playback, ideally to whole cycles; for
-  a one shot it can only cut playback short, never repeat it.
+  a one shot it can only cut playback short, never repeat it. `cloud`, `belly`,
+  `drift` and `levitate` can be kept up: `avatar motion play cloud --seconds 40`.
 - Fields are checked strictly: unknown keys are rejected, booleans such as
   `loop` and `hold` must be JSON `true`/`false`, and each hand target needs
   `at` or `offset`.

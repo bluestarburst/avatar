@@ -1,6 +1,6 @@
 import type {PersonalityStyle} from './personality.js';
 
-export type SceneAction='close'|'peek'|'hang'|'pull';
+export type SceneAction='peek'|'hang'|'pull';
 export type Observation='moved'|'resized'|'lost';
 type Interest='read'|'think'|'phone'|'sip';
 const clamp=(n:number)=>Math.max(0,Math.min(1,n));
@@ -43,6 +43,8 @@ export function createLife(random=Math.random){
       attention=.65;
       if(kind==='lost')affect=Math.min(affect,-.35);
     },
+    /** Something said stirred her, for better or worse. */
+    stir(by:number,now:number){advance(now);affect=Math.max(-1,Math.min(1,affect+by));attention=1;},
     // Sample only on actual idle opportunities, never draw randomness per frame.
     choose(suggestion:string,style:PersonalityStyle,now:number){
       advance(now);
@@ -80,7 +82,6 @@ export function framing(action:SceneAction,seconds:number){
   const swing=Math.sin(seconds*3.1)*weight;
   const draw=smooth((seconds-.36)/.68);
   return {weight,done:seconds>=duration,
-    zoom:action==='close'?1+1.65*weight:1,
     shift:action==='peek'?-.34*weight:action==='hang' ? .035*swing : action==='pull' ? (.08-.16*draw)*weight : 0,
     lean:action==='peek' ? .28*weight : action==='hang' ? .09*swing : action==='pull' ? -.14*weight : 0,
     grip:action==='hang'||action==='pull',draw};

@@ -154,7 +154,10 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
         const items=await current.settingsMenu();
         const poses=layoutAllowed()&&!quiet&&!systemQuiet&&!performanceStage.active()?
           [{id:'scene',label:'Movement',enabled:true,items:[
-            {id:'scene-close',label:'Come closer',enabled:true},
+            {id:'trip-come-close',label:'Come closer',enabled:true},
+            {id:'trip-go-far',label:'Go far off',enabled:true},
+            {id:'trip-hide',label:'Hide behind a window',enabled:true},
+            {id:'trip-tour',label:'Fly round',enabled:true},
             {id:'scene-peek',label:'Peek in',enabled:true},
             {id:'scene-hang',label:'Hang and swing',enabled:true},
             {id:'scene-pull',label:'Pull',enabled:true},
@@ -168,8 +171,12 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
         // A new look never interrupts what it is doing.
         if(id==='look-drawn'){surface.current?.setAppearance(surface.current.appearance()==='drawn'?'model':'drawn');return;}
         cancelScene();
-        if(id==='scene-stop')return;
-        if(id==='scene-close'||id==='scene-peek'||id==='scene-hang'||id==='scene-pull'){
+        if(id==='scene-stop'){surface.current?.stopMotion();return;}
+        if(id.startsWith('trip-')){
+          if(!layoutAllowed()||quiet||systemQuiet)throw new Error('Motion unavailable while busy or in quiet mode.');
+          surface.current?.playMotion({name:id.slice(5)});return;
+        }
+        if(id==='scene-peek'||id==='scene-hang'||id==='scene-pull'){
           if(!layoutAllowed()||quiet||systemQuiet||!surface.current?.sceneAction(id.slice(6) as import('./life.js').SceneAction))
             throw new Error('Motion unavailable while busy or reduced motion is enabled.');
           return;
@@ -267,7 +274,8 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
         .map(node=>{const r=node.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height};});
       const geometry=surface.current?.geometry();if(geometry && !document.documentElement.dataset.avatarStage){
         // Beside a control being operated, only its head can be picked up: clicks around it belong to that window.
-        rectangles.push(geometry.errand&&geometry.head?geometry.head:geometry.hit);
+        // Up at the glass she is in front of everything: clicks go through her.
+        if(!geometry.through)rectangles.push(geometry.errand&&geometry.head?geometry.head:geometry.hit);
       }
       if(uiOnly!==true&&geometry&&current.placement){const request=++placementRequest,requestedSurface=surface.current,requestedSerial=surfaceSerial(),requestedSceneRevision=sceneRevision;trace('placement.request',{request,surface:requestedSerial,hitX:geometry.hit.x,hitY:geometry.hit.y,hitWidth:geometry.hit.width,hitHeight:geometry.hit.height});void current.placement(geometry,performanceStage.active()||Boolean(surface.current?.sceneActive())).then(value=>{trace('placement.reply',{request,surface:requestedSerial,currentSurface:surfaceSerial(),sameSurface:requestedSurface===surface.current,alive,count:typeof value==='number'?null:value.avatarClicks??null,doubleClicks:typeof value==='number'?null:value.avatarDoubleClicks??null,singleClicks:typeof value==='number'?null:value.avatarSingleClicks??null,cursorX:typeof value==='number'?null:value.cursor?.x??null,cursorY:typeof value==='number'?null:value.cursor?.y??null});if(!alive||requestedSurface!==surface.current||request<=lastPlacementReply)return;lastPlacementReply=request;
         if(typeof value!=='number'){

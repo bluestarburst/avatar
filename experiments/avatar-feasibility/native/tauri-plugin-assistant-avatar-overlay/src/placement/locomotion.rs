@@ -8,6 +8,9 @@
 //! drag would, and the existing `place` rules finish the transition.
 use super::*;
 
+mod trip;
+pub use trip::{Journey, Trip};
+
 /// Downward acceleration of a throw and of a fall, in CSS pixels per second squared.
 /// She weighs little: a fall soon settles into sinking at about `GRAVITY / DRAG`.
 const THROW_GRAVITY: f64 = 1700.0;
@@ -45,6 +48,8 @@ pub enum Plan {
     Stand { seconds: f64, lift: bool },
     /// Off to hover beside the thing she is working on (`Engine::errand`).
     Visit,
+    /// Off through the depth of the screen and back.
+    Trip(Trip),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -62,6 +67,7 @@ pub enum Motion {
     Stand { seat: Seat, start: f64, duration: f64, lift: f64 },
     /// `side` is -1 when she is left of the target.
     Visit { from: Point, side: f64, target: Point, start: f64, duration: f64 },
+    Trip(Journey),
     Air { thrown: bool, position: Point, velocity: Point, last: f64, start: f64 },
 }
 
@@ -74,7 +80,13 @@ pub struct MotionState {
     /// 0..1 through the move. Seconds in the air for falls.
     pub progress: f64,
     pub duration: f64,
+    /// How large she looks: 1 at her own size, more the closer she is to the glass.
+    pub size: f64,
+    /// Where on a trip she is.
+    pub stage: &'static str,
 }
+
+const HERE: MotionState = MotionState { kind: "ready", facing: 1.0, progress: 0.0, duration: 0.0, size: 1.0, stage: "" };
 
 /// How far along she is at `t` (0..1): gathers way, is quickest a little before the
 /// middle and takes her time arriving. Starts and stops without a jerk.
@@ -127,7 +139,7 @@ impl Engine {
 
     pub fn motion_state(&self, now: f64) -> Option<MotionState> {
         if self.pending.is_some() {
-            return Some(MotionState { kind: "ready", facing: self.facing, progress: 0.0, duration: 0.0 });
+            return Some(MotionState { facing: self.facing, ..HERE });
         }
         match self.motion? {
             Motion::Float { start, duration, .. } => Some(MotionState {
@@ -135,12 +147,14 @@ impl Engine {
                 facing: self.facing,
                 progress: ((now - start) / duration).min(1.0),
                 duration,
+                ..HERE
             }),
             Motion::Stand { start, duration, lift, .. } => Some(MotionState {
                 kind: if lift > 0.0 { "hover" } else { "stand" },
                 facing: self.facing,
                 progress: ((now - start) / duration).clamp(0.0, 1.0),
                 duration,
+                ..HERE
             }),
             Motion::Visit { start, duration, side, .. } => {
                 let arrived = now - start >= duration;
@@ -149,13 +163,16 @@ impl Engine {
                     facing: if arrived { -side } else { self.facing },
                     progress: ((now - start) / duration).clamp(0.0, 1.0),
                     duration,
-                    })
+                    ..HERE
+                })
             }
+            Motion::Trip(journey) => Some(journey.state(now, self.facing)),
             Motion::Air { thrown, velocity, start, .. } => Some(MotionState {
                 kind: if thrown { "thrown" } else { "fall" },
                 facing: if velocity.x.abs() > 30.0 { velocity.x.signum() } else { self.facing },
                 progress: now - start,
                 duration: 0.0,
+                ..HERE
             }),
         }
     }
@@ -329,12 +346,23 @@ impl Engine {
                     }
                     (Plan::Stand { .. }, None) => {}
                     (Plan::Visit, _) => self.dash(frame, desktop, point),
+                    // Nowhere to go after all: sit down again.
+                    (Plan::Trip(trip), seat) => {
+                        if !self.depart(trip, seat, frame, desktop) {
+                            match seat {
+                                Some(seat) => self.settle(seat, frame),
+                                None => self.motion = None,
+                            }
+                            return Some(None);
+                        }
+                    }
                 }
             }
             return Some(self.origin_for(frame, point));
         }
         let motion = self.motion?;
         match motion {
+            Motion::Trip(journey) => Some(self.travel(journey, frame, desktop)),
             Motion::Float { from, landing, start, duration } => {
                 let Some(rect) = self.seat_rect(&landing, frame, desktop) else {
                     self.motion = None;
@@ -503,7 +531,9 @@ impl Engine {
 
     /// Going somewhere only because she felt like it.
     pub(super) fn idling(&self) -> bool {
-        matches!(self.motion, Some(Motion::Float { .. })) || matches!(self.pending, Some(Pending { plan: Plan::Float { .. }, .. }))
+        matches!(self.motion, Some(Motion::Float { .. }))
+            || matches!(self.motion, Some(Motion::Trip(journey)) if journey.layer().is_none())
+            || matches!(self.pending, Some(Pending { plan: Plan::Float { .. } | Plan::Trip(_), .. }))
     }
 
     /// Leave her seat, or whatever flight she is on, for the errand.
@@ -513,6 +543,8 @@ impl Engine {
         }
         // Mid-flight, home is where she was heading.
         let heading = match (self.motion, self.pending) {
+            (Some(Motion::Trip(journey)), _) => Some(journey.landing()),
+            (_, Some(Pending { plan: Plan::Trip(_), seat, .. })) => seat,
             (Some(Motion::Float { landing, .. }), _) | (_, Some(Pending { plan: Plan::Float { landing }, .. })) => Some(landing),
             _ => None,
         };
@@ -722,8 +754,8 @@ impl Engine {
 mod tests {
     use super::*;
 
-    struct Fake {
-        windows: Vec<Support>,
+    pub(super) struct Fake {
+        pub(super) windows: Vec<Support>,
     }
     impl Desktop for Fake {
         fn windows(&mut self) -> Vec<Support> {
@@ -737,7 +769,7 @@ mod tests {
     const MONITORS: [Monitor; 1] = [Monitor { frame: Rect { x: 0.0, y: 0.0, width: 1920.0, height: 1080.0 }, work: Rect { x: 0.0, y: 0.0, width: 1920.0, height: 1032.0 }, scale: 1.0 }];
 
     // Pelvis at (500, 220), feet at (500, 390) in a 1000x800 CSS overlay.
-    fn geometry(placement: i32, autonomy: f64) -> Geometry {
+    pub(super) fn geometry(placement: i32, autonomy: f64) -> Geometry {
         Geometry {
             seat_x: 500.0,
             seat_y: 220.0,
@@ -753,10 +785,13 @@ mod tests {
             errand: None,
             stand_for: None,
             lift: None,
+            centre_x: Some(500.0),
+            centre_y: Some(250.0),
+            trip: None,
         }
     }
 
-    fn frame(now: f64, origin: Point) -> Frame<'static> {
+    pub(super) fn frame(now: f64, origin: Point) -> Frame<'static> {
         Frame {
             now,
             scale: 1.0,
@@ -774,7 +809,7 @@ mod tests {
     }
 
     /// Seat the engine on `window` at `fraction` with its renderer seated.
-    fn seated(window: Support, fraction: f64) -> (Engine, Point) {
+    pub(super) fn seated(window: Support, fraction: f64) -> (Engine, Point) {
         let mut e = Engine::new();
         e.geometry = Some(geometry(WINDOW, 1.0));
         e.target_id = Some(window.id);
@@ -787,7 +822,7 @@ mod tests {
     }
 
     /// Run ticks, applying each move, with the renderer standing whenever native says FREE.
-    fn run(e: &mut Engine, d: &mut Fake, origin: &mut Point, from: f64, seconds: f64) -> f64 {
+    pub(super) fn run(e: &mut Engine, d: &mut Fake, origin: &mut Point, from: f64, seconds: f64) -> f64 {
         let mut now = from;
         while now < from + seconds {
             now += 1.0 / 60.0;

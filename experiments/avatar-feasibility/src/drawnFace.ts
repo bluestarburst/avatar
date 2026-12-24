@@ -22,7 +22,7 @@ export interface DrawnFaceFrame {
 
 const REACTIONS: Record<string, [face: string, seconds: number]> = {
   pat: ['love', 2], poke: ['pout', 1.5], cheer: ['star', 2.2], fall: ['gasp', 1.2], land: ['laugh', 1],
-  wake: ['gasp', .7], delight: ['laugh', 1.8], concern: ['shy', 1.9], curious: ['star', 1.1],
+  wake: ['gasp', .7], delight: ['laugh', 1.8], concern: ['shy', 1.9], cross: ['shout', 1.6], curious: ['star', 1.1],
 };
 /** A new expression arrives over three drawings at 12 per second, like held anime frames. */
 const FRAME = 1 / 12, STEPS = [.45, .85, 1];
@@ -53,7 +53,7 @@ export function createFaceDirector(available: readonly string[]) {
     if ((values.sad ?? 0) > .3) return values.sad > .7 ? 'crying' : 'shy';
     if ((values.surprised ?? 0) > .45) return 'gasp';
     if ((values.happy ?? 0) > .55) return 'laugh';
-    if (state.scene === 'peek' || state.scene === 'close') return 'smug';
+    if (state.scene === 'peek') return 'smug';
     if (state.scene === 'hang') return 'laugh';
     if (state.scene === 'pull') return 'pout';
     if (phase === 'thinking' || phase === 'working') return 'deadpan';

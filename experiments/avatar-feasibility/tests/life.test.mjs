@@ -68,13 +68,12 @@ test('contrasting personalities replay predictably and notice events without rep
 });
 
 test('framing is bounded, starts at rest and releases after pull or edge contact',()=>{
-  for(const action of ['close','hang','pull','peek']){
+  for(const action of ['hang','pull','peek']){
     assert.equal(framing(action,0).weight,0);
     assert.ok(framing(action,.7).weight>.9);
     assert.equal(framing(action,5).weight,0);
     assert.equal(framing(action,5).done,true);
   }
-  assert.ok(framing('close',1).zoom>2);
   assert.ok(framing('pull',.4).shift>0);
   assert.ok(framing('pull',1).shift<0);
 });

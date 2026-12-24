@@ -289,7 +289,8 @@ MOTION_DESCRIPTION = (
     "Act something out with your avatar body on the person's screen. Plays a built-in or saved motion by name, "
     "for example think, read, write, type, talk, story, investigate, stretch, hum, sip, phone, levitate, "
     "pushups, clap, yawn, shrug, nod, present, carry, point, wave, cloud (lounge in mid-air), cloud-laugh, "
-    "belly, wiggle, drift, swim (up to the screen), cheer, swoop, peer or perch-lean. Call it only when the person asks you to do, show or act "
+    "belly, wiggle, drift, swim (up to the screen), cheer, swoop, peer, come-close (fills the screen), go-far, "
+    "tour (fly round the room), hide (behind a window), scold (argue up close) or perch-lean. Call it only when the person asks you to do, show or act "
     "out something, then reply in one short sentence. For a motion that does not exist yet, hand it to "
     "@builder to create and save it with the assistant-avatar-motion skill."
 )

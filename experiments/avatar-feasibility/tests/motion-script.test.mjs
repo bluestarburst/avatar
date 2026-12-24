@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
 import { loadTs } from './load-ts.mjs';
-import { normalizeMotion, sampleMotionScript, toolMotion, activityMotion, airborne, createFlourishes, ease, mirrorMotion, AIR_FLOURISHES, STANDING_FLOURISHES, SEATED_FLOURISHES } from '../src/motionScript.mjs';
-import { CARRIED, DRIVE_LIBRARY, FLOATING, MOTION_LIBRARY, SINKING, TRAVEL_LIBRARY, BUILTIN_MOTION_NAMES } from '../src/motionLibrary.mjs';
+import { lingers, lingerTime, normalizeMotion, sampleMotionScript, toolMotion, activityMotion, airborne, createFlourishes, ease, mirrorMotion, AIR_FLOURISHES, STANDING_FLOURISHES, SEATED_FLOURISHES } from '../src/motionScript.mjs';
+import { CARRIED, DRIVE_LIBRARY, FLOATING, LINGER, MOTION_LIBRARY, SINKING, TRAVEL_LIBRARY, BUILTIN_MOTION_NAMES } from '../src/motionLibrary.mjs';
 import { drifting, follow, followHz, spring } from '../src/motionSprings.mjs';
 
 const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
@@ -92,6 +92,36 @@ test('idle flourishes come now and then, never without energy, and do not repeat
   const seatedPicks = [];
   for (let t = 0; t < 2000; t += 1) { const pick = seated.pick(t, { seated: true, energy: 1, sleepy: false }); if (pick) seatedPicks.push(pick); }
   assert.ok(seatedPicks.every(name => SEATED_FLOURISHES.some(([n]) => n === name)));
+});
+
+test('a quiet character still lies about in the air, and a bored one fidgets', () => {
+  let seed = 11;
+  const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const share = (state, names) => {
+    const idle = createFlourishes(random); let all = 0, hits = 0;
+    for (let t = 0; t < 40000; t++) { const pick = idle.pick(t, { seated: true, energy: 1, sleepy: false, ...state }); if (pick) { all++; hits += names.includes(pick); } }
+    return hits / all;
+  };
+  assert.ok(share({ floats: true }, ['cloud', 'belly', 'drift']) > .4);
+  assert.equal(share({ floats: true }, ['swim', 'wiggle']), 0);
+  assert.equal(share({}, AIR_FLOURISHES), 0);
+  assert.ok(share({ boredom: 1 }, ['phone']) > share({}, ['phone']));
+});
+
+test('a motion that is kept up rocks through its middle and leaves it where it came in', () => {
+  const cloud = normalizeMotion(MOTION_LIBRARY.find(m => m.name === 'cloud')), span = LINGER.cloud;
+  const seconds = lingers(cloud, span, 40);
+  assert.ok(seconds > 28 && seconds < 52);
+  assert.equal(lingers(cloud, span, 5), cloud.duration);
+  assert.equal(lingers(cloud, undefined, 40), cloud.duration);
+  let last = 0;
+  for (let t = 0; t <= seconds; t += 1 / 60) {
+    const at = lingerTime(cloud, span, seconds, t);
+    assert.ok(Math.abs(at - last) < 1 / 59 && at <= cloud.duration, `${t}: ${last} to ${at}`);
+    if (t > 5 && t < seconds - 5) assert.ok(at > span[0] * cloud.duration - .01 && at < span[1] * cloud.duration + .01);
+    last = at;
+  }
+  close(lingerTime(cloud, span, seconds, seconds), cloud.duration, 1e-6);
 });
 
 test('invalid fields identify the broken channel before playback', () => {
@@ -265,5 +295,5 @@ test('quiet idle play backs off over a workday and yields to Stop', () => {
     assert.notEqual(next,picks.at(-1));
     picks.push(next);
   }
-  assert.ok(picks.length>10&&picks.length<50);
+  assert.ok(picks.length>40&&picks.length<130,`${picks.length} in seven hours`);
 });

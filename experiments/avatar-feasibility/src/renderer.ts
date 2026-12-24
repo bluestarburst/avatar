@@ -21,14 +21,16 @@ import {createAnimeLook,type AnimeLook} from './animeLook.js';
 import {createFaceRig,type FaceRig} from './faceRig.js';
 import { createAttachedWaveRig } from './attachedWave.js';
 import { createPointingRig } from './pointingPose.js';
-import { createMotionLayer, builtinMotion, createTravel, driveMotion, looseMotion, travelMotion, type MotionLayer, type MotionScript } from './motionLayer.js';
+import { createMotionLayer, builtinMotion, createTravel, driveMotion, lasting, looseMotion, travelMotion, tripMotion, type MotionLayer, type MotionScript } from './motionLayer.js';
 import { createDrive, createDriveMarks, driveAct, TOUCH_INSET, type DriveStep, type Errand } from './driveStage.js';
 import { AIR_FLOURISHES, FACES, activityMotion, airborne, createFlourishes, normalizeMotion } from './motionScript.mjs';
 import { personality, moodWeight } from "./personality.js";
+import { createTrips, feeling, inPlace, lounging, TRIPS, type TripKind, type TripPlan } from './depth.js';
+import { follow, spring } from './motionSprings.mjs';
 import { adoptSurprise, approach, autonomousScaleTarget, autonomyEnergy, classifyTouch, createMouth, createSpeechTrack, finishedRun, VISEMES, createBlinker, createExpressionMixer, createIdleTracker, createLookAround, createPanelInertia, createSaccades, EXPRESSIONS } from './liveliness.mjs';
 
 export type AvatarPhase = 'idle' | 'thinking' | 'working' | 'approval' | 'error';
-export interface LocomotionState { kind:'ready'|'float'|'dash'|'hover'|'stand'|'fall'|'thrown'; facing:number; progress:number; duration:number }
+export interface LocomotionState { kind:'ready'|'float'|'dash'|'hover'|'stand'|'fall'|'thrown'|'trip'; facing:number; progress:number; duration:number; /** On a trip through depth: how large she looks, and where on it she is. */ size?:number; stage?:string }
 export interface AvatarRenderer {
   /** Activity phase, and the running tool's id while working. */
   update(phase: AvatarPhase, detail?:{toolId?:string|null}): void;
@@ -76,7 +78,7 @@ export interface AvatarRenderer {
   scaleByWheel?(deltaPixels:number):void;
   loadAnimation?(file:File,kind:AnimationKind):Promise<void>;
   observeGeometry?(listener:()=>void):()=>void;
-  geometry?():{placement:number;supportReady:boolean;headReady?:boolean;seatX:number;seatY:number;feetY:number;standX?:number;standY?:number;autonomy?:number;goalX?:number;goalY?:number;standFor?:number;lift?:number;errand?:boolean;aloft?:boolean;hit:{x:number;y:number;width:number;height:number};head?:{x:number;y:number;width:number;height:number}}|undefined;
+  geometry?():{placement:number;supportReady:boolean;headReady?:boolean;seatX:number;seatY:number;feetY:number;standX?:number;standY?:number;autonomy?:number;goalX?:number;goalY?:number;standFor?:number;lift?:number;errand?:boolean;aloft?:boolean;through?:boolean;centreX?:number;centreY?:number;trip?:{id:number;kind:TripKind;stay:number;reach:number};hit:{x:number;y:number;width:number;height:number};head?:{x:number;y:number;width:number;height:number}}|undefined;
   loadModel(file: File): Promise<boolean>;
   /** Anime look or the model's own materials. Applies in place, mid-motion. The look is the model's own drawings when it carries them, else shading made from its textures. */
   setAppearance?(value:'drawn'|'model'):void;
@@ -202,7 +204,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   const springBase=new Map<import('@pixiv/three-vrm').VRMSpringBoneJoint,{dir:THREE.Vector3;power:number}>();
   const springForce=new THREE.Vector3(),springPush=new THREE.Vector3();
   let locomotion:(LocomotionState&{at:number})|null=null,stand:{x:number;y:number}|undefined;
-  let squashStart=-Infinity;
+  let squashStart=-Infinity,settledAt=0;
   const axisRotation=new THREE.Quaternion(),parentRotation=new THREE.Quaternion();
   const gazeBones:Array<{node:THREE.Object3D;base:THREE.Quaternion}>=[];
   // Motion scripts: activity poses (thinking, reading, writing, typing, talking),
@@ -225,9 +227,6 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     if(!sceneAction)return;
     sceneAction=null;framingState=undefined;
     pointing?.reset();
-    camera.zoom=1;
-    camera.position.y=pivotCenter.y;
-    camera.updateProjectionMatrix();
     applyPivotScale();
     delete host.dataset.sceneAction;
     delete host.dataset.grips;
@@ -240,6 +239,48 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     flourish=null;
   }
   const director=conversationDirector();
+  // A trip through the depth of the screen: asked of native movement, which flies it and reports back.
+  const trips=createTrips();
+  let trip:(TripPlan&{id:number;at:number;away:boolean;own:boolean;reply:boolean;lounge:MotionScript|undefined})|null=null;
+  let tripId=Math.floor(Date.now()/1000)%2**31,tripLeg='',nextTripCue=0,minded=0;
+  /** How large she looks, as a logarithm: 0 at her own size. The camera does it, so her hair and clothes never notice. */
+  const depth=spring();
+  const feels=()=>feeling(personality,{affect:life.state(elapsed).affect,ignored:elapsed-minded});
+  const mayTravel=()=>!quiet&&!reducedMotion.matches&&!staged&&!dragging&&!lying&&!work.step;
+  function startTrip(plan:TripPlan,{own=true,reply=false}={}){
+    const lounges=['cloud','belly','drift'];
+    interruptActivity();
+    trip={...plan,id:++tripId,at:elapsed,away:false,own,reply,lounge:builtinMotion(lounges[Math.floor(Math.random()*lounges.length)])};
+  }
+  /** Give up a trip that no longer suits, and act it out in place where native movement does not take it. */
+  function minding(){
+    if(!trip)return;
+    if(!mayTravel()||trip.own&&(sceneAction||stageCue||pointingTarget||elapsed<typingUntil||(trip.reply?phase==='approval'||phase==='error':phase!=='idle'))){trip=null;return;}
+    if(locomotion?.kind==='trip')trip.away=true;
+    else if(trip.away){trip=null;trips.rest(elapsed,feels());nextAir=elapsed+10;flourishes.rest(elapsed);}
+    else if(elapsed-trip.at>4&&locomotion?.kind!=='ready'){
+      const motion=builtinMotion(inPlace(trip));
+      if(motion&&!requested&&!motionLayer?.request)requested={motion,seconds:motion.duration,expires:elapsed+8,own:trip.own,reply:trip.reply};
+      trip=null;trips.rest(elapsed,feels());
+    }
+  }
+  /** The camera of the trip: nearer is larger, and up close her head and shoulders are what shows. */
+  const closeness=()=>THREE.MathUtils.smoothstep(depth.x,.35,1.9);
+  function aimDepth(on=true){
+    camera.zoom=on?Math.exp(depth.x):1;
+    // Native movement keeps the middle of the canvas a little below the display's. Taller than that leaves room for, she sinks until her head shows.
+    const tall=modelHeight*developmentModelScale*autoScale,pixels=on?host.clientHeight*camera.zoom/(2*restingDistance()*HALF_FOV):0;
+    const over=pixels?Math.max(0,.56*tall-.54*(screenBounds?.height??host.clientHeight)/pixels):0;
+    camera.position.y=pivotCenter.y+closeness()*over;
+    camera.updateProjectionMatrix();
+  }
+  function stepDepth(delta:number){
+    const far=!staged&&locomotion?.kind==='trip'?Math.log(locomotion.size??1):0;
+    if(!far&&!depth.x&&!depth.v)return;
+    follow(depth,far,3.2,delta,.98);
+    if(!far&&Math.abs(depth.x)<5e-4&&Math.abs(depth.v)<5e-3)depth.x=depth.v=0;
+    aimDepth();
+  }
   const ownerToken = Symbol('avatar-surface');
   const body = createBodyDirector(Math.random, overlayBudget, ownerToken);
   let anchor: Anchor | undefined;
@@ -250,7 +291,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   function resetBody() {
     clearScene();life.reset();
     stopNovelClip();
-    memory.reset();supports.reset();typingUntil=0;response=waitingCue=undefined;flourish=null;flourishes.reset();
+    trip=null;memory.reset();supports.reset();typingUntil=0;response=waitingCue=undefined;flourish=null;flourishes.reset();
     requested=null;asked.clear();background=null;stageCue=null;delete host.dataset.replyContact;
     motionLayer?.stop();mood.reset();director.stop();
     body.reset();
@@ -265,6 +306,11 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   let speechSince=0;
   function react(cue: ReturnType<typeof reaction>) {
     if (!cue || quiet || reducedMotion.matches || !vrm || dragging || idleTracker.sleeping || requested || motionLayer?.request) return;
+    if(cue.face!=='curious'&&waitingCue?.cue!==cue)life.stir(cue.face==='concern'||cue.face==='cross'?-.45:.4,elapsed);
+    if(cue.trip&&elapsed>=nextTripCue&&!trip&&!locomotion&&elapsed>=typingUntil&&mayTravel()&&personality.gestureFrequency>0&&feels().energy>.4){
+      nextTripCue=elapsed+75;feel(cue.face);waitingCue=undefined;
+      startTrip(cue.trip==='burst'?{...TRIPS['come-close'],act:'burst'}:TRIPS[cue.trip],{reply:true});return;
+    }
     if (elapsed<typingUntil || locomotion) { waitingCue={cue,until:waitingCue?.cue===cue?waitingCue.until:elapsed+5}; return; }
     waitingCue=undefined;
     feel(cue.face);
@@ -323,13 +369,15 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     if(back>0)move(new THREE.Vector3(0,0,-back*weight));
   }
   /** Lively enough to leave the ground, and free to. */
-  const airReady=(sooner=0)=>!quiet&&!reducedMotion.matches&&!lying&&!dragging&&!staged&&!locomotion&&elapsed>=nextAir-sooner&&!idleTracker.sleeping&&
-    personality.movementEnergy>=.5&&personality.expressiveness>=.5&&personality.gestureFrequency>0;
+  const airReady=(sooner=0,lively=.5)=>!quiet&&!trip&&!reducedMotion.matches&&!lying&&!dragging&&!staged&&!locomotion&&elapsed>=nextAir-sooner&&!idleTracker.sleeping&&
+    personality.movementEnergy>=lively&&personality.expressiveness>=lively&&personality.gestureFrequency>0;
   /** Its own idea, not a request: it gives way and is forgotten if it cannot start soon. */
   function goAirborne(name:string,reply=false){
     const motion=builtinMotion(name);
     if(!motion||requested||motionLayer?.request)return false;
-    requested={motion,seconds:motion.duration,expires:elapsed+8,own:true,reply};nextAir=elapsed+motion.duration+14;
+    // A mood sets how long she lies about: not for a few seconds only, unless she cannot keep still.
+    const seconds=reply?motion.duration:lasting(motion,lounging(feels())*(.8+.4*Math.random()));
+    requested={motion,seconds,expires:elapsed+8,own:true,reply};nextAir=elapsed+seconds+14;flourishes.rest(elapsed+seconds);
     return true;
   }
   function updateGaze(delta:number){
@@ -388,6 +436,21 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   const actions=new Map<AnimationKind,THREE.AnimationAction>();
   const animationBytes=new Map<AnimationKind,ArrayBuffer>();
   const animationSelection=new Map<AnimationKind,number>();
+  // One clip gives way to another along a curve that starts and stops gently; three's own blend is a straight line that kicks her at both ends.
+  const fades=new Map<THREE.AnimationAction,{from:number;to:number;at:number;seconds:number}>();
+  function blend(next:THREE.AnimationAction,previous:THREE.AnimationAction,seconds:number){
+    for(const [action,to] of [[previous,0],[next,1]] as const){
+      const from=action===next?0:action.getEffectiveWeight();
+      action.stopFading();action.setEffectiveWeight(from);fades.set(action,{from,to,at:elapsed,seconds});
+    }
+  }
+  function stepFades(){
+    for(const [action,{from,to,at,seconds}] of fades){
+      const t=Math.min(1,(elapsed-at)/seconds);
+      action.setEffectiveWeight(from+(to-from)*THREE.MathUtils.smootherstep(t,0,1));
+      if(t>=1){fades.delete(action);if(!to)action.stop();}
+    }
+  }
   function chooseAnimation(force?:AnimationKind){
     if(!force&&(lying||seated)&&elapsed>=poseSwitchAt)poseAlternate=!poseAlternate;
     const moving=locomotion&&locomotion.kind!=='ready'?locomotion.kind:null;
@@ -399,7 +462,11 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     headChanged();
     next.reset().setEffectiveWeight(1).setEffectiveTimeScale(1).play();
     if(resumeTime!==undefined)next.time=resumeTime;
-    if(active)next.crossFadeFrom(active,.35,false);active=next;
+    fades.delete(next);
+    // Coming back from a seated wave, the body underneath fades on three's own clock.
+    if(active&&resumeTime!==undefined){fades.delete(active);next.crossFadeFrom(active,.35,false);}
+    else if(active)blend(next,active,.7);
+    active=next;
     host.dataset.animation=kind;
     if(kind==='idle'||kind==='idle-alt'){const duration=next.getClip().duration;idleSwitchAt=elapsed+duration*Math.ceil(45/duration);}
     if(resumeTime===undefined&&(kind.startsWith('sitting')||kind.startsWith('lying'))){const duration=next.getClip().duration;poseSwitchAt=elapsed+duration*Math.ceil(90/duration);captureSupportAt=elapsed+.4;}
@@ -416,6 +483,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   function installClip(kind:AnimationKind,clip:THREE.AnimationClip){
     if(!vrm||!mixer)return;
     const previous=actions.get(kind);if(previous){if(attachedGesture?.invalidate(previous.getClip())){gestureUntil=0;active=undefined;}previous.stop();mixer.uncacheAction(previous.getClip());if(active===previous)active=undefined;}
+    if(previous)fades.delete(previous);
     const action=mixer.clipAction(clip);if(kind==='wave'||kind==='celebrate'){action.setLoop(THREE.LoopOnce,1);action.clampWhenFinished=true;}
     actions.set(kind,action);
     chooseAnimation();
@@ -479,12 +547,12 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     if (on === staged) return;
     if (on) {
       const desktop = api.geometry?.();
-      stagedGeometry = desktop && { ...desktop, autonomy: 0 };
+      stagedGeometry = desktop && { ...desktop, autonomy: 0, trip: undefined, through: false };
     }
     staged = on;
     renderer.domElement.style.visibility = on ? 'hidden' : '';
     if (on) {
-      locomotion = null; host.dataset.locomotion = 'none';
+      locomotion = null; trip = null; host.dataset.locomotion = 'none';
       // Opening chat is attention: wake, stand and face the camera.
       pointing?.reset(); bodyYaw = 0; idleTracker.activity(elapsed);
     } else stagedGeometry = undefined;
@@ -510,6 +578,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       if(!seated&&phase==='idle'&&elapsed>=gestureUntil&&elapsed>=idleSwitchAt){idleAlternate=!idleAlternate;idleSwitchAt=elapsed+45;}
       if(novelAction&&elapsed>=gestureUntil)stopNovelClip();
       if(elapsed>=gestureUntil)chooseAnimation();
+      stepFades();
       if(!reducedMotion.matches)mixer?.update(delta);else if(active){active.time=0;mixer?.update(0);}
       vrm.scene.position.copy(rootRest);
       if (!active && !seated) vrm.scene.position.y += pose.bob;
@@ -526,13 +595,6 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
         applyPivotScale();
         modelPivot.position.x+=sceneAction==='peek'?edgeOffset*frame.weight:h*frame.shift;
         modelPivot.rotation.z+=sceneAction==='peek'?edgeSide*frame.lean:frame.lean;
-        if(sceneAction==='close'){
-          const head=vrm.humanoid.getNormalizedBoneNode('head');
-          const y=head?.getWorldPosition(new THREE.Vector3()).y??pivotCenter.y;
-          camera.zoom=frame.zoom;
-          camera.position.y=pivotCenter.y+(y-pivotCenter.y)*frame.weight*.84;
-          camera.updateProjectionMatrix();
-        }
         if(sceneAction==='hang'){
           modelPivot.position.y+=edgeOffset*frame.weight;
           turnBone('leftUpperLeg',bendAxis,.25*frame.weight);
@@ -686,7 +748,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   function startWave(){
     const action=actions.get('wave');if(!action){host.dataset.animationError='Choose a Wave FBX from the tray.';return;}
     if((seated||lying)&&active&&attachedGesture){
-      try {active=attachedGesture.start(active,action);host.dataset.animation='wave';headChanged();}
+      try {fades.delete(active);active=attachedGesture.start(active,action);host.dataset.animation='wave';headChanged();}
       catch(error){host.dataset.animationError=error instanceof Error?error.message:'Waving unavailable.';return;}
     }else {if(active===action)action.reset().play();else chooseAnimation('wave');}
     gestureUntil=elapsed+action.getClip().duration;
@@ -836,7 +898,13 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     // only the layer owns playback time, including fades and one-shot ends.
     if(requested&&elapsed>=requested.expires)requested=null;
     if(!requested&&!motionLayer.request){const next=asked.next();if(next)requested={...next,expires:elapsed+600};}
-    if(motionLayer.request&&!allowed(motionLayer.request))motionLayer.stop();
+    const playing=motionLayer.request,fits:boolean=allowed(playing);
+    if(playing&&!fits){
+      // Sat down under it: she gets up for it again rather than dropping it.
+      if(!ownRequest&&!requested&&!dragging&&!lying&&!reducedMotion.matches)requested={motion:playing,seconds:playing.loop?motionLayer.remaining(elapsed):lasting(playing,motionLayer.remaining(elapsed)),expires:elapsed+600};
+      motionLayer.stop();
+    }
+    minding();
     // Its own idea gives way to work; a reaction to what was just said comes before thinking it over.
     if(requested?.own&&(quiet||dragging||(requested.reply?phase==='approval'||phase==='error':phase!=='idle')))requested=null;
     if(waitingCue){if(elapsed>=waitingCue.until)waitingCue=undefined;else if(elapsed>=typingUntil&&!locomotion)react(waitingCue.cue);}
@@ -857,6 +925,24 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     const flying=!reducedMotion.matches&&standing&&(locomotion?.kind==='float'||locomotion?.kind==='dash')?locomotion:null;
     // Nothing under it and nowhere it is going: held by the pointer, or sinking to the next edge.
     const loose=reducedMotion.matches||!standing||staged?undefined:dragging?looseMotion('carried'):(locomotion?.kind==='fall'||locomotion?.kind==='thrown')&&!actions.has('fall')?looseMotion('sinking'):undefined;
+    // Through the depth of the screen: how she gets there, and what she does when she is there.
+    const away=!reducedMotion.matches&&standing&&!staged&&!dragging&&!requested&&!motionLayer.request&&locomotion?.kind==='trip'?locomotion:null;
+    if(away){
+      interruptActivity();
+      const {stage,facing}=away,leg=`${stage}:${facing}`,through=away.progress+(elapsed-away.at)/Math.max(.1,away.duration);
+      const act=trip?.act==='lounge'?'close':trip?.act??'close';
+      const going=stage==='back'||(stage==='far'||stage==='mid')&&through<1;
+      if(going){
+        if(tripLeg!==leg||!travel)travel=chooseTravel(facing,away.duration<SHORT_FLIGHT);
+        if(travel){motionLayer.play(travel,elapsed,'travel');motionLayer.scrub(Math.min(1,through)*travel.duration);}
+      }else{
+        const there=stage==='near'?tripMotion(act):stage==='behind'||stage==='beside'?tripMotion('peek'):
+          stage==='far'&&trip?.kind==='far'&&trip.lounge?trip.lounge:looseMotion('floating');
+        if(there)motionLayer.play(there,elapsed,'travel',there.loop?undefined:lasting(there,(trip?.stay??0)+10));
+      }
+      tripLeg=leg;
+      return finish();
+    }
     if(flying){
       travel??=flying.kind==='float'?chooseTravel(flying.facing,flying.duration<SHORT_FLIGHT):travelMotion('travel-dash',flying.facing);
       if(travel){
@@ -865,7 +951,8 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       }
     }else {travel=undefined;motionLayer.play(loose??null,elapsed,'travel');}
     if(flying||loose)interruptActivity();
-    else if(requested&&allowed(requested.motion)&&locomotion?.kind!=='ready'){
+    // Just touched down: her seat is not known yet, and a standing motion would be cut off by it.
+    else if(requested&&allowed(requested.motion)&&locomotion?.kind!=='ready'&&(locomotion||elapsed>=settledAt)){
       ownRequest=Boolean(requested.own);
       motionLayer.play(requested.motion,elapsed,'request',requested.seconds);
       requested=null;
@@ -886,10 +973,14 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
         if(resume&&allowed(builtinMotion(resume.name))){
           flourish=resume;offset=resume.offset;
         }
-        if(!flourish&&!memory.waiting){
+        const idle=!flourish&&!memory.waiting&&!trip&&personality.gestureFrequency>0&&mayTravel();
+        const plan=idle?trips.pick(elapsed,feels()):null;
+        if(plan){startTrip(plan);return finish();}
+        if(!flourish&&!memory.waiting&&!trip){
           const energy=autonomyEnergy(phase,{reducedMotion:reducedMotion.matches,sleeping:idleTracker.sleeping,dragging,speaking:false});
-          const suggestion=flourishes.pick(elapsed,{seated,lively:airReady(),expressive:personality.expressiveness>.8&&personality.movementEnergy>.7,energy:Math.min(1,energy*2*personality.gestureFrequency),sleepy:false});
-          const pick=suggestion?life.choose(suggestion,personality,elapsed):null;
+          const suggestion=flourishes.pick(elapsed,{seated,lively:airReady(),floats:airReady(0,.2),boredom:feels().boredom,expressive:personality.expressiveness>.8&&personality.movementEnergy>.7,energy:Math.min(1,energy*2*personality.gestureFrequency),sleepy:false});
+          // Lying about in the air is a thing to do in itself, not a stand-in for its usual pastime.
+          const pick=!suggestion?null:AIR_FLOURISHES.includes(suggestion)&&life.state(elapsed).patience<=.4?suggestion:life.choose(suggestion,personality,elapsed);
           const m=pick?builtinMotion(pick):undefined;
           if(pick&&m?.stance==='stand'&&AIR_FLOURISHES.includes(pick)){goAirborne(pick);return;}
           if(pick&&m&&allowed(m))flourish={name:pick,until:elapsed+(m.loop?m.duration*2:m.duration)};
@@ -911,12 +1002,15 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     const tall=Math.max(60,host.clientHeight*modelHeight*developmentModelScale*autoScale/(2*restingDistance()*HALF_FOV));
     const carried=inertia.velocity();
     const result=motionLayer.apply(elapsed,delta,plant,{x:carried.x/tall,y:-carried.y/tall},grounded);
-    applyLens(result.lens);
-    if(result.lens&&motionLayer.source!=='drive')keepHeadInView(result.lens);
+    // In the chat another camera draws her: the desktop's lens and screen edges are not hers there.
+    stepDepth(delta);
+    applyLens(staged?0:Math.max(result.lens,.95*closeness()));
+    if(result.lens&&!staged&&!depth.x&&motionLayer.source!=='drive')keepHeadInView(result.lens);
     if(result.weight>0&&vrm.expressionManager)for(const [name,value] of Object.entries(result.face)){const current=vrm.expressionManager.getValue(name)??0;vrm.expressionManager.setValue(name,current+(value-current)*result.weight);}
     askedFaces={};
     for(const name of FACES)if(result.face[name])askedFaces[name]=result.face[name]*result.weight;
     host.dataset.motion=motionLayer.name??'none';
+    host.dataset.trip=trip?`${trip.kind}:${locomotion?.stage??'asked'}`:'none';
     marks.update(work,errandHere(),elapsed,phase==='approval'&&work.step?.stage==='aim',locomotion?.facing??1,locomotion?.kind==='hover');
     }
   }
@@ -933,9 +1027,10 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
 
   const api: AvatarRenderer = {
     observeGeometry(listener){geometryListeners.add(listener);return()=>geometryListeners.delete(listener);},
-    observeConversation(id,message){if(conversation!==id){conversation=id;resetBody();}const cue=director.observe(id,message,elapsed);if(cue&&message?.role==='user')typingUntil=Math.min(typingUntil,elapsed);react(cue);},
+    observeConversation(id,message){if(conversation!==id){conversation=id;resetBody();}const cue=director.observe(id,message,elapsed);if(cue&&message?.role==='user')typingUntil=Math.min(typingUntil,elapsed);if(message?.role==='user')minded=elapsed;react(cue);},
     replayReactions(){return phase==='idle' && !reducedMotion.matches ? director.replay(elapsed) : 0;},
     update(next,detail) { const previous=phase;phase = next;
+      if(next!=='idle')minded=elapsed;
       if(next!==previous){
         if(next==='working'||next==='error')life.event(next,elapsed);
         else if(finishedRun(previous,next))life.event('result',elapsed);
@@ -945,10 +1040,18 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     playMotion(spec){
       const motion=spec.motion!==undefined?normalizeMotion(spec.motion):builtinMotion(String(spec.name??''));
       if(!motion)throw new Error(`There is no built-in motion named "${String(spec.name??'')}".`);
-      const seconds=typeof spec.seconds==='number'&&Number.isFinite(spec.seconds)?Math.min(120,Math.max(.5,spec.seconds)):motion.loop?Math.max(8,motion.duration*2):motion.duration;
+      const seconds=typeof spec.seconds==='number'&&Number.isFinite(spec.seconds)?lasting(motion,Math.min(120,Math.max(.5,spec.seconds))):motion.loop?Math.max(8,motion.duration*2):motion.duration;
       // She is hidden here or on another computer, which plays it from the reply. Nothing waits to play late.
       if(!shown)return {name:motion.name,label:motion.label,seconds};
       if(reducedMotion.matches)throw new Error('Nothing moved: this computer is set to reduce motion.');
+      const plan=spec.motion===undefined&&Object.hasOwn(TRIPS,motion.name)?TRIPS[motion.name]:undefined;
+      // Somewhere to go rather than something to do.
+      if(plan&&mayTravel()&&!motionLayer?.request&&!requested&&!trip){
+        const stay=typeof spec.seconds==='number'&&Number.isFinite(spec.seconds)?Math.min(60,Math.max(1,spec.seconds)):plan.stay;
+        clearScene();memory.reset();response=waitingCue=undefined;director.stop();idleTracker.activity(elapsed);
+        startTrip({...plan,stay},{own:false});
+        return {name:motion.name,label:motion.label,seconds:stay+4};
+      }
       const now=asked.ask({motion,seconds},elapsed,requested?!requested.own:Boolean(motionLayer?.request)&&!ownRequest);
       memory.reset();response=waitingCue=undefined;director.stop();if(now)requested={...now,expires:elapsed+600};flourish=null;idleTracker.activity(elapsed);
       const deferred=motion.stance==='stand'&&(lying||(seated&&(quiet||placementKind===0)))?'This motion needs it standing. It will wait up to ten minutes.':undefined;
@@ -965,7 +1068,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       action.setLoop(THREE.LoopOnce,1);
       action.clampWhenFinished=true;
       action.reset().setEffectiveWeight(1).setEffectiveTimeScale(1).play();
-      if(active)action.crossFadeFrom(active,.2,false);
+      if(active)blend(action,active,.4);
       active=action;
       novelAction=action;
       gestureUntil=elapsed+duration;
@@ -975,6 +1078,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     },
     stopMotion(){
       work.end();
+      trip=null;trips.rest(elapsed,feels(),600);
       clearScene();life.event('stop',elapsed);
       stopNovelClip();
       if(stageCue?.reveal){pointing?.reset();delete host.dataset.replyContact;delete host.dataset.grips;}
@@ -990,7 +1094,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     setShown(value){if(shown===value)return;shown=value;visibility();},
     setBackgroundWork(kind){background=kind==='explore'||kind==='research'?kind:null;},
     touch(point){
-      life.event('touch',elapsed);
+      life.event('touch',elapsed);minded=elapsed;
       if(!vrm)return;
       flourishes.reset();
       const at=point&&[point.x,point.y].every(Number.isFinite)?point:cursor;
@@ -1009,9 +1113,10 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     setLocomotion(value){
       if(staged)return;
       const previous=locomotion?.kind;
-      locomotion=value&&['ready','float','dash','hover','stand','fall','thrown'].includes(value.kind)&&[value.facing,value.progress,value.duration].every(Number.isFinite)?{...value,at:elapsed}:null;
+      locomotion=value&&['ready','float','dash','hover','stand','fall','thrown','trip'].includes(value.kind)&&[value.facing,value.progress,value.duration,value.size??1].every(Number.isFinite)&&(value.size??1)>0?{...value,at:elapsed}:null;
       const next=locomotion?.kind;
       if(next===previous)return;
+      if(!next)settledAt=elapsed+.5;
       if((next==='fall'||next==='thrown')&&vrm)feel('fall');
       if(!next&&(previous==='fall'||previous==='thrown')&&vrm){squashStart=elapsed;feel('land');}
       if(next)idleTracker.activity(elapsed);
@@ -1023,7 +1128,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       panel={x:value.x,y:value.y};if(value.dragging)work.end();
       inertia.observe(value,elapsed);
       if(dragging&&!value.dragging&&vrm)feel('land');
-      if(value.dragging){clearScene();idleTracker.activity(elapsed);}
+      if(value.dragging){trip=null;clearScene();idleTracker.activity(elapsed);}
       if(value.dragging){memory.reset();flourish=null;}
       dragging=value.dragging;
       // Lifted off its seat now, not when native is next asked where it sits.
@@ -1031,7 +1136,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     },
     setCursor(position){cursor=position&&[position.x,position.y].every(Number.isFinite)?position:null;},
     setQuiet(value){
-      if(value){clearScene();stopNovelClip();if(stageCue?.reveal){pointing?.reset();delete host.dataset.replyContact;delete host.dataset.grips;}}
+      if(value){trip=null;clearScene();stopNovelClip();if(stageCue?.reveal){pointing?.reset();delete host.dataset.replyContact;delete host.dataset.grips;}}
       memory.reset();quiet=value;
       flourish=null;
       flourishes.reset();
@@ -1160,11 +1265,13 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
         if(modelPivot && (!stableSupport||Number.isFinite(captureSupportAt)))
           seatOffset=(hipWorld.y-modelPivot.position.y)/Math.max(.001,modelPivot.scale.y);
       }
-      const seat=project(hipWorld);
+      // Where she touches things is told as if she were at her own size and depth: native movement adds the rest.
+      const flat=<T,>(measure:()=>T)=>{if(!depth.x)return measure();aimDepth(false);try{return measure();}finally{aimDepth();}};
+      const seat=flat(()=>project(hipWorld));
       const bounds=new THREE.Box3();for(const name of Object.keys(vrm.humanoid.humanBones) as import('@pixiv/three-vrm').VRMHumanBoneName[]){const node=vrm.humanoid.getRawBoneNode(name);if(node)bounds.expandByPoint(node.getWorldPosition(new THREE.Vector3()));}const soleY=bounds.min.y-modelHeight*developmentModelScale*autoScale*.02,standWorld=new THREE.Vector3(hipWorld.x,soleY,hipWorld.z);bounds.expandByScalar(modelHeight*developmentModelScale*autoScale*.09);const corners=[];for(const x of [bounds.min.x,bounds.max.x])for(const y of [bounds.min.y,bounds.max.y])for(const z of [bounds.min.z,bounds.max.z])corners.push(project(new THREE.Vector3(x,y,z)));
       const x=Math.max(0,Math.min(...corners.map(p=>p.x))),y=Math.max(0,Math.min(...corners.map(p=>p.y)));const right=Math.min(innerWidth,Math.max(...corners.map(p=>p.x))),bottom=Math.min(innerHeight,Math.max(...corners.map(p=>p.y)));
       // Contact uses the evaluated skeleton, independent of generous pointer hit padding.
-      const floorContact=project(new THREE.Vector3(bounds.getCenter(new THREE.Vector3()).x,bounds.min.y+modelHeight*developmentModelScale*.06,bounds.getCenter(new THREE.Vector3()).z)).y;
+      const floorContact=flat(()=>project(new THREE.Vector3(bounds.getCenter(new THREE.Vector3()).x,bounds.min.y+modelHeight*developmentModelScale*.06,bounds.getCenter(new THREE.Vector3()).z)).y);
       const contact={x:seat.x,y:lying?Math.min(innerHeight,Math.max(0,floorContact)):seat.y};
       if(seated||lying){if(!stableSupport)stableSupport=contact;if(elapsed>=captureSupportAt){stableSupport=contact;captureSupportAt=Infinity;}}
       const support=(seated||lying)?stableSupport??contact:contact;
@@ -1182,14 +1289,14 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       // Native placement must not attach to a contact measured midway through a pose blend.
       const supportReady=!(seated||lying)||captureSupportAt===Infinity;
       // Where native movement stands it; held steady while a move runs.
-      if(!stand||((!locomotion||(locomotion.kind==='ready'&&!seated))&&!motionLayer?.airborne))stand=project(standWorld);
+      if(!stand||((!locomotion||(locomotion.kind==='ready'&&!seated))&&!motionLayer?.airborne))stand=flat(()=>project(standWorld));
       // A motion that holds it in place, or one it was asked to play, keeps it put.
       const autonomy=motionLayer?.holding||motionLayer?.source==='request'?0:autonomyEnergy(phase,{reducedMotion:reducedMotion.matches,sleeping:idleTracker.sleeping,dragging,speaking:speech.speaking(performance.now()/1000)});
       // A standing motion asked for on a seat: get up for it, clear of the edge if it leaves the ground.
       const rise=requested?.motion.stance==='stand'&&!quiet&&!reducedMotion.matches&&!dragging&&elapsed>=typingUntil&&!stageCue?requested:null;
       const standFor=rise?{standFor:rise.seconds+.35,lift:airborne(rise.motion)?1:0}:locomotion?.kind==='hover'||locomotion?.kind==='stand'?{standFor:motionLayer?.remaining(elapsed)??0}:{};
       const goal=pointingTarget?{goalX:pointingTarget.x,goalY:pointingTarget.y}:{};
-      return{placement:placementKind,supportReady,headReady:elapsed>=headSettlesAt,seatX:support.x,seatY:support.y,feetY:bottom,standX:Math.max(0,stand.x),standY:Math.max(0,stand.y),autonomy:sceneAction||quiet||elapsed<typingUntil||stageCue||memory.waiting?0:Math.min(1,autonomy*2*personality.movementEnergy),...goal,...standFor,errand:Boolean(work.step&&drives()),aloft:Boolean(motionLayer?.airborne||(locomotion&&locomotion.kind!=='ready')),hit:pointerHit,head};
+      return{placement:placementKind,supportReady,headReady:elapsed>=headSettlesAt,seatX:support.x,seatY:support.y,feetY:bottom,standX:Math.max(0,stand.x),standY:Math.max(0,stand.y),autonomy:sceneAction||quiet||elapsed<typingUntil||stageCue||memory.waiting?0:Math.min(1,autonomy*2*personality.movementEnergy),...goal,...standFor,errand:Boolean(work.step&&drives()),aloft:Boolean(motionLayer?.airborne||(locomotion&&locomotion.kind!=='ready')),through:depth.x>.47,centreX:rect.x+rect.width/2,centreY:rect.y+rect.height/2,...(trip?{trip:{id:trip.id,kind:trip.kind,stay:trip.stay,reach:trip.reach}}:{}),hit:pointerHit,head};
     },
     setAppearance(value){
       appearance=value;showAppearance();
@@ -1234,7 +1341,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       try{faces=createFaceRig(next);}catch{faces=undefined;}
       host.dataset.faceRig=faces?.kind??'none';
       hairOcclusion=createHairSurfaceOcclusion(next,(nextLook??anime)?.materials);drawn=nextLook;showAppearance();
-      vrm = next;stableSupport=undefined;captureSupportAt=elapsed;poseAlternate=false;poseSwitchAt=Infinity;actions.clear();active=undefined;mixer=new THREE.AnimationMixer(next.scene);
+      vrm = next;stableSupport=undefined;captureSupportAt=elapsed;poseAlternate=false;poseSwitchAt=Infinity;actions.clear();fades.clear();active=undefined;mixer=new THREE.AnimationMixer(next.scene);
       pointing=createPointingRig(name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName));
       const waveRig=createAttachedWaveRig(name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName));
       attachedGesture=createAttachedGesture(mixer,waveRig.bindings,.35,waveRig.adapt);
@@ -1265,7 +1372,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       plant=createStance(modelPivot,next.scene,
         name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName),
         node=>gazeBones.push({node,base:node.quaternion.clone()}));
-      motionLayer=createMotionLayer({viewer:()=>camera.position,surface:touchPoint,vrm:next,pivot:modelPivot,scene,modelHeight:size.y,floorLocal:feetOffset,remember:node=>gazeBones.push({node,base:node.quaternion.clone()})});
+      motionLayer=createMotionLayer({viewer:()=>(staged?stageCamera:camera).position,surface:touchPoint,vrm:next,pivot:modelPivot,scene,modelHeight:size.y,floorLocal:feetOffset,remember:node=>gazeBones.push({node,base:node.quaternion.clone()})});
       resetBody();
       mood.reset();inertia.reset();idleTracker.reset(elapsed);sleepWeight=0;dragWeight=0;hopStart=patStart=-Infinity;lastHead=undefined;pokes.length=0;springBase.clear();mouth.reset();speech.reset();speechAccent=0;locomotion=null;stand=undefined;squashStart=-Infinity;
       // Spring settings are world-space lengths/forces in three-vrm 3.5.5.
