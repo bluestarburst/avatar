@@ -174,7 +174,7 @@ class ProfilesStatusToolTest(unittest.TestCase):
         self.assertIn('Curiosity (background_claim)', result['summary'])
         self.assertIn('background claim on curiosity', result['summary'])
         self.assertIn('window: 1 open runs, 1 streaming, 0 approvals', result['summary'])
-        self.assertEqual(result['next'], STATUS['next'])
+        self.assertIn(STATUS['next'], result['next'])
 
     def test_present_says_nothing_is_working_when_idle(self):
         idle = json.loads(json.dumps(STATUS))

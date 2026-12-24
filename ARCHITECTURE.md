@@ -897,12 +897,32 @@ To retire or rename a profile:
     control Hermes operates. It dashes beside it, hovers there following the
     window, and returns to its seat afterwards.
   - **Renderer state:** scene events carry `motion` (ready, float, fall,
-    thrown, stand, dash, hover). The renderer plays motion scripts for these unless the tray's
+    thrown, stand, dash, hover, trip). The renderer plays motion scripts for these unless the tray's
     optional Falling or Celebrating slot holds a humanoid
     FBX (Mixamo, "In Place") or VRM Animation (`.vrma`, for example VRoid's
     official motion pack).
+  - **Depth:** the screen is the front of a deep room. The renderer decides on a
+    trip (`depth.ts`) and sends it as `trip` in the geometry; the engine picks the
+    places and flies it (`placement/locomotion/trip.rs`): up to the glass, far off,
+    round the room, or behind a window. Size is the renderer's camera (`zoom` plus
+    the close lens), so her body, hair and seat keep their own scale. Behind a
+    window nothing is masked: the overlay window itself is placed directly below
+    that window (`Overlay::stack`), and only while she is clear of its edge, so
+    Windows hides her exactly. Only windows with free room above or beside them
+    qualify. The overlay is topmost again for the rest of the trip. Large, she lets
+    clicks through, and any click sends her back.
+  - **When she goes:** `feeling()` combines her character, the mood Personality last
+    set as it wears off, what just happened, and how long nobody has minded her into
+    energy, valence and boredom. They set how often (about eight minutes apart when
+    calm, a little over one when excited), which kind, how far, and how long she
+    lies about in the air (`LINGER`). Calm, she does not cover the screen. An
+    argument, a triumph or "come here" in the conversation can bring her to the
+    glass at most every 75 seconds. The Movement menu and `avatar motion play
+    come-close`, `go-far`, `tour`, `hide` and `scold` ask for one by name.
+  - **Timing:** the overlay window moves once per displayed frame (`DwmFlush`).
   - **macOS:** the Swift controller does not move the avatar on its own, and
-    it ignores these geometry fields.
+    it ignores these geometry fields. A trip plays as a motion in place instead:
+    she comes nearer and goes farther, but not behind windows.
 - **Acting out computer use (Windows).** Hermes owns `computer_use`, its driver
   and its approvals. The `assistant-status` plugin registers Hermes' public
   `pre_tool_call`, `post_tool_call` and `on_session_end` hooks and reports each
@@ -989,8 +1009,20 @@ To retire or rename a profile:
   `avatar_profiles_status` tool runs `avatar profiles status`, which composes
   the desktop activity snapshot (idle, background claim, priority) with the open
   window's `profiles.status` action (per-conversation open runs, streaming and
-  approvals). Contracts tell every profile to call this for "who is working" and
-  not to invent busy state from the settings card.
+  approvals). Contracts tell every profile to call this for whether Avatar's own
+  team is working and not to invent busy state from the settings card. It knows
+  no other app, and says so in its description and its result.
+- **Things Avatar does not know.** A question about another app, tool or service
+  on the computer, or a name it does not recognise, goes to a teammate: Builder
+  for this computer, Researcher for the outside world. The teammate contract tells
+  them to look on the computer first, read the tool's own help, change nothing,
+  and end with what it is and the command that shows it. When their answer
+  arrives, `_save_learned` in the `assistant-settings` plugin compares it with
+  Hermes' `MEMORY.md` and adds what is missing: name, what it is, and only
+  commands or places the answer really contains, never today's state or a secret.
+  The model did this by itself in about half of replays, and repeated entries it
+  already had. Replayed on Qwen4 35B IQ3, unknown-app questions were handed off in
+  6 of 16 before and 40 of 40 after, with 30 of 30 everyday turns unchanged.
 - **Handoff decisions.** Hermes decides when to hand off: Bot Mode's
   `message_agent` protocol ("ask <name>" is a handoff), its tool-use guidance
   (`tool_use_enforcement`), its stall guard, and its rejection of calls to tools
