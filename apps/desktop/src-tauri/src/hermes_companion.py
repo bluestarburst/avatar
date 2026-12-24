@@ -1026,7 +1026,7 @@ _said = {}       # session -> what the person said, before Hermes adds context
 _last = None     # the conversation as last sent, with its reply
 _job = None      # the one private request in flight or finished
 _heard = None    # (text, time) of an interruption not matched to a reply yet
-_cuts = None     # digest of a full reply -> the part that was heard
+_cuts = None     # place of a full reply -> the part that was heard
 _door = False
 
 
@@ -1106,7 +1106,7 @@ def progress(message):
                 _job.cancel()
             _job = None
         elif kind in ('warm', 'draft') and _last is not None:
-            messages = as_heard([*_last['body']['messages'], _last['reply'], _last['ask']])[:-1]
+            messages = as_heard([*_last['before'], _last['reply'], _last['ask']])[:-1]
             warming = _job if _job is not None and _job.kind == 'warm' and not _job.cancelled else None
             if kind == 'warm':
                 if warming is None or warming.done.is_set() or warming.body['messages'] != messages:
@@ -1166,6 +1166,17 @@ def _write(path, value):
     os.replace(fresh, path)
 
 
+def _replies(messages):
+    """Each spoken reply with its place: its text and the message it answered. Text alone can repeat."""
+    asked = None
+    for index, message in enumerate(messages):
+        content = message.get('content')
+        if message.get('role') == 'user':
+            asked = content
+        elif message.get('role') == 'assistant' and isinstance(content, str) and not message.get('tool_calls'):
+            yield index, content, digest([asked, content.strip()])
+
+
 def as_heard(messages):
     """The same messages, with interrupted replies cut where the person stopped hearing."""
     global _heard, _cuts
@@ -1176,15 +1187,13 @@ def as_heard(messages):
                 _cuts = loaded if isinstance(loaded, dict) else {}
             except (OSError, ValueError):
                 _cuts = {}
+        replies = list(_replies(messages))
         if _heard is not None and messages and messages[-1].get('role') == 'user':
             heard, at = _heard
-            for message in reversed(messages):
-                content = message.get('content')
-                if message.get('role') != 'assistant' or not isinstance(content, str) or message.get('tool_calls'):
-                    continue
+            for _, content, place in reversed(replies):
                 if _squeeze(content).startswith(_squeeze(heard)):
                     if len(_squeeze(content)) > len(_squeeze(heard)):
-                        _cuts[digest(content)] = heard + CUT
+                        _cuts[place] = heard + CUT
                         for old in list(_cuts)[:-CUTS]:
                             del _cuts[old]
                         _write(_cuts_path(), _cuts)
@@ -1192,15 +1201,13 @@ def as_heard(messages):
                     break
             if _heard is not None and time.monotonic() - at > 120:
                 _heard = None
-        if not _cuts:
+        cut = {index: _cuts[place] for index, _, place in replies if place in _cuts}
+        if not cut:
             return messages
-        return [{**message, 'content': _cuts[digest(message['content'])]}
-                if message.get('role') == 'assistant' and isinstance(message.get('content'), str)
-                and not message.get('tool_calls') and digest(message['content']) in _cuts else message
-                for message in messages]
+        return [{**message, 'content': cut[index]} if index in cut else message for index, message in enumerate(messages)]
 
 
-def _remember(session_id, url, body, response):
+def _remember(session_id, url, before, body, response):
     """Keep the finished exchange, so the next turn's request can be foreseen."""
     global _last
     _open_door()
@@ -1219,7 +1226,7 @@ def _remember(session_id, url, body, response):
     if thought and (not earlier or any('reasoning' in entry for entry in earlier)):
         reply['reasoning'] = thought
     with _lock:
-        _last = dict(session=session_id, url=url, body=body, reply=reply, ask=asks[-1],
+        _last = dict(session=session_id, url=url, before=before, body=body, reply=reply, ask=asks[-1],
                      context=content[len(said.strip()):])
 
 
@@ -1233,8 +1240,9 @@ def pre_llm_call(session_id='', user_message='', **kwargs):
 def llm_execution(request=None, next_call=None, session_id='', platform='', base_url='', api_mode='', **kwargs):
     if platform == 'cron' or not isinstance(request, dict) or not isinstance(request.get('messages'), list):
         return next_call(request)
-    messages = as_heard(request['messages'])
-    if messages is not request['messages']:
+    before = request['messages']
+    messages = as_heard(before)
+    if messages is not before:
         request = {**request, 'messages': messages}
     if api_mode != 'chat_completions' or urlsplit(str(base_url)).hostname not in LOCAL:
         return next_call(request)
@@ -1252,7 +1260,7 @@ def llm_execution(request=None, next_call=None, session_id='', platform='', base
         response = next_call(request)
     try:
         if body is not None:
-            _remember(session_id, str(base_url), body, response)
+            _remember(session_id, str(base_url), json.loads(json.dumps(before)), body, response)
     except Exception:
         logger.debug('voice head start not kept', exc_info=True)
     return response

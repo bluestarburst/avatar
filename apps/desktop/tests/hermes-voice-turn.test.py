@@ -124,6 +124,20 @@ class VoiceTurn(unittest.TestCase):
         self.assertEqual(self.turn('How deep?'), 'Draft for: How deep?')
         self.assertEqual(len(self.asked), 1)
 
+    def test_a_cut_belongs_to_one_reply_even_when_the_same_words_are_said_again(self):
+        self.turn('Hello.', reply='It is deep. It is salty.')
+        self.turn('Tell me about the sea.', reply='It is deep. It is salty.')
+        self.plugin.progress({'kind': 'heard', 'text': 'It is deep.'})
+        self.turn('Again?', reply='It is deep.\u2014 And blue.')
+        self.plugin.progress({'kind': 'heard', 'text': 'It is'})
+        self.plugin.progress({'kind': 'draft', 'text': 'Why?'})
+        self.assertEqual([entry['content'] for entry in self.plugin._job.body['messages'] if entry['role'] == 'assistant'],
+                         ['It is deep. It is salty.', 'It is deep.\u2014', 'It is\u2014'])
+        for _ in range(200):
+            if self.plugin._job.done.is_set(): break
+            time.sleep(.01)
+        self.assertEqual(self.turn('Why?'), 'Draft for: Why?')
+
     def test_any_difference_discards_the_draft(self):
         for label, said, extra in (('words', 'What time is it in Rome?', {}), ('options', 'What time is it?', {'temperature': 0.1})):
             with self.subTest(label):
