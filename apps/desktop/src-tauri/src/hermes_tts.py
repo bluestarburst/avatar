@@ -136,6 +136,11 @@ def main():
     replies = sys.stdout
     if args.operation == "serve":
         sys.stdout = sys.stderr
+        # Hermes gives a voice it has not loaded to Microsoft's online Edge voice and
+        # still reports the selected name. This process speaks only with local
+        # engines, so that package must be neither importable nor installed here.
+        sys.modules["edge_tts"] = None
+        os.environ["HERMES_DISABLE_LAZY_INSTALLS"] = "1"
     save_config, synthesize = qualify()
     root = Path(args.root)
     if args.operation == "configure":
@@ -154,7 +159,7 @@ def main():
                     raise ValueError("Invalid speech chunk or speed.")
                 result = json.loads(synthesize(text, output_path=request["output"], speed=speed))
                 if not result.get("success"):
-                    raise RuntimeError(result.get("error", "Hermes TTS failed."))
+                    raise RuntimeError(f"The local voice did not speak: {result.get('error', 'no reason given')}")
                 if result.get("provider") != args.provider:
                     raise RuntimeError("Hermes did not use the selected speech engine.")
             else:

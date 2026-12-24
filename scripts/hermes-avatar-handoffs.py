@@ -136,7 +136,7 @@ def product_prompts(templates: Path = TEMPLATES_TS, companion: Path = COMPANION_
     missing = set(wanted) - set(constants)
     if missing:
         raise ValueError(f'{sorted(missing)} not found in product source')
-    prompts[AVATAR] = {'displayName': 'Teto', 'instructions': constants['COMPANION_PERSONA'],
+    prompts[AVATAR] = {'displayName': 'Avatar', 'instructions': constants['COMPANION_PERSONA'],
                        'managedContract': constants['CONVERSATION_CONTRACT'],
                        'agentOptions': constants['CONVERSATION_AGENT_OPTIONS']}
     for name in SPECIALISTS:

@@ -19,7 +19,6 @@ use tokio_tungstenite::{
 };
 
 const CHUNK_BYTES: usize = 9_600;
-const PROFILE: &str = "assistant-companion";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpeakOutcome {
@@ -57,11 +56,9 @@ pub async fn speak(app: &tauri::AppHandle, request_id: String, text: String) -> 
     let mut url = reqwest::Url::parse(&base).map_err(|_| "Hermes speech stream is unavailable.".to_string())?;
     url.set_scheme("ws").map_err(|_| "Hermes speech stream is unavailable.".to_string())?;
     url.set_path("/api/audio/speak-stream");
-    {
-        let mut query = url.query_pairs_mut();
-        query.append_pair("token", &token);
-        query.append_pair("profile", PROFILE);
-    }
+    // No profile: Hermes keeps plugin voices per profile and Avatar's is in the
+    // main home. In any other, Hermes would speak with its online default.
+    url.query_pairs_mut().append_pair("token", &token);
     let (stop_tx, stop_rx) = watch::channel(false);
     {
         let mut live = live_speech().lock().map_err(|_| "Call speech is unavailable.".to_string())?;

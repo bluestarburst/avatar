@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  findVenvPython,
+  findHermesPython,
   listHermesContracts,
   locateHermesSource,
   unittestVerdict,
@@ -25,7 +25,7 @@ try {
 } catch (error) {
   fail(error.message);
 }
-const python = findVenvPython(source);
+const python = findHermesPython(source);
 if (!python) fail(`No venv or .venv Python in ${source}`);
 const contracts = listHermesContracts(testsDirectory);
 if (!contracts.length) fail(`No Hermes contract tests found in ${testsDirectory}`);

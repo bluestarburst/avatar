@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 it.each([16000, 44100, 48000])("emits ordered 100 ms PCM16 microphone packets at %i Hz", sampleRate => {
   const frames: Int16Array[] = [];
   let processor!: { process(inputs: Float32Array[][]): boolean };
-  const code = readFileSync(fileURLToPath(import.meta.url).replace(/tests[\\/]call-pcm-worklet.test.ts$/, "src/callPcmWorklet.js"), "utf8");
+  const code = readFileSync(fileURLToPath(import.meta.url).replace(/tests[\\/]call-pcm-worklet.test.ts$/, "src/speech/callPcmWorklet.js"), "utf8");
   runInNewContext(code, {
     sampleRate,
     AudioWorkletProcessor: class {

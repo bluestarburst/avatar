@@ -1146,9 +1146,12 @@ To retire or rename a profile:
   configure`. OmniVoice remains a command provider with no streaming.
   An in-call Pocket clause at speed 1 opens Hermes' public WebSocket
   `/api/audio/speak-stream` on the management server. Loopback accepts the
-  management session token; one-use socket tickets belong to the Webapp. The
-  query `profile=assistant-companion` selects Avatar's home, and Pocket reads that
-  home with `get_hermes_home()` so the profile file is found. PCM (int16,
+  management session token; one-use socket tickets belong to the Webapp. It names
+  no profile: Hermes keeps plugin voices per profile, and Pocket is registered in
+  the main home. Where a selected voice is not registered, Hermes speaks with its
+  online Edge default and still reports the selected name. Call start and Discord
+  preparation therefore refuse until Avatar's plugin has registered the local
+  voice, and the speech helper process cannot load the Edge package. PCM (int16,
   24 kHz, mono) is forwarded on `assistant_call_speech` as a start frame, sequenced
   chunks, then end. Four frames may be unacked. Stop and hang-up send
   `{"stop":true}`. A Hermes `fallback`, a rate other than 24 kHz, or any failure

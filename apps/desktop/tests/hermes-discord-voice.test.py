@@ -95,6 +95,8 @@ class DiscordVoiceContracts(unittest.TestCase):
                     self.assertEqual(saved['stt']['provider'], 'avatar-parakeet')
                     self.assertEqual(saved['tts']['provider'], engine)
                     self.assertEqual(saved['keep_me'], 7)
+                save_config({'tts': {'provider': 'pocket', 'providers': {'pocket': {'type': None, 'command': None}}}}, merge_existing=True)
+                with self.assertRaisesRegex(ValueError, 'Prepare OmniVoice or Pocket'): voice.discord_control({'action':'prepare'})
                 with patch.object(voice._provider, 'is_available', return_value=False):
                     with self.assertRaises(ValueError): voice.discord_control({'action':'prepare'})
                 for body in ({'action':'join'}, {'action':'prepare','command':'anything'}):

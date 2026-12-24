@@ -17,7 +17,8 @@ it("keeps chat usable while mute, audio and hang-up control the same native call
     return { active: params.action !== "stop", muted, speaker };
   });
   const session = createNativeVoiceSession({ control, ensureConversation: async () => ({ conversationId: "main" }),
-    sendPrompt: async () => undefined, stopPresentationSpeech() {} });
+    sendPrompt: async () => undefined, stopPresentationSpeech() {},
+    createMicrophone: () => ({ async start() {}, async stop() {}, async mute() {}, async speaker() {} }) });
   function View() {
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
     return <><textarea aria-label="Chat message" /><button onClick={() => void session.start("pocket")}>Call Teto</button>
@@ -32,7 +33,7 @@ it("keeps chat usable while mute, audio and hang-up control the same native call
   await user.click(screen.getByRole("button", { name: "Disable call audio" }));
   expect(screen.getByRole("button", { name: "Enable call audio" }).getAttribute("aria-pressed")).toBe("false");
   await user.click(screen.getByRole("button", { name: "Hang up call" }));
-  expect(screen.queryByRole("region", { name: "Call with Teto" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Voice call" })).toBeNull();
   const ids = control.mock.calls.map(([request]) => request.session_id);
   expect(new Set(ids).size).toBe(1);
 });

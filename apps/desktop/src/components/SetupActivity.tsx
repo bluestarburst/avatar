@@ -88,7 +88,7 @@ export function SetupActivity({ nativeDiagnostics = true, liveRuntimeProgress = 
       </SetupDetails>
     </div>
     {(onConfigureModels || (!running && onRetry)) ? <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-secondary px-4 py-2.5">
-      {onConfigureModels ? <Button variant="ghost" onClick={onConfigureModels}><Settings aria-hidden="true" />Local engine settings</Button> : null}
+      {onConfigureModels ? <Button variant="ghost" onClick={onConfigureModels}><Settings aria-hidden="true" />AI providers</Button> : null}
       {!running && onRetry ? <Button variant={error ? "default" : "secondary"} disabled={retrying} onClick={onRetry}><RefreshCw aria-hidden="true" />{retrying ? "Starting setup…" : error ? "Retry setup" : "Set up assistant"}</Button> : null}
     </footer> : null}
   </section>;

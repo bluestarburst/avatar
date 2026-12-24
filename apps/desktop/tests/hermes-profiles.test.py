@@ -117,21 +117,21 @@ class ProfileContracts(unittest.TestCase):
         import hermes_companion as companion
         from hermes_cli.default_soul import DEFAULT_SOUL_MD
         mark = 'You are the conversational companion, not the execution worker.'
-        companion = self.home / 'profiles' / companion.PROFILE
-        companion.mkdir(parents=True)
-        (companion / 'SOUL.md').write_text(companion.COMPANION_PERSONA, encoding='utf-8')
+        character = self.home / 'profiles' / companion.PROFILE
+        character.mkdir(parents=True)
+        (character / 'SOUL.md').write_text(companion.COMPANION_PERSONA, encoding='utf-8')
         (self.home / 'SOUL.md').write_text(DEFAULT_SOUL_MD, encoding='utf-8')
         companion.configure_default_identity()
         execution = (self.home / 'SOUL.md').read_text(encoding='utf-8')
-        self.assertIn('Kasane Teto', execution)
+        self.assertIn('You are Avatar', execution)
         self.assertNotIn(mark, execution)
-        self.assertIn(mark, (companion / 'SOUL.md').read_text(encoding='utf-8'))
+        self.assertIn(mark, (character / 'SOUL.md').read_text(encoding='utf-8'))
         for template in ('research', 'general'):
             with self.subTest(template=template):
                 (self.home / 'SOUL.md').write_text(companion.COMPANION_PERSONA, encoding='utf-8')
                 self.id = 'qa-' + uuid.uuid4().hex[:12]
                 created = self.create(template)
-                self.assertIn('Kasane Teto', created['instructions'])
+                self.assertIn('You are Avatar', created['instructions'])
                 self.assertNotIn(mark, created['instructions'])
                 if template == 'research':
                     self.assertIn('primary sources', created['instructions'])
@@ -139,9 +139,9 @@ class ProfileContracts(unittest.TestCase):
     def test_installed_specialists_lose_only_the_copied_companion_role(self):
         import hermes_companion as companion
         mark = 'You are the conversational companion, not the execution worker.'
-        companion = self.home / 'profiles' / companion.PROFILE
-        companion.mkdir(parents=True)
-        (companion / 'SOUL.md').write_text(companion.COMPANION_PERSONA, encoding='utf-8')
+        character = self.home / 'profiles' / companion.PROFILE
+        character.mkdir(parents=True)
+        (character / 'SOUL.md').write_text(companion.COMPANION_PERSONA, encoding='utf-8')
         (self.home / 'SOUL.md').write_text(companion.COMPANION_PERSONA, encoding='utf-8')
         research = self.home / 'profiles' / 'research'
         research.mkdir(parents=True)
@@ -156,10 +156,10 @@ class ProfileContracts(unittest.TestCase):
         self.assertNotIn(mark, (self.home / 'SOUL.md').read_text(encoding='utf-8'))
         repaired = (research / 'SOUL.md').read_text(encoding='utf-8')
         self.assertNotIn(mark, repaired)
-        self.assertIn('Kasane Teto', repaired)
+        self.assertIn('You are Avatar', repaired)
         self.assertTrue(repaired.endswith(f'{chr(10) * 2}{template}{chr(10)}'), repaired[-120:])
         self.assertEqual((custom / 'SOUL.md').read_text(encoding='utf-8'), edited)
-        self.assertIn(mark, (companion / 'SOUL.md').read_text(encoding='utf-8'))
+        self.assertIn(mark, (character / 'SOUL.md').read_text(encoding='utf-8'))
         self.assertFalse(companion.configure_default_identity(verify_only=True))
 
     def test_stale_edits_confirmation_and_busy_owner_do_not_change_native_state(self):

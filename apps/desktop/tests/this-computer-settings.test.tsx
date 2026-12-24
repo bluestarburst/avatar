@@ -128,7 +128,7 @@ it("offers live setup progress and recovery controls from Computer & runtimes", 
   expect(setup.getByText("Hermes could not start.")).toBeTruthy();
   await user.click(setup.getByRole("button", { name: "Download diagnostics" }));
   expect(await setup.findByText("Diagnostics saved.")).toBeTruthy();
-  await user.click(setup.getByRole("button", { name: "Local engine settings" }));
+  await user.click(setup.getByRole("button", { name: "AI providers" }));
   expect(openProviders).toHaveBeenCalledOnce();
   await user.click(setup.getByRole("button", { name: "Retry setup" }));
   expect(await setup.findByText("Installing components")).toBeTruthy();

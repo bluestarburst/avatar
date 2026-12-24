@@ -1,0 +1,4 @@
+# The library crates commit no lockfile. Pick dependency versions the installed
+# Rust can build, rather than the newest ones.
+[resolver]
+incompatible-rust-versions = "fallback"

@@ -140,8 +140,7 @@ describe("runLocalAutoSetup", () => {
     } finally {
       avatarLlama.local = false;
     }
-    expect(avatarLlama.downloaded[0]).toBe("Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS");
-    expect(avatarLlama.downloaded).toHaveLength(3);
+    expect(avatarLlama.downloaded).toEqual(["Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS", "Qwen3.5-4B-Q4_K_M"]);
     expect(avatarLlama.served).toEqual(["Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS"]);
     expect(sent).toEqual([]);
     expect(saved[0]!.entries[0]).toMatchObject({ engine: "avatar-llama", model: "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS" });

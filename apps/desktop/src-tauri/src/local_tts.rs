@@ -268,10 +268,9 @@ fn helper(
     app: &AppHandle,
     operation: &str,
     model: VoiceModel,
-    home: Option<&std::path::Path>,
 ) -> Result<Command, String> {
     let directory = assets(app, model)?;
-    let (python, source, default_home) = crate::hermes_backend::speech_runtime(app)?;
+    let (python, source, home) = crate::hermes_backend::speech_runtime(app)?;
     let mut command = crate::hidden_process::command(python);
     command
         .arg(directory.join("hermes_tts.py"))
@@ -280,7 +279,7 @@ fn helper(
         .arg("--source")
         .arg(source)
         .arg("--home")
-        .arg(home.unwrap_or(&default_home))
+        .arg(home)
         .arg("--root")
         .arg(directory)
         .stdin(Stdio::null());
@@ -314,11 +313,6 @@ pub fn prepare(app: &AppHandle, model: VoiceModel) -> Result<(), String> {
     let _owner = crate::assistant_setup::runtime_configuration_reader()?;
     let directory = assets(app, model)?;
     speech_request(app, &directory, model, serde_json::json!({"operation":"prepare"}), || Ok(()))?;
-    let (_, _, home) = crate::hermes_backend::speech_runtime(app)?;
-    let companion = home.join("profiles/assistant-companion");
-    if companion.join("config.yaml").is_file() {
-        checked(helper(app, "configure", model, Some(&companion))?)?;
-    }
     // Switching engines releases the other warm model before loading this one.
     let other_model = match model { VoiceModel::Omnivoice => VoiceModel::Pocket, VoiceModel::Pocket => VoiceModel::Omnivoice };
     let other = root_for(app, other_model)?;
@@ -596,7 +590,7 @@ fn speech_request(
         None => {
             let log = fs::OpenOptions::new().create(true).append(true).open(directory.join("playback.log"))
                 .map_err(|e| e.to_string())?;
-            let mut command = helper(app, "serve", model, None)?;
+            let mut command = helper(app, "serve", model)?;
             command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log);
             #[cfg(unix)]
             command.process_group(0);
