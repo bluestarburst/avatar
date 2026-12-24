@@ -125,7 +125,6 @@ export function createFloorRest(bone: Bone, remember: (node: THREE.Object3D) => 
   return (weight: number, height: number): THREE.Vector3[] | undefined => {
     touched.clear();
     const hips = bone('hips'); if (!hips) return;
-    const spot = new THREE.Vector3();
     /** How far the skin around this joint reaches below it, in the pose she is in now. */
     const thick = (name: string) => {
       const points = flesh.get(name);
@@ -133,7 +132,10 @@ export function createFloorRest(bone: Bone, remember: (node: THREE.Object3D) => 
       let low = Infinity;
       for (const skin of points) {
         let y = 0;
-        for (const { node, at: place, share } of skin) y += share * spot.copy(place).applyMatrix4(node.matrixWorld).y;
+        for (const { node, at: { x, y: up, z }, share } of skin) {
+          const e = node.matrixWorld.elements; // Only the height of the point is needed.
+          y += share * (e[1] * x + e[5] * up + e[9] * z + e[13]);
+        }
         low = Math.min(low, y);
       }
       return THREE.MathUtils.clamp(at(bone(name)!).y - low, 0, usual(name) * height * 2.5);
