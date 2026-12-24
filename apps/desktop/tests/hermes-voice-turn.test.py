@@ -65,7 +65,7 @@ class VoiceTurn(unittest.TestCase):
         self.history = [{'role': 'system', 'content': 'Be brief.'}]
         self.asked = []
 
-    def turn(self, said, reply='Sure thing.', session='main', url=None, platform='acp', **extra):
+    def turn(self, said, reply='Sure thing.', session='main', url=None, platform='acp', thought=None, **extra):
         """One Hermes turn: its hook, then its request through the middleware."""
         self.plugin.pre_llm_call(session_id=session, user_message=said)
         self.history.append({'role': 'user', 'content': said + CONTEXT})
@@ -74,11 +74,12 @@ class VoiceTurn(unittest.TestCase):
 
         def hermes(sent):
             self.asked.append(sent)
-            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=reply, tool_calls=None))])
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=reply, tool_calls=None, reasoning_content=thought))])
         response = self.plugin.llm_execution(request=request, next_call=hermes, session_id=session, platform=platform,
                                              base_url=url or self.url, api_mode='chat_completions')
         text = response.choices[0].message.content
-        self.history.append({'role': 'assistant', 'content': text})
+        kept = {'reasoning': thought, 'reasoning_content': thought} if thought else {}
+        self.history.append({'role': 'assistant', 'content': text, **kept})
         return text
 
     def settle(self, count):
@@ -99,6 +100,29 @@ class VoiceTurn(unittest.TestCase):
         self.settle(2)
         self.assertEqual(self.turn('What time is it?'), 'Draft for: What time is it?')
         self.assertEqual(len(self.asked), 1, 'the draft was the request Hermes was about to make')
+
+    def test_a_draft_still_matches_when_hermes_sends_back_the_replies_own_thinking(self):
+        for said in ('Hello.', 'And you?'):
+            self.turn(said, thought=f'They said {said}')
+            self.plugin.progress({'kind': 'draft', 'text': 'What time is it?'})
+            for _ in range(200):
+                if self.plugin._job.done.is_set(): break
+                time.sleep(.01)
+            before = len(self.asked)
+            self.assertEqual(self.turn('What time is it?', thought='Again.'), 'Draft for: What time is it?')
+            self.assertEqual(len(self.asked), before)
+
+    def test_after_an_interruption_the_draft_reads_only_what_was_heard(self):
+        self.turn('Tell me about the sea.', reply='It is deep. It is salty.')
+        self.plugin.progress({'kind': 'warm'})
+        self.settle(1)
+        self.plugin.progress({'kind': 'heard', 'text': 'It is deep.'})
+        self.settle(2)
+        self.assertEqual(Model.seen[1]['messages'][-1]['content'], 'It is deep.\u2014', 'the cut reply is read while they talk')
+        self.plugin.progress({'kind': 'draft', 'text': 'How deep?'})
+        self.settle(3)
+        self.assertEqual(self.turn('How deep?'), 'Draft for: How deep?')
+        self.assertEqual(len(self.asked), 1)
 
     def test_any_difference_discards_the_draft(self):
         for label, said, extra in (('words', 'What time is it in Rome?', {}), ('options', 'What time is it?', {'temperature': 0.1})):
@@ -168,7 +192,7 @@ class VoiceTurn(unittest.TestCase):
         for _ in range(200):
             if self.plugin._heard: break
             time.sleep(.01)
-        self.assertEqual(self.plugin._heard[0], 'Sure')
+        self.assertEqual(list(self.plugin._cuts.values()), ['Sure\u2014'])
 
 
 if __name__ == '__main__':

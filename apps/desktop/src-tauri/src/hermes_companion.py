@@ -1100,15 +1100,16 @@ def progress(message):
     with _lock:
         if kind == 'heard' and isinstance(text, str) and text.strip():
             _heard = (text.strip(), time.monotonic())
-        elif kind == 'end':
+            kind = 'warm'  # The cut changes what the model must read, so read that while they talk.
+        if kind == 'end':
             if _job is not None:
                 _job.cancel()
             _job = None
         elif kind in ('warm', 'draft') and _last is not None:
-            messages = [*_last['body']['messages'], _last['reply']]
+            messages = as_heard([*_last['body']['messages'], _last['reply'], _last['ask']])[:-1]
             warming = _job if _job is not None and _job.kind == 'warm' and not _job.cancelled else None
             if kind == 'warm':
-                if warming is None or warming.done.is_set():
+                if warming is None or warming.done.is_set() or warming.body['messages'] != messages:
                     if _job is not None:
                         _job.cancel()
                     limit = 'max_completion_tokens' if 'max_completion_tokens' in _last['body'] else 'max_tokens'
@@ -1211,8 +1212,12 @@ def _remember(session_id, url, body, response):
         return
     reply = {'role': 'assistant', 'content': message.content.strip()}
     earlier = [entry for entry in body['messages'] if entry.get('role') == 'assistant']
-    if earlier and 'reasoning_content' in earlier[-1]:
-        reply['reasoning_content'] = getattr(message, 'reasoning_content', None) or ''
+    thought = getattr(message, 'reasoning_content', None) or getattr(message, 'reasoning', None) or ''
+    # Hermes sends a reply's own thinking back with it, under the names earlier replies carry.
+    if 'reasoning_content' in earlier[-1] if earlier else thought:
+        reply['reasoning_content'] = thought
+    if thought and (not earlier or any('reasoning' in entry for entry in earlier)):
+        reply['reasoning'] = thought
     with _lock:
         _last = dict(session=session_id, url=url, body=body, reply=reply, ask=asks[-1],
                      context=content[len(said.strip()):])
