@@ -190,6 +190,10 @@
   max-height: min(calc(var(--composer-line) * 4 + 8px), calc(var(--mobile-visible-height, 100dvh) * 0.4));
 }
 
+.mobile-app-document .assistant-composer .composer-field:not([data-expanded="true"]) .composer-input {
+  padding-left: 14px;
+}
+
 .mobile-app-document .assistant-composer .composer-field[data-expanded="true"] .composer-input {
   padding: 6px 10px 2px;
 }
