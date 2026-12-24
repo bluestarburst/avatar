@@ -25,7 +25,7 @@ use std::{
 use tauri::{Emitter, Manager};
 
 pub(crate) const ENGINE_ID: &str = "avatar-llama";
-pub(crate) const BUILD: &str = "b12969";
+pub(crate) const BUILD: &str = "b13695";
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 /// Free GPU memory fit keeps for the desktop, browsers and other programs.
@@ -63,21 +63,21 @@ struct Asset {
 }
 
 const WIN_CUDA: [Asset; 2] = [
-    Asset { name: "llama-b12969-bin-win-cuda-13.5-x64.zip", sha256: "47f40ffa82e8cff8ce8f9d05e98662485ce3c4a6ebe780e7931e4827509af07b" },
+    Asset { name: "llama-b13695-bin-win-cuda-13.5-x64.zip", sha256: "8f913762fbf66af164027daace7319003333bc7b74be0144a770b9421e74e743" },
     Asset { name: "cudart-llama-bin-win-cuda-13.5-x64.zip", sha256: "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba" },
 ];
 const WIN_VULKAN: [Asset; 1] = [
-    Asset { name: "llama-b12969-bin-win-vulkan-x64.zip", sha256: "3fee05b4c7123a20a4a4c314b117ad87c31191565ed5baf84af90ee0766a344f" },
+    Asset { name: "llama-b13695-bin-win-vulkan-x64.zip", sha256: "02d6602653136aaa0f5602f54f1219d04e06f83e2b648ba6be9bd49a82bc34dd" },
 ];
 const MAC_ARM: [Asset; 1] = [
-    Asset { name: "llama-b12969-bin-macos-arm64.tar.gz", sha256: "e0cc727cd259ab9d6019c42fac923bada1ea6b99399922ee80b0ade3f4ed61f9" },
+    Asset { name: "llama-b13695-bin-macos-arm64.tar.gz", sha256: "6fd0731855fa752580962f6521d225b200ae16c2bb3f7cbfe92edcd3f8ad4f98" },
 ];
 const LINUX_CUDA: [Asset; 2] = [
-    Asset { name: "llama-b12969-bin-ubuntu-cuda-13.5-x64.tar.gz", sha256: "bbdfa1bd5bf4dd879d522d209f6ea125c96ca9ab5df790ce1f63e2ad6f08c636" },
-    Asset { name: "cudart-llama-b12969-bin-ubuntu-cuda-13.5-x64.tar.gz", sha256: "943dc0fdd2fe3118c9aa81d868f1bdf22065195acc47038a65f6447c7b9e6031" },
+    Asset { name: "llama-b13695-bin-ubuntu-cuda-13.5-x64.tar.gz", sha256: "c2f10528fc7c0b9c6996c5dcba26ac50d848059274cd1ced9b6feeb2cc6bb331" },
+    Asset { name: "cudart-llama-b13695-bin-ubuntu-cuda-13.5-x64.tar.gz", sha256: "1fa2f53dcd5273c894fdcb96fb19d29f431bd7a173be554e5ed2c24184ffa15e" },
 ];
 const LINUX_VULKAN: [Asset; 1] = [
-    Asset { name: "llama-b12969-bin-ubuntu-vulkan-x64.tar.gz", sha256: "0c2a4668bb8d1dc2cf968796620966e73faaae23dc652b279cc718fa538e3da0" },
+    Asset { name: "llama-b13695-bin-ubuntu-vulkan-x64.tar.gz", sha256: "5559c388e0c56ff35d1c6e4a240de6983d0360d8decf200712adde40b0298dd4" },
 ];
 
 const BACKEND_FILE: &str = "AVATAR_BACKEND";
@@ -174,7 +174,16 @@ pub(crate) async fn install(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     fs::create_dir_all(destination.parent().unwrap()).map_err(|e| e.to_string())?;
     let _ = fs::remove_dir_all(&destination);
     fs::rename(stage.keep(), &destination).map_err(|e| e.to_string())?;
-    server_binary(&root).ok_or_else(|| "Avatar llama.cpp did not install. Retry setup.".into())
+    let binary = server_binary(&root).ok_or("Avatar llama.cpp did not install. Retry setup.")?;
+    remove_old_builds(&root);
+    Ok(binary)
+}
+
+/// A build still in use keeps its files until the next install.
+fn remove_old_builds(root: &Path) {
+    for entry in fs::read_dir(root.join("releases")).into_iter().flatten().flatten() {
+        if entry.path() != release_dir(root) { let _ = fs::remove_dir_all(entry.path()); }
+    }
 }
 
 pub(crate) fn unpack(archive: &Path, stage: &Path) -> Result<(), String> {
@@ -670,8 +679,13 @@ fn stop_child(running: &mut Running) {
 /// Strata stops first: one engine holds the GPU at a time.
 pub(crate) async fn serve(app: &tauri::AppHandle, request: ServeRequest) -> Result<Value, String> {
     let _switch = crate::strata_engine::SWITCH.lock().await;
-    if !valid_name(&request.file) || !models_dir(&root(app)?).join(&request.file).is_file() {
+    let root = root(app)?;
+    if !valid_name(&request.file) || !models_dir(&root).join(&request.file).is_file() {
         return Err("This model is not downloaded to Avatar llama.cpp yet.".into());
+    }
+    // A model downloaded by an earlier Avatar moves to this release's build.
+    if server_binary(&root).is_none() {
+        if let Err(error) = install(app).await { *LAST_ERROR.lock().unwrap() = Some(error.clone()); return Err(error); }
     }
     crate::strata_engine::stop(app).await;
     let mut slot = RUNNING.lock().await;

@@ -27,9 +27,9 @@ use std::{
 use tauri::{Emitter, Manager};
 
 pub(crate) const ENGINE_ID: &str = "strata";
-/// Strata release v0.2.40 ships this Control package; it selects the matching engines itself.
-const RELEASE: &str = "v0.2.40";
-pub(crate) const CONTROL: &str = "0.1.92";
+/// Strata release v0.2.41 ships this Control package; it selects the matching engines itself.
+const RELEASE: &str = "v0.2.41";
+pub(crate) const CONTROL: &str = "0.1.93";
 const GIB: u64 = 1 << 30;
 const DEFAULT_PORT: u16 = 18_490;
 /// Control, its Python and one engine, unpacked.
@@ -52,11 +52,11 @@ struct Package {
 
 fn package() -> Option<Package> {
     if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-        Some(Package { name: "strata-control-0.1.92-windows-x86_64.zip",
-            sha256: "2e32eba634c24df6b058022f2693489569bd74461e1c0f1db8ea35aa9cb2abf7" })
+        Some(Package { name: "strata-control-0.1.93-windows-x86_64.zip",
+            sha256: "837af644822d3b7ce0fd92d50ce27867bf37b4dcb275dc14329c38dbe2f618e2" })
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        Some(Package { name: "strata-control-0.1.92-linux-x86_64.tar.gz",
-            sha256: "bf4d707dd44727da0789d29b1146a1c6cbb96d2cb8ae969b940d916c6e0277c5" })
+        Some(Package { name: "strata-control-0.1.93-linux-x86_64.tar.gz",
+            sha256: "eb37a1659b203476f105cb4e023d47969affa92e31d10fe1b9c85b37beecaf59" })
     } else {
         None
     }
@@ -226,6 +226,40 @@ async fn install_control(app: &tauri::AppHandle) -> Result<(), String> {
         let _ = fs::remove_file(archive.with_extension(leftover));
     }
     if installed(&root) { Ok(()) } else { Err("Strata did not install. Retry setup.".into()) }
+}
+
+/// Whether another Control release prepared this model: its run config names that release's folder and engine.
+fn outdated(root: &Path, record: &Record) -> bool {
+    !installed(root) || read_config(&record.config).is_none_or(|config| config["cwd"].as_str().map(Path::new) != Some(&control_dir(root)))
+}
+
+/// Moves a model prepared by an earlier Avatar to this release's Strata. The installer
+/// keeps the downloaded files, fetches the matching engine and rewrites the run config.
+async fn upgrade(app: &tauri::AppHandle, request: &Request) -> Result<(), String> {
+    let root = root(app)?;
+    if !read_record(&root, &request.model).is_some_and(|record| outdated(&root, &record)) { return Ok(()); }
+    let _owner = INSTALL.lock().await;
+    let Some(record) = read_record(&root, &request.model).filter(|record| outdated(&root, record)) else { return Ok(()) };
+    install_control(app).await?;
+    if fs2::available_space(&root).map_err(|e| e.to_string())? < ENGINE_BYTES {
+        return Err("Free at least 3 GB of storage to update Strata, then load the model again.".into());
+    }
+    let (events, folder) = (app.clone(), root.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        run_setup(&folder, &record.request, &|label, done, total| progress(&events, label, done, total))
+    }).await.map_err(|e| e.to_string())??;
+    remove_old_controls(&root);
+    Ok(())
+}
+
+/// A model still prepared by a removed release is upgraded when it is next served.
+fn remove_old_controls(root: &Path) {
+    let current = control_dir(root);
+    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with("control-") && entry.path() != current {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 fn progress(app: &tauri::AppHandle, component: &str, completed: u64, total: Option<u64>) {
@@ -461,6 +495,10 @@ async fn register(app: &tauri::AppHandle, port: u16) -> Result<(), String> {
 /// the model cannot load, the Avatar llama.cpp model it replaced is served again.
 pub(crate) async fn serve(app: &tauri::AppHandle, request: Request) -> Result<Value, String> {
     request.check()?;
+    if let Err(error) = upgrade(app, &request).await {
+        *LAST_ERROR.lock().unwrap() = Some(error.clone());
+        return Err(error);
+    }
     let replaced = {
         let _switch = SWITCH.lock().await;
         let mut slot = RUNNING.lock().await;
@@ -517,7 +555,7 @@ fn running_status(running: &Running) -> Value {
 /// `supported` is what Auto set up asks: an NVIDIA GPU on a platform Strata's package covers.
 pub(crate) async fn status(app: &tauri::AppHandle) -> Result<Value, String> {
     let root = root(app)?;
-    let installed = installed(&root);
+    let (installed, records) = (installed(&root), records(&root));
     let supported = package().is_some()
         && tauri::async_runtime::spawn_blocking(fast_llama::nvidia_memory).await.ok().flatten().is_some();
     // A launch holds the slot while the model loads; report it rather than wait.
@@ -525,10 +563,12 @@ pub(crate) async fn status(app: &tauri::AppHandle) -> Result<Value, String> {
         Err(_) => json!({"state": "starting"}),
         Ok(mut slot) => match slot.as_mut().map(|r| (r.child.try_wait().ok().flatten().is_none(), running_status(r))) {
             Some((true, status)) => status,
+            // An upgrade holds the installer while it prepares a model again.
+            _ if records.iter().any(|record| outdated(&root, record)) && INSTALL.try_lock().is_err() => json!({"state": "starting"}),
             _ => json!({"state": if installed { "stopped" } else { "not-installed" }}),
         },
     };
-    let models: Vec<Value> = records(&root).into_iter().map(|r| json!({"model": r.request.model, "bytes": r.bytes})).collect();
+    let models: Vec<Value> = records.into_iter().map(|r| json!({"model": r.request.model, "bytes": r.bytes})).collect();
     Ok(json!({"status": "ok", "engineId": ENGINE_ID, "version": RELEASE.trim_start_matches('v'), "supported": supported,
         "installed": installed, "server": server, "models": models, "error": *LAST_ERROR.lock().unwrap()}))
 }
@@ -612,6 +652,28 @@ mod tests {
         let mut found = Vec::new();
         config_paths(&json!({"args": ["--pack", inside, data, dir.path().join("other"), escape, 3], "v": {"m": inside}}), &data, &mut found);
         assert_eq!(found, vec![inside]);
+    }
+
+    #[test]
+    fn a_model_prepared_by_another_control_release_is_outdated_until_setup_runs_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let config = root.join("run.json");
+        let record = Record { request: request(), config: config.clone(), bytes: 1 };
+        let write = |cwd: &Path| fs::write(&config, json!({"cwd": cwd}).to_string()).unwrap();
+        let old = root.join("control-0.0.1");
+        fs::create_dir_all(&old).unwrap();
+        write(&control_dir(root));
+        assert!(outdated(root, &record), "this release's Control is not installed");
+        let python = python(&control_dir(root));
+        fs::create_dir_all(python.parent().unwrap()).unwrap();
+        fs::write(python, "").unwrap();
+        fs::write(control_dir(root).join("strata.py"), "").unwrap();
+        assert!(!outdated(root, &record));
+        write(&old);
+        assert!(outdated(root, &record), "prepared by the old Control");
+        remove_old_controls(root);
+        assert!(!old.exists() && installed(root) && config.is_file());
     }
 
     #[test]

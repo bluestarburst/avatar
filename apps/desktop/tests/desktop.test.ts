@@ -89,7 +89,7 @@ describe("desktop app shell", () => {
     expect(rust).toContain('option_env!("ASSISTANT_OPENRTC_API_KEY")');
     expect(rust).toContain("openrtc_tauri_plugin::OpenRtcTauriState::new(openrtc_config)");
     expect(rust).toContain("openrtc_tauri_plugin::init_with_state(openrtc_plugin_state)");
-    expect(hermesBackend).toContain('const HERMES_UV_VERSION: &str = "0.12.18"');
+    expect(hermesBackend).toContain('const HERMES_UV_VERSION: &str = "0.14.0"');
     expect(hermesBackend).toContain("BaseDirectory::Resource");
     expect(hermesBackend).toContain("choose_uv_path");
     expect(hermesBackend).toContain('sidecar_file_name("binaries/uv", target_triple())');
@@ -117,12 +117,12 @@ describe("desktop app shell", () => {
     expect(tauriBridge).toContain('invoke<NativeHermesStatus>("assistant_desktop_hermes_install", { selectedModel })');
     expect(tauriBridge).not.toContain("assistant_desktop_hermes_chat");
     expect(tauriBridge).not.toContain("migrate_session_host");
-    expect(sidecarBootstrap).toContain("0.12.18");
-    expect(sidecarBootstrap).toContain("15.1.0");
-    expect(sidecarBootstrap).toContain("cf40e0c6a202190ccd9e0406dcfdd5b2d6668a9a5c779b17948963df32aafe5b");
+    expect(sidecarBootstrap).toContain("0.14.0");
+    expect(sidecarBootstrap).toContain("16.0.0");
+    expect(sidecarBootstrap).toContain("9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1");
     expect(sidecarBootstrap).toContain("uv-x86_64-pc-windows-msvc.zip");
-    expect(sidecarBootstrap).toContain("ripgrep-15.1.0-x86_64-unknown-linux-musl.tar.gz");
-    expect(sidecarBootstrap).toContain("1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599");
+    expect(sidecarBootstrap).toContain("ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz");
+    expect(sidecarBootstrap).toContain("54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0");
     expect(fabricBootstrap).toContain('"fabric-cli"');
     expect(fabricBootstrap).toContain('resolve(assistantRoot, "..", "fabric")');
     expect(nativeDebugLauncher).toContain("ASSISTANT_DEV_CREDENTIAL_DIR");

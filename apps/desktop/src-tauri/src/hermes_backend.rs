@@ -33,7 +33,7 @@ const HERMES_PENDING_RELEASE_RECORD: &str = "pending-release.json";
 const HERMES_RELEASE_HEALTH_RECORD: &str = "release-health.json";
 const HERMES_PYTHON_VERSION: &str = "3.13";
 const HERMES_NATIVE_PYTHON_VERSION: &str = "3.14";
-const HERMES_UV_VERSION: &str = "0.12.18";
+const HERMES_UV_VERSION: &str = "0.14.0";
 // Hermes agent refuses to run well below 64K tokens; local models in the
 // catalog support >=64K, but Ollama defaults num_ctx to ~4K unless told.
 const HERMES_MIN_CONTEXT_LENGTH: u64 = 65_536;
@@ -7161,7 +7161,7 @@ print('AVATAR_LLAMACPP '+json.dumps({'origin': origin, 'models': models}))
     (origin, models)
 }
 
-/// Builder uses OpenCode ACP when the pinned CLI is installed; otherwise Hermes ACP.
+/// Builder uses OpenCode ACP when a CLI that works with it is installed; otherwise Hermes ACP.
 pub(crate) fn sync_builder_opencode_acp(app: &tauri::AppHandle) -> Result<(), String> {
     let paths = prepare_runtime_paths(hermes_paths(app))?;
     let config_path = paths.hermes_home.join("profiles/builder/config.yaml");
@@ -7170,7 +7170,7 @@ pub(crate) fn sync_builder_opencode_acp(app: &tauri::AppHandle) -> Result<(), St
     }
     let use_opencode = crate::managed_opencode::find_executable(app)
         .and_then(|executable| crate::managed_opencode::installed_version(&executable).ok())
-        .is_some_and(|version| version == crate::managed_opencode::VERSION);
+        .is_some_and(|version| crate::managed_opencode::works_with_builder(&version));
     let acp = if use_opencode {
         json!(["opencode-acp", "computer_use", "cronjob", "image_gen", "tts"])
     } else {
@@ -7839,6 +7839,7 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
         name: "assistant-avatar-motion",
         source: ASSISTANT_AVATAR_MOTION_SKILL,
         releases: &[
+            ("1.4.0", "b7adb0ff4c8d6ded8f861c544f51e55a51d3ec60570ec2cd42a218a1ae4a5908"),
             ("1.3.0", "b70c61257576d3dd30f7ffa50ed631b6bd7565b33da780f79d0f68547bcb1d22"),
             ("1.1.0", "5f4aa71c651a71e1150293bcb5eefdaf0233c6532c66b3eee04cdf9a3c6b4493"),
             ("1.0.0", "71d9dd4454644df9d0dec7845ca5028ad63fa6791ca2c2ca43b8112a1bace95b"),

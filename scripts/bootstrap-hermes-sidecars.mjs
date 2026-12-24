@@ -7,8 +7,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
 
-const HERMES_UV_VERSION = "0.12.18";
-const HERMES_RG_VERSION = "15.1.0";
+const HERMES_UV_VERSION = "0.14.0";
+const HERMES_RG_VERSION = "16.0.0";
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const assistantRoot = resolve(scriptDir, "..");
 const desktopTauriRoot = join(assistantRoot, "apps/desktop/src-tauri");
@@ -22,22 +22,22 @@ const sidecars = {
     assets: {
       "aarch64-apple-darwin": {
         archive: "uv-aarch64-apple-darwin.tar.gz",
-        sha256: "cf40e0c6a202190ccd9e0406dcfdd5b2d6668a9a5c779b17948963df32aafe5b",
+        sha256: "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1",
         binary: "uv",
       },
       "x86_64-apple-darwin": {
         archive: "uv-x86_64-apple-darwin.tar.gz",
-        sha256: "2e4108f5395397c8bc5d43bf83d3bdbb2d0e92b90d0efa607756be704905fa33",
+        sha256: "07fdb9ee2c47f75a690aa112499a47795d16f4d4c6003e1fb039d129a7f75f45",
         binary: "uv",
       },
       "x86_64-pc-windows-msvc": {
         archive: "uv-x86_64-pc-windows-msvc.zip",
-        sha256: "cae6a3bc25239f83dffb467a4b180508d9da23986c04639ebfa44e43e6a84bff",
+        sha256: "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f",
         binary: "uv.exe",
       },
       "x86_64-unknown-linux-gnu": {
         archive: "uv-x86_64-unknown-linux-gnu.tar.gz",
-        sha256: "89eadd7c76fc063887959510d5ba0ab1264dfd5f1143b925ddb73021a40acf16",
+        sha256: "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9",
         binary: "uv",
       },
     },
@@ -48,23 +48,23 @@ const sidecars = {
     outputBase: "rg",
     assets: {
       "aarch64-apple-darwin": {
-        archive: "ripgrep-15.1.0-aarch64-apple-darwin.tar.gz",
-        sha256: "378e973289176ca0c6054054ee7f631a065874a352bf43f0fa60ef079b6ba715",
+        archive: "ripgrep-16.0.0-aarch64-apple-darwin.tar.gz",
+        sha256: "5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1",
         binary: "rg",
       },
       "x86_64-apple-darwin": {
-        archive: "ripgrep-15.1.0-x86_64-apple-darwin.tar.gz",
-        sha256: "64811cb24e77cac3057d6c40b63ac9becf9082eedd54ca411b475b755d334882",
+        archive: "ripgrep-16.0.0-x86_64-apple-darwin.tar.gz",
+        sha256: "aa9183b0e0bfac03c5818895ad18b75001c402d230063898abfe5a58cd413caa",
         binary: "rg",
       },
       "x86_64-pc-windows-msvc": {
-        archive: "ripgrep-15.1.0-x86_64-pc-windows-msvc.zip",
-        sha256: "124510b94b6baa3380d051fdf4650eaa80a302c876d611e9dba0b2e18d87493a",
+        archive: "ripgrep-16.0.0-x86_64-pc-windows-msvc.zip",
+        sha256: "f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931",
         binary: "rg.exe",
       },
       "x86_64-unknown-linux-gnu": {
-        archive: "ripgrep-15.1.0-x86_64-unknown-linux-musl.tar.gz",
-        sha256: "1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599",
+        archive: "ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz",
+        sha256: "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0",
         binary: "rg",
       },
     },

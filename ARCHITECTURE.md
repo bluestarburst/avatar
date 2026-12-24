@@ -557,7 +557,10 @@ To retire or rename a profile:
   name and sampling in the run config at launch. It also asks for Strata's
   conversation cache (4 GB of RAM), which Strata otherwise turns off when RAM is
   short at start, making several clients reread their history. Model files Avatar llama.cpp
-  already has are hard-linked and Strata checks their hashes. Strata also keeps
+  already has are hard-linked and Strata checks their hashes. When a new
+  Avatar pins another Control, the next load runs the installer again for that
+  model: it keeps the downloaded files, fetches the matching engine and rewrites
+  the run config. Avatar llama.cpp also installs a newly pinned build on its next load. Strata also keeps
   a converted copy of the weights, so Qwen4 takes about 56–67 GB of disk. A build
   serves under the id Avatar llama.cpp gives the same files, so profiles and
   enrolled computers keep their selection. Strata and Avatar llama.cpp never
@@ -627,7 +630,7 @@ To retire or rename a profile:
   local engine on this computer in the desktop app — because Hermes'
   launch policy moves every MoE expert to the CPU on any spill and prices
   models outside its catalog generically, which held Qwen4 at about 40 tok/s.
-  It installs a pinned official llama.cpp release (b12969, SHA-256 checked;
+  It installs a pinned official llama.cpp release (b13695, SHA-256 checked;
   CUDA 13 or 12 from the `nvidia-smi` driver banner, else Vulkan, Metal on
   Apple silicon) into the app data folder, downloads curated Hugging Face
   files under the names the curated variant gives (`AvatarLlamaServe` in
@@ -1161,9 +1164,9 @@ To retire or rename a profile:
   no monkey-patching).
 
 - **OpenCode (optional).** Computer & runtimes can install a managed or
-  existing OpenCode 2.2.7 CLI beside Hermes and Ollama. Builder's Hermes
-  profile prefers `opencode-acp` when that pinned build is present; otherwise it
-  keeps Hermes ACP. Avatar does not replace Hermes' agent loop — it ships the
+  existing OpenCode CLI (a managed install gets 2.6.7) beside Hermes and Ollama.
+  Builder's Hermes profile prefers `opencode-acp` when an OpenCode 2 release from
+  2.2.7 on is present; otherwise it keeps Hermes ACP. Avatar does not replace Hermes' agent loop — it ships the
   binary, records the installation choice, and syncs Builder's ACP toolset.
   T3 Code's Avatar · OpenCode launcher rejects remembered cross-OS binaries
   (for example a Windows `.exe` path on macOS), skips CLIs whose `acp`

@@ -4,11 +4,13 @@ use serde::Serialize;
 use std::{fs, io::Read, path::{Path, PathBuf}, process::Stdio, time::Duration};
 use tauri::{Emitter, Manager};
 
+/// The release a new managed install gets.
+pub const VERSION: &str = "0.40.25";
 /// Minimum managed server: Qwen 4 needs it, as do Bonsai 2 (Q2_0) and Inkling 2 Mini.
-pub const VERSION: &str = "0.40.21";
-const MAC_SHA256: &str = "f6eb3742fafa6ed9bfe337ddcb8047a4fc369bb75f4eb4097761624e19c012ac";
-/// `ollama-windows-amd64.zip` from the v0.40.21 release asset digest (CUDA runtime included).
-const WINDOWS_AMD64_SHA256: &str = "fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130";
+const MINIMUM: &str = "0.40.21";
+const MAC_SHA256: &str = "156f23311c9c6fe4c103f9f8dcbb9333856993d670991ab77205cfe23eadd988";
+/// `ollama-windows-amd64.zip` from the v0.40.25 release asset digest (CUDA runtime included).
+const WINDOWS_AMD64_SHA256: &str = "200af8fb0c11526e1f35fff6302edd18908e571da77d30a228eeed49a73b0ec1";
 const ACTIVE_MANAGED_VERSION: &str = "active-version";
 const RELEASE_ASSET: &str = if cfg!(windows) { "ollama-windows-amd64.zip" } else { "ollama-darwin.tgz" };
 pub const BINARY: &str = if cfg!(windows) { "ollama.exe" } else { "ollama" };
@@ -19,7 +21,7 @@ fn release_binary(root: &Path, version: &str) -> PathBuf {
 }
 fn managed_binary(root: &Path) -> PathBuf {
     if let Ok(version) = fs::read_to_string(root.join(ACTIVE_MANAGED_VERSION)) {
-        if crate::hermes_backend::parse_semver(&version) >= crate::hermes_backend::parse_semver(VERSION) {
+        if crate::hermes_backend::parse_semver(&version) >= crate::hermes_backend::parse_semver(MINIMUM) {
             let active = release_binary(root, &version);
             if active.is_file() { return active; }
         }
