@@ -188,6 +188,30 @@ class AvatarPersonaDefaults(unittest.TestCase):
                 self.assertIsNone(companion.obsolete_chat_prompt(home, 'paragraph'))
                 self.assertEqual(companion.obsolete_chat_prompt(home, 'detailed'), 'sess-1')
 
+    def test_a_chat_that_exists_gets_the_tools_this_build_describes(self):
+        import types
+        def pin(version='1.0.0', **changed):
+            # Hermes adds an empty "required" when it cleans a schema; that is not a change.
+            tools = [{**tool, 'parameters': {'required': [], **tool['parameters']}, **changed.get(name, {})}
+                     for name, tool in companion.managed_tools().items()]
+            return {'version': version, 'tools': [{'type': 'function', 'function': tool}
+                                                  for tool in [*tools, {'name': 'memory', 'description': 'Hermes owns this.'}]]}
+        with tempfile.TemporaryDirectory(prefix='stale-tools-') as scratch:
+            home = Path(scratch)
+            self.assertIsNone(companion.obsolete_chat_tools(home), 'no chat yet')
+            (home / 'state.db').write_bytes(b'')
+            row = types.SimpleNamespace(session_id='sess-1', tool_pin=pin())
+            store = types.SimpleNamespace(close=lambda: None, lineage=types.SimpleNamespace(tip=lambda sid: sid),
+                                          sessions=types.SimpleNamespace(get_by_title=lambda _title: row, get=lambda _sid: row))
+            fake = types.SimpleNamespace(open_persistence=lambda _scope: store, profile_scope=lambda home: home)
+            with patch.dict('sys.modules', {'persistence_assembly': fake}):
+                self.assertIsNone(companion.obsolete_chat_tools(home))
+                for change in ({'description': 'Call it for anything running.'}, {'parameters': {'type': 'object', 'properties': {}}}):
+                    row.tool_pin = pin(**{companion.STATUS_TOOL: change})
+                    self.assertEqual(companion.obsolete_chat_tools(home), ('sess-1', row.tool_pin))
+                row.tool_pin = {**row.tool_pin, 'version': None}
+                self.assertIsNone(companion.obsolete_chat_tools(home), 'already handed to Hermes')
+
 
 if __name__ == '__main__':
     unittest.main()
