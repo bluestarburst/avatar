@@ -332,7 +332,8 @@ def motion_handler(args=None, **kwargs):
         return json.dumps({'error': _text(error, 300), 'available': names[:40],
                            'next': 'Pick an available motion, or hand a new one to @builder.'})
     played = played.get('playing') if isinstance(played.get('playing'), dict) else {}
-    label = played.get('label') or played.get('name') or name
+    # A desktop watching this reply reads the name and seconds to show the motion too (`remoteMotion.ts`).
+    label = played.get('name') or name.strip()
     note = (' ' + played['deferred']) if isinstance(played.get('deferred'), str) else ''
     return 'Playing "%s" for %s seconds.%s Reply in one short sentence.' % (label, played.get('seconds', '?'), note)
 

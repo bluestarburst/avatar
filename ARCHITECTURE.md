@@ -971,8 +971,10 @@ To retire or rename a profile:
   two sentences. It does not report live busy state. Changes go to `@builder`
   through the approval-gated `avatar` path below. The same plugin's
   `avatar_motion` tool runs `avatar motion play <name>` when the person asks it
-  to act something out; new motions are written and saved by a teammate with a
-  shell. `avatar_history_read` and `avatar_history_remove` run `avatar history
+  to act something out, on the computer that runs the turn. Every other desktop
+  watching the reply live plays the same built-in motion from the tool's result
+  (`remoteMotion.ts`). Motions asked for in one go play in turn. New motions are
+  written and saved by a teammate with a shell. `avatar_history_read` and `avatar_history_remove` run `avatar history
   list|remove assistant-companion` when the person asks Avatar to delete chat
   messages; the removal waits for the owner's approval card.
 - **Cross-profile status.** Every Hermes profile home enables the

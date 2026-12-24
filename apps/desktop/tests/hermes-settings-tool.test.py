@@ -404,7 +404,7 @@ class SettingsToolTest(unittest.TestCase):
         self.stub_ctl(json.dumps({'playing': {'name': 'pushups', 'label': 'Pushups', 'seconds': 8,
                                               'deferred': 'She is sitting; it plays once she stands up.'}}))
         answer = load_plugin()['motion_handler']({'name': 'pushups', 'seconds': 500})
-        self.assertIn('Playing "Pushups" for 8 seconds.', answer)
+        self.assertIn('Playing "pushups" for 8 seconds.', answer)
         self.assertIn('once she stands up', answer)
         self.assertIn('error', json.loads(load_plugin()['motion_handler']({'name': ''})))
         self.stub_ctl('There is no motion named moonwalk.', code=1)

@@ -48,6 +48,7 @@ import { createTypedTurnPreparation } from "./typedTurnPreparation.js";
 import { createDesktopCallSpeech } from "./desktopCallSpeech.js";
 import callPcmWorklet from "../../../packages/core/src/speech/callPcmWorklet.js?url&no-inline";
 import { subscribeVoiceLevel } from "./voiceLevel.js";
+import { createRemoteMotions } from "./remoteMotion.js";
 import { LocalVoiceSettings } from "./components/LocalVoiceSettings.js";
 import { OverlaySettings } from "./components/OverlaySettings.js";
 import { ProviderPages } from "./settings/ProviderPages.js";
@@ -309,6 +310,7 @@ const EMPTY_DESKTOP_MESH_SNAPSHOT: BrowserMeshSnapshot = {
   llmDevices: [],
 };
 
+const remoteMotions = createRemoteMotions();
 const subscribeNoop = (): (() => void) => () => undefined;
 const getEmptyDesktopMeshSnapshot = () => EMPTY_DESKTOP_MESH_SNAPSHOT;
 // OpenRTC requires an avenue's close() to settle before it is activated again.
@@ -2086,6 +2088,11 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           },
           protocol: {
             replication: history?.protocolOptions,
+            onPeerStreamDelta: (delta) => {
+              const motion = remoteMotions(delta);
+              // The overlay may be off or lack that motion; the reply does not depend on it.
+              if (motion) void emitTo("avatar", "assistant-avatar-motion", { id: "remote", kind: "play", ...motion }).catch(() => undefined);
+            },
             readRecentHistory: async (conversationId, maxItems) => {
               const live = runtimeReplicaRef.current;
               if (!live) return [];

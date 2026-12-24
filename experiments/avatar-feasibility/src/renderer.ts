@@ -1,3 +1,4 @@
+import {createMotionRequests} from './motionRequests.js';
 import { createStance } from './standing';
 import {createLife,framing,type SceneAction,type Observation} from './life.js';
 import { sampleReveal, type ReplyEdgeSide } from './performance.js';
@@ -205,6 +206,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   // Motion scripts: activity poses (thinking, reading, writing, typing, talking),
   // idle flourishes and on-demand motions, with props. See motionLayer.ts.
   let motionLayer:MotionLayer|undefined,toolId:string|null=null,background:'explore'|'research'|null=null;
+  const asked=createMotionRequests<{motion:MotionScript;seconds:number}>();
   let requested:{motion:MotionScript;seconds:number;expires:number;own?:boolean;reply?:boolean}|null=null,ownRequest=false,nextAir=0,flourish:{name:string;until:number}|null=null;
   const life=createLife();
   let sceneAction:SceneAction|null=null,sceneStart=0,sceneToken=0,frameId=0;
@@ -247,7 +249,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     clearScene();life.reset();
     stopNovelClip();
     memory.reset();supports.reset();typingUntil=0;response=waitingCue=undefined;flourish=null;flourishes.reset();
-    requested=null;background=null;stageCue=null;delete host.dataset.replyContact;
+    requested=null;asked.clear();background=null;stageCue=null;delete host.dataset.replyContact;
     motionLayer?.stop();mood.reset();director.stop();
     body.reset();
     anchor = undefined;
@@ -831,6 +833,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     // Keep a deferred request for up to ten minutes. Once handed off,
     // only the layer owns playback time, including fades and one-shot ends.
     if(requested&&elapsed>=requested.expires)requested=null;
+    if(!requested&&!motionLayer.request){const next=asked.next();if(next)requested={...next,expires:elapsed+600};}
     if(motionLayer.request&&!allowed(motionLayer.request))motionLayer.stop();
     // Its own idea gives way to work; a reaction to what was just said comes before thinking it over.
     if(requested?.own&&(quiet||dragging||(requested.reply?phase==='approval'||phase==='error':phase!=='idle')))requested=null;
@@ -841,7 +844,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
     const oops=work.step?.stage==='failed',doing=act?driveMotion(oops?'drive-oops':act.motion,locomotion?.facing??1,work.serial):undefined;
     work.tick(elapsed,delta,doing?.duration??1,there,phase==='thinking'||phase==='working'||phase==='approval');
     if(work.step&&there&&doing){
-      interruptActivity();requested=null;travel=undefined;
+      interruptActivity();requested=null;asked.clear();travel=undefined;
       motionLayer.play(null,elapsed,'travel');
       motionLayer.play(work.clock<1?doing:driveMotion('drive-wait',locomotion?.facing??1)!,elapsed,'drive');
       motionLayer.scrub(work.clock*doing.duration,'drive');
@@ -939,7 +942,9 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const motion=spec.motion!==undefined?normalizeMotion(spec.motion):builtinMotion(String(spec.name??''));
       if(!motion)throw new Error(`There is no built-in motion named "${String(spec.name??'')}".`);
       const seconds=typeof spec.seconds==='number'&&Number.isFinite(spec.seconds)?Math.min(120,Math.max(.5,spec.seconds)):motion.loop?Math.max(8,motion.duration*2):motion.duration;
-      memory.reset();response=waitingCue=undefined;director.stop();requested={motion,seconds,expires:elapsed+600};flourish=null;idleTracker.activity(elapsed);
+      if(reducedMotion.matches)throw new Error('Nothing moved: this computer is set to reduce motion.');
+      const now=asked.ask({motion,seconds},elapsed,requested?!requested.own:Boolean(motionLayer?.request)&&!ownRequest);
+      memory.reset();response=waitingCue=undefined;director.stop();if(now)requested={...now,expires:elapsed+600};flourish=null;idleTracker.activity(elapsed);
       const deferred=motion.stance==='stand'&&(lying||(seated&&(quiet||placementKind===0)))?'This motion needs it standing. It will wait up to ten minutes.':undefined;
       return {name:motion.name,label:motion.label,seconds,...(deferred?{deferred}:{})};
     },
@@ -972,7 +977,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       director.stop();
       response=waitingCue=undefined;
       flourish=null;
-      requested=null;
+      requested=null;asked.clear();
       hopStart=-Infinity;
       motionLayer?.stop();
     },
@@ -1249,7 +1254,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       lens=0;camera.fov=30;
       camera.updateProjectionMatrix();
       modelPivot=new THREE.Group();modelPivot.rotation.order='YXZ';modelPivot.position.copy(center);next.scene.position.sub(center);rootRest.copy(next.scene.position);modelPivot.add(next.scene);scene.add(modelPivot);pivotCenter.copy(center);feetOffset=bounds.min.y-center.y;autoScale=1;bodyYaw=0;applyPivotScale();modelPivot.rotation.set(0,0,0);
-      motionLayer?.dispose();requested=null;flourish=null;flourishes.reset();travel=undefined;
+      motionLayer?.dispose();requested=null;asked.clear();flourish=null;flourishes.reset();travel=undefined;
       plant=createStance(modelPivot,next.scene,
         name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName),
         node=>gazeBones.push({node,base:node.quaternion.clone()}));
