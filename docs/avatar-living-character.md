@@ -145,6 +145,8 @@ Measured by pose estimation (RTMW 2D and 3D) on 17 public shots of the two chara
 
 The old `snap` ease was quickest 10% of the way in and then froze, which is what read as robotic. Ene's quick changes are drawn; on a 3D body the slower Desktop Mate timing reads better, so built-in moves use 0.5–1.2 s.
 
+Her own sway in the air is slower and smaller than that footage, because the owner found it too much on a desktop: 4.6–11.3 s a cycle, 12 s for the `floating` pose, with her hands by her hips.
+
 ### Audit of the animation system
 
 All built-in motions, travel, computer-use acts and 16 pointing cases (eight directions, standing and seated) were played on the Teto model and measured frame by frame. Jerk is the sharpest change of speed of any joint in body heights per second squared.
