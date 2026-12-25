@@ -1042,7 +1042,18 @@ To retire or rename a profile:
   The conversation's model gets names, folders and dates, cleaned and quoted, and
   never the text inside a file; with an online model those names go to its
   provider. Fabric's local database keeps each request and its result, names
-  included, for its own retention time. The app shows the files from the tool's own
+  included, for its own retention time.
+  Pictures are described once every document has been read, one at a time and only
+  while the computer is idle, and are then found by what they show
+  (`file_vision.rs`). A model has to name two plain colours before it is trusted to
+  see. Windows and Linux use the loaded local model or the smallest installed Ollama
+  vision model; a Mac runs none and asks an enrolled host over
+  `assistant.inference.v1`, marked as background work, which a host that is in use
+  declines or stops. Models that run in the cloud are never asked. Only a picture of
+  at most 640 pixels is sent, and descriptions stay in the index of the computer that
+  holds the picture. Without a vision model Avatar says so and searches pictures by
+  name, date and folder.
+  The app shows the files from the tool's own
   result (`filesCard.ts`), never from a reply. Previews load on screen only, and a
   program or script is shown in its folder instead of being started.
 - **Cross-profile status.** Every Hermes profile home enables the

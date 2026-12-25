@@ -4,6 +4,13 @@ import { chooseFileFolder, fileSearch, type FileSearchFolder, type FileSearchSta
 
 const READING_MS = 5_000;
 
+function pictures({ progress, noVision }: FileSearchState): string {
+  if (!progress?.pictures || !progress.undescribed) return "";
+  const left = progress.undescribed.toLocaleString();
+  return noVision ? `No model on your computers can look at pictures, so ${left} can only be found by name, date and folder.`
+    : `${left} of ${progress.pictures.toLocaleString()} pictures can only be found by name, date and folder so far.`;
+}
+
 function reading({ progress }: FileSearchState): string {
   if (!progress) return "";
   if (!progress.listed) return `Looking through your folders while the computer is idle. ${progress.files.toLocaleString()} files so far.`;
@@ -52,7 +59,7 @@ export function FileSearchSettings() {
     setExtra((folders) => [...folders, folder]);
     setPicked([...selected, folder.path]);
   });
-  return <SettingsSection title="File search" description="Ask Avatar to find a file or photo on this computer. Its index stays on this computer. Passwords, keys, app data and hidden folders are never included.">
+  return <SettingsSection title="File search" description="Ask Avatar to find a file or photo on this computer. Its index stays on this computer, and pictures are only looked at by models on your own computers. Passwords, keys, app data and hidden folders are never included.">
     <ToggleField label="Search files on this computer" selected={enabled} disabled={busy || (!enabled && !selected.length)}
       onChange={(on) => run(() => save(on, selected))}
       description={enabled ? "Turning this off deletes the index. Your files stay as they are." : "Choose the folders first, then turn this on."} />
@@ -62,7 +69,7 @@ export function FileSearchSettings() {
         onChange={(event) => choose(folder.path, event.currentTarget.checked)} />)}
     </div>
     <SettingsRow title="Another folder" control={<Button variant="outline" disabled={busy} onClick={add}>Choose folder…</Button>} />
-    {enabled ? <StatusText role="status" className="px-1">{reading(state)}</StatusText> : null}
+    {enabled ? <StatusText role="status" className="px-1">{[reading(state), pictures(state)].filter(Boolean).join(" ")}</StatusText> : null}
     {message ? <StatusText role="alert" tone="error">{message}</StatusText> : null}
   </SettingsSection>;
 }

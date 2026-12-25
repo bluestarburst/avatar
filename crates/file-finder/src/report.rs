@@ -11,6 +11,9 @@ const NAME_LIMIT: usize = 120;
 pub struct ComputerAnswer {
     pub device_id: String,
     pub computer: String,
+    /// No model on the person's own computers can look at its pictures.
+    #[serde(default)]
+    pub no_vision: bool,
     #[serde(flatten)]
     pub answer: Answer,
 }
@@ -56,7 +59,10 @@ pub fn describe(request: &str, answers: &[ComputerAnswer], not_searched: &[(Stri
         let (name, progress) = (plain_name(&one.computer), one.answer.progress);
         if !one.answer.ignored.is_empty() { lines.push(format!("Nothing on {name} matched the {} asked for, so these ignore it. Say so.", one.answer.ignored.join(" and "))); }
         if !progress.listed || progress.unread > 0 { lines.push(format!("{name} has not finished reading its files ({} left), so something may be missing. It continues while the computer is idle.", progress.unread)); }
-        if one.answer.undescribed > 0 { lines.push(format!("{} pictures on {name} are searchable only by name, date and folder, not by what they show. Say so.", one.answer.undescribed)); }
+        if one.answer.undescribed > 0 {
+            let why = if one.no_vision { "No model on the person's own computers can look at pictures, so" } else { "Not every picture has been looked at yet:" };
+            lines.push(format!("{why} {} pictures on {name} are searchable only by name, date and folder, not by what they show. Say so.", one.answer.undescribed));
+        }
     }
     for (computer, reason) in not_searched { lines.push(format!("Not searched: {} ({}). Say so.", plain_name(computer), plain_name(reason))); }
     let searched: Vec<String> = answers.iter().map(|one| plain_name(&one.computer)).collect();

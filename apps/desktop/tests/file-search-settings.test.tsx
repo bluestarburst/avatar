@@ -12,9 +12,9 @@ const suggestions = [folder("Desktop"), folder("Documents")];
 let state: Record<string, unknown>;
 
 beforeEach(() => {
-  state = { enabled: false, folders: [], suggestions };
+  state = { enabled: false, folders: [], suggestions, noVision: false };
   fileSearch.mockReset().mockImplementation(async (change?: { enabled: boolean; folders: string[] }) => {
-    if (change) state = { suggestions, enabled: change.enabled, folders: change.folders.map((path) => folder(path.split("/").at(-1)!)),
+    if (change) state = { suggestions, noVision: false, enabled: change.enabled, folders: change.folders.map((path) => folder(path.split("/").at(-1)!)),
       progress: change.enabled ? { listed: true, files: 12, unread: 3, pictures: 0, undescribed: 0 } : undefined };
     return state;
   });
@@ -37,6 +37,12 @@ describe("file search settings", () => {
     await waitFor(() => expect(fileSearch).toHaveBeenCalledWith({ enabled: true, folders: ["/home/Documents", "/home/Taxes", "/home/Desktop"] }));
     fireEvent.click(toggle);
     await waitFor(() => expect(fileSearch.mock.calls.at(-1)?.[0]?.enabled).toBe(false));
+  });
+
+  it("says when no model can look at the pictures", async () => {
+    state = { enabled: true, folders: suggestions, suggestions, noVision: true, progress: { listed: true, files: 12, unread: 0, pictures: 5, undescribed: 5 } };
+    render(<FileSearchSettings />);
+    expect((await screen.findByRole("status")).textContent).toContain("No model on your computers can look at pictures, so 5 can only be found by name, date and folder.");
   });
 
   it("says why a folder was refused", async () => {

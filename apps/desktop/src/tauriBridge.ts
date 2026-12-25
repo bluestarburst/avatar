@@ -99,6 +99,7 @@ export interface FileSearchFolder { path: string; name: string; location: string
 export interface FileSearchState {
   enabled: boolean; folders: FileSearchFolder[]; suggestions: FileSearchFolder[];
   progress?: { listed: boolean; files: number; unread: number; pictures: number; undescribed: number };
+  noVision: boolean;
 }
 /** File search on this computer; pass `change` to choose folders or turn it on or off. */
 export const fileSearch = (change?: { enabled: boolean; folders: string[] }) => invoke<FileSearchState>("assistant_desktop_files", change ? { change } : {});

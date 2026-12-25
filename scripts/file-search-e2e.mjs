@@ -3,7 +3,11 @@
 // person's words. Everything after that is real: Hermes, the plugin, `avatar`, Fabric, the
 // provider, the index and the result card.
 //
-//   node scripts/file-search-e2e.mjs [--shots <dir>]
+//   node scripts/file-search-e2e.mjs [--shots <dir>] [--pictures <dir>]
+//
+// Without `--pictures` the app finds no vision model and has to say so. With it, the
+// pictures in that folder are described by this computer's own model and searched with the
+// requests in its `requests.json`: [{ "picture": "a.jpg", "request": "..." }].
 //
 // Build first, without a `.env`, as described in `avatar-settings-read-e2e.mjs`.
 import assert from "node:assert/strict";
@@ -23,6 +27,8 @@ const runId = randomBytes(6).toString("hex");
 const identifier = `app.openrtc.avatar.researchers-${runId}`;
 const at = process.argv.indexOf("--shots");
 const shots = at > 0 ? process.argv[at + 1] : join(tmpdir(), identifier);
+const picturesAt = process.argv.indexOf("--pictures");
+const pictures = picturesAt > 0 ? process.argv[picturesAt + 1] : null;
 mkdirSync(shots, { recursive: true });
 const log = createWriteStream(join(shots, "app.log"));
 const pipe = `\\\\.\\pipe\\avatar-files-e2e-${runId}`;
@@ -43,6 +49,7 @@ async function freePort() {
 
 // App data and hidden folders are refused, so the test folder is directly in the home folder.
 const folder = mkdtempSync(join(homedir(), "avatar-file-test-"));
+// Three can be searched; the password file and the hidden folder stay out.
 const files = {
   "house papers.txt": "Lease agreement. The tenancy at Alder Street ends in May.",
   "recipes.txt": "Pancakes and soup.",
@@ -52,6 +59,9 @@ const files = {
 for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
 mkdirSync(join(folder, ".hidden"));
 writeFileSync(join(folder, ".hidden", "lease copy.txt"), "Lease agreement copy.");
+const album = pictures ? readdirSync(pictures).filter((name) => /\.jpe?g$/i.test(name)) : ["IMG_0001.png"];
+if (pictures) for (const name of album) copyFileSync(join(pictures, name), join(folder, name));
+else writeFileSync(join(folder, album[0]), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
 
 const seen = [];
 const model = await startScriptedModelServer({
@@ -122,12 +132,43 @@ async function ask(request) {
 
 async function shoot(name) { writeFileSync(join(shots, `${name}.png`), await page.screenshot()); }
 
+async function settled(what, done, limit = 120_000) {
+  for (const started = Date.now(); ; await wait(500)) {
+    const state = await invoke("assistant_desktop_files", {});
+    if (done(state)) return state;
+    assert.ok(Date.now() - started < limit, `${what} never finished: ${JSON.stringify(state.progress)}. Leave the computer alone while this runs.`);
+  }
+}
+
+/** Describes every picture, then asks for them the way an agent does. */
+async function searchPictures() {
+  const started = Date.now();
+  await settled("describing the pictures", ({ progress }) => progress.undescribed === 0, 600_000);
+  console.log(`${album.length} pictures described in ${Math.round((Date.now() - started) / 1000)} s`);
+  const requests = JSON.parse(readFileSync(join(pictures, "requests.json"), "utf8"));
+  let first = 0;
+  let found = 0;
+  for (const { picture, request } of requests) {
+    const { code, stdout, stderr } = await avatar("files", "find", request);
+    assert.equal(code, 0, stderr);
+    const at = [...JSON.parse(stdout).text.matchAll(/^\s*- "([^"]+)" in /gm)].map((match) => match[1]).indexOf(picture);
+    if (at === 0) first += 1;
+    if (at >= 0 && at < 5) found += 1;
+    else console.log(`missed: ${request} (${picture}, place ${at + 1 || "none"})`);
+  }
+  console.log(`${found} of ${requests.length} in the first five, ${first} first`);
+  await ask(requests[0].request);
+  await shoot("pictures");
+  assert.ok(found >= requests.length * 0.8, "at least 80% of the pictures are found");
+}
+
 async function main() {
   const debugPort = await freePort();
   app = spawn(executable, [], { cwd: workspace, stdio: ["ignore", "pipe", "pipe"], env: {
     ...baseEnv, AVATAR_RESEARCHERS_TEST_RUN: runId, OPENRTC_API_KEY: `pk_test_${"0".repeat(40)}`,
     AVATAR_RESEARCHERS_FABRIC_HTTP_PORT: String(await freePort()), AVATAR_RESEARCHERS_FABRIC_PROXY_PORT: String(await freePort()),
     ASSISTANT_HERMES_WORKSPACE_DIR: workspace, ASSISTANT_CTL_SOCKET: pipe, ASSISTANT_FILE_SEARCH_IDLE_SECONDS: "1",
+    ...(pictures ? {} : { OLLAMA_HOST: `http://127.0.0.1:${await freePort()}` }),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}`,
   } });
   for (const stream of [app.stdout, app.stderr]) stream.pipe(log, { end: false });
@@ -168,13 +209,8 @@ async function main() {
   assert.match(off.stderr, /File search is off on this computer/);
 
   await invoke("assistant_desktop_files", { change: { enabled: true, folders: [folder] } });
-  const started = Date.now();
-  for (;;) {
-    const { progress } = await invoke("assistant_desktop_files", {});
-    if (progress.listed && progress.unread === 0) { assert.equal(progress.files, 3, "the password file and the hidden folder stay out"); break; }
-    assert.ok(Date.now() - started < 120_000, `the index was never finished: ${JSON.stringify(progress)}. Leave the computer alone while this runs.`);
-    await wait(500);
-  }
+  const { progress } = await settled("the index", (state) => state.progress.listed && state.progress.unread === 0);
+  assert.equal(progress.files, 3 + album.length, "the password file and the hidden folder stay out");
 
   const answer = await ask("my lease agreement for Alder Street");
   await shoot("found");
@@ -184,6 +220,15 @@ async function main() {
   await page.waitFor("the words around the match", (selector) => /Alder Street/.test([...document.querySelectorAll(selector)].at(-1)?.innerText ?? ""), [card], 15_000);
   const id = /"id":"([^"]+)"/.exec(answer.told)[1];
   assert.match((await invoke("assistant_desktop_files_preview", { id, request: "Alder" })).excerpt, /Alder/);
+
+  if (pictures) await searchPictures();
+  else {
+    await settled("the search for a vision model", (state) => state.noVision);
+    const plain = await ask("the picture IMG_0001");
+    assert.match(plain.told, /No model on the person's own computers can look at pictures/);
+    assert.match(plain.shown, /no model on your computers can look at pictures/);
+    await shoot("no-vision");
+  }
 
   await invoke("assistant_desktop_files", { change: { enabled: false, folders: [folder] } });
   const index = join(localData, "file-search");

@@ -21,6 +21,7 @@ async function respond(request: InferenceWireRequest, senderDeviceId: string): P
         method: request.method,
         path: request.path,
         body: request.body,
+        background: request.headers?.["x-avatar-work"] === "background",
       },
     },
   );
