@@ -46,7 +46,7 @@ it("erases one thing by its ID, and everything only after a question", async () 
   expect(invoke).not.toHaveBeenCalledWith("assistant_desktop_mind_change", expect.anything());
   ask.mockReturnValue(true);
   fireEvent.click(screen.getByText("Erase everything"));
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith("assistant_desktop_mind_change", { change: { action: "reset", scope: "free-time" } }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("assistant_desktop_mind_change", { change: { action: "reset", scope: "hobbies" } }));
   await waitFor(() => expect(screen.queryByText("Erase everything")).toBeNull());
 });
 

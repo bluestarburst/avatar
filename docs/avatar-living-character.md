@@ -77,7 +77,7 @@ The long-running plan (phases A1–A9) is Studio entry `ctx-a0c60c5f-8d7f-436e-8
 | A1 · Ene-like body language | Built on Windows, local | `motionScript.mjs`, `motionLibrary.mjs`, `motionSprings.mjs`, `motionLayer.ts`, `armSpace.ts`, `placement/locomotion.rs` |
 | A2 · Acting out computer use | Built on Windows, local | `driveStage.ts`, `avatar_motion.rs`, `assistant-status` plugin in `hermes_companion.py` |
 | A1b · Depth of the screen | Built on Windows, local. In place on macOS | `depth.ts`, `placement/locomotion/trip.rs`, `Overlay::stack` in `win32.rs` |
-| A3 · Free time, and being seen at it | Built and measured on the bench. Not installed or seen on the real desktop | `avatar_free_time.rs`, background plugin in `hermes_companion.py`, `FreeTimeReview.tsx`, `OWN_WORK` in `motionScript.mjs`; Studio item `avatar-own-activities` |
+| A3 · Hobbies (free time in the code), and being seen at it | Built and measured on the bench. Not seen on the real desktop yet | `avatar_free_time.rs`, background plugin in `hermes_companion.py`, `FreeTimeReview.tsx`, `OWN_WORK` in `motionScript.mjs`; Studio item `avatar-own-activities` |
 | A4 · A lasting self, places and shared moments | Planned | `avatar-lasting-self`, `avatar-place-memory` |
 | A5 · Initiative | Planned | `avatar-initiative` |
 | A6 · Its own interface | Planned | `avatar-own-interface` |

@@ -270,7 +270,7 @@ fn approval_view(request: &ControlRequest) -> Option<ApprovalView> {
         ),
         ControlRequest::MindForget { id } => (
             "Make Avatar forget this?".to_string(),
-            "Removes a learned item, an interest, or something Avatar did in its free time with its files.".to_string(),
+            "Removes a learned item, an interest, or something from Avatar's hobbies with its files.".to_string(),
             format!("avatar mind forget {id}"),
             vec![row("Item", id.clone())],
         ),
@@ -396,7 +396,7 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
                 "mind memory-saved <text> [--removed]",
                 "mind accept|reject <id>",
                 "mind forget <id>",
-                "mind reset <mood|interests|free-time|learned|all>",
+                "mind reset <mood|interests|hobbies|learned|all>",
                 "capabilities"
             ]
         })),

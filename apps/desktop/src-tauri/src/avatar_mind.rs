@@ -495,7 +495,7 @@ impl Mind {
         match scope {
             "mood" => self.mood = None,
             "interests" => self.interests.clear(),
-            "free-time" => erased = self.erase_free_time(),
+            "hobbies" => erased = self.erase_free_time(),
             "learned" => {
                 for item in self.learned.iter().filter(|l| l.kind == "memory" && l.saved == Some(true)) {
                     if let Some(text) = item.value["text"].as_str() {
@@ -515,7 +515,7 @@ impl Mind {
                 let review = std::mem::take(&mut self.review);
                 *self = Mind { memory_removals: removals, next_id: self.next_id, review, erased_sessions: std::mem::take(&mut self.erased_sessions), ..Mind::default() };
             }
-            _ => return Err("Reset mood, interests, free-time, learned or all.".into()),
+            _ => return Err("Reset mood, interests, hobbies, learned or all.".into()),
         }
         Ok(erased)
     }
@@ -844,7 +844,7 @@ pub async fn owner_change(app: &tauri::AppHandle, change: &Value) -> Result<Valu
         }
         Some("reset") => {
             let scope = change["scope"].as_str().ok_or("Name what to reset.")?.to_string();
-            if matches!(scope.as_str(), "free-time" | "all") {
+            if matches!(scope.as_str(), "hobbies" | "all") {
                 crate::avatar_activity::stop(app, "curiosity");
             }
             let erased = update(app, |mind, _| mind.reset(&scope))?;
@@ -1136,7 +1136,7 @@ mod tests {
         assert!(mind.context(NOW, true).contains("In your free time you did this (explore): io_uring"));
         mind.set_traits(&json!({ "humor": 0.9 })).unwrap();
         assert!(mind.set_traits(&json!({ "charisma": 0.9 })).is_err());
-        assert!(mind.reset("free-time").unwrap().whole_folder);
+        assert!(mind.reset("hobbies").unwrap().whole_folder);
         assert!(mind.activities.is_empty() && mind.notebook.is_empty() && mind.interests.len() == 1);
         mind.reset("learned").unwrap();
         assert_eq!(mind.trait_value("humor"), 0.5);

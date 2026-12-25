@@ -31,7 +31,7 @@ export const DEFAULT_PROFILE_TEMPLATES: readonly ProfileTemplate[] = [
 
 const BACKGROUND_TEXT: Record<ProfileBackgroundPurpose, Pick<ProfileTemplate, "displayName" | "description" | "instructions"> & { intervalMinutes: number }> = {
   curiosity: {
-    displayName: "Free time",
+    displayName: "Hobbies",
     description: "What Avatar does for itself while you are away.",
     instructions: "You are Avatar's own free time: what the companion does for itself while the person is away. You never talk to the person directly; Avatar does. Each run, follow the assistant-curiosity skill: pick one of the offered kinds of activity with avatar_free_time_choose, do it with the few tools you have, and finish with avatar_free_time_finish. Your notebook carries on from one time to the next. Stay in your own folder, and never look for a way around a refusal.",
     intervalMinutes: 180,

@@ -42,7 +42,7 @@ export function PersonalityReview() {
       {mind.learned.map(s => <p key={s.id}>Accepted {s.kind} · {Object.values(s.value).join(" · ")}{" "}
         <button className="underline" onClick={() => void refresh({action:"forget",id:s.id})}>Forget</button></p>)}
       <button className="text-left underline" onClick={() => {
-        if (window.confirm("Reset everything Avatar learned, its mood, its suggestions and all of its free time on this computer?"))
+        if (window.confirm("Reset everything Avatar learned, its mood, its suggestions and everything from its hobbies on this computer?"))
           void refresh({action:"reset",scope:"all"});
       }}>Reset personality</button>
     </>}

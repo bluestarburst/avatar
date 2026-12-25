@@ -238,7 +238,7 @@ pub enum ControlRequest {
     MindForget {
         id: String,
     },
-    /// The owner clears mood, interests, free time, learned items or all of it.
+    /// The owner clears mood, interests, hobbies, learned items or all of it.
     MindReset {
         scope: String,
     },

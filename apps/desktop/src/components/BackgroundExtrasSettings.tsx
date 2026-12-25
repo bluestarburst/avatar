@@ -8,7 +8,7 @@ import { PersonalityReview } from "../settings/PersonalityReview.js";
 const EXTRAS: readonly { purpose: ProfileBackgroundPurpose; label: string; description: string }[] = [
   { purpose: "personality", label: "Let Avatar develop a personality",
     description: "While you are away, Avatar looks back over your chats and picks up a mood and a style that suits you. Lasting changes wait for your OK." },
-  { purpose: "curiosity", label: "Give Avatar free time",
+  { purpose: "curiosity", label: "Let Avatar have hobbies",
     description: "While you are away, Avatar reads, learns, plays and makes small things in a folder of its own. It cannot open your files, apps or accounts. Turning this off also stops what it is doing." },
 ];
 
@@ -40,7 +40,7 @@ export function BackgroundExtrasSettings({ replica, subscribeReplica, deviceName
     } catch (failure) { setError(failure instanceof Error ? failure.message : "This setting could not be saved."); }
     finally { setBusy(false); }
   }
-  return <SettingsSection title="Personality and free time"
+  return <SettingsSection title="Personality and hobbies"
     description="Optional. These use your AI model while you are not using the computer, and stop when you come back.">
     {EXTRAS.map(({ purpose, label, description }) => {
       const owner = on?.[purpose];
@@ -50,7 +50,7 @@ export function BackgroundExtrasSettings({ replica, subscribeReplica, deviceName
     })}
     {error ? <StatusText role="alert" tone="error">{error}</StatusText> : null}
     {on && Object.values(on).includes(replica.localDeviceId) ? <PersonalityReview /> : null}
-    {/* Also when free time is off: what Avatar did stays here until the person erases it. */}
+    {/* Also when hobbies are off: what Avatar did stays here until the person erases it. */}
     <FreeTimeReview />
   </SettingsSection>;
 }

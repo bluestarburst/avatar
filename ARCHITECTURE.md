@@ -14,7 +14,7 @@ are in [docs/testing-strategy.md](docs/testing-strategy.md).
   `apps/desktop/src/settings/defaultProfileTemplates.ts`: **Avatar**
   (protected), **Research** (`researcher`), **Builder** (`builder`) and
   **Orchestrator** (`orchestrator`).
-- **Optional extras.** The desktop character, **Personality** and **Free time**
+- **Optional extras.** The desktop character, **Personality** and **Hobbies**
   are off for new users and live in Settings → Character. The two background
   profiles are created only when the user first turns one on
   (`setBackgroundExtra`). While the character is off, Hermes does not offer
@@ -962,7 +962,7 @@ To retire or rename a profile:
   end it. When Avatar changes this plugin it asks a running gateway to reload
   the profile's plugins (`reload_running_gateway`), which reads them only once.
   It injects no input.
-- **Background profiles.** Free time (the `curiosity` profile) and Personality are optional extras. Each
+- **Background profiles.** Hobbies (the `curiosity` profile) and Personality are optional extras. Each
   template selects one desktop, an interval and a quiet period. Hermes cron
   runs a preflight script that checks Avatar activity, including projected
   runs, streaming replies, voice, approvals and local interaction. Missing
@@ -983,7 +983,7 @@ To retire or rename a profile:
   local review queue. Mood and interests can update immediately. Lasting
   suggestions require acceptance. The overlay reads bounded style values.
   Launch at login starts the desktop with its main window hidden.
-- **Free time.** Each free period is one Hermes cron run of the `curiosity`
+- **Hobbies.** The code and her own instructions call it free time. Each free period is one Hermes cron run of the `curiosity`
   profile and one activity: explore, research, learn, play, make, test or rest.
   Avatar offers three kinds (`avatar_free_time.rs`), weighed by mood, hour and
   what she did lately, with her interests listed beside them. A kind that fills

@@ -14,7 +14,7 @@ const DID: Record<string, string> = { explore: "Explored", research: "Researched
 const DOES: Record<string, string> = { explore: "Exploring", research: "Researching", learn: "Learning", play: "Playing", make: "Making", test: "Testing" };
 const ENDED: Record<string, string> = { interrupted: "stopped when you came back", unfinished: "not finished" };
 
-/** Everything Avatar did in its free time, what it still has open and what it made, all of it erasable. */
+/** Hobbies in settings: everything Avatar did in its free time, what it still has open and what it made, all of it erasable. */
 export function FreeTimeReview() {
   const [mind, setMind] = useState<Mind>();
   const [open, setOpen] = useState<{ name: string; text: string }>();
@@ -36,7 +36,7 @@ export function FreeTimeReview() {
   }
   const doing = mind.doing && mind.notebook.find(project => project.id === mind.doing?.project);
   return <fieldset disabled={busy} className="grid gap-3 text-sm">
-    <legend className="font-semibold">What Avatar did in its free time</legend>
+    <legend className="font-semibold">What Avatar has been up to</legend>
     {error && <p role="alert">{error}</p>}
     {doing && <p>{DOES[mind.doing!.kind]} now · {doing.title}</p>}
     {mind.activities.map(activity => <details key={activity.id}>
@@ -59,8 +59,8 @@ export function FreeTimeReview() {
         : <pre className="max-h-80 overflow-auto whitespace-pre-wrap">{open.text}</pre>)}
     </div>)}
     <button className="text-left underline" onClick={() => {
-      if (window.confirm("Erase everything Avatar did in its free time on this computer, with its notebook and its folder?"))
-        void run(async () => { setOpen(undefined); await invoke("assistant_desktop_mind_change", { change: { action: "reset", scope: "free-time" } }); });
+      if (window.confirm("Erase everything from Avatar's hobbies on this computer, with its notebook and its folder?"))
+        void run(async () => { setOpen(undefined); await invoke("assistant_desktop_mind_change", { change: { action: "reset", scope: "hobbies" } }); });
     }}>Erase everything</button>
   </fieldset>;
 }
