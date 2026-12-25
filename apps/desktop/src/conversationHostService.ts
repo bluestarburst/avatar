@@ -129,6 +129,8 @@ export interface ConversationHostServiceOptions {
     transcript?(conversationId: string): Promise<ReplicatedTranscript | null>;
     /** Write a prompt typed or spoken on this device into the log; the executor admits it from there. */
     submitLocalTurn(conversationId: string, text: string): Promise<{ nodeId: string; runId: string }>;
+    /** Takes messages out of the thread on every device. */
+    removeMessages(conversationId: string, messageIds: readonly string[]): Promise<void>;
     /** Durable replica state, read before the harness is contacted. */
     readRunAdmission(run: ReplicatedRun): Promise<RunAdmissionDecision>;
     /** Reserve against the resolved session immediately before prompting it. */
@@ -515,6 +517,11 @@ export class ConversationHostService {
     const execution = this.replicatedExecution;
     if (!execution) throw new Error("This device cannot write history until it is enrolled again.");
     return execution.submitLocalTurn(conversationId, text);
+  }
+
+  async removeMessages(conversationId: string, messageIds: readonly string[]): Promise<void> {
+    if (!this.replicatedExecution) throw new Error("This device cannot write history until it is enrolled again.");
+    await this.replicatedExecution.removeMessages(conversationId, messageIds);
   }
 
   /**

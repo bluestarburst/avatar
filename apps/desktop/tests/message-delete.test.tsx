@@ -33,28 +33,28 @@ const items = [message("u1", "user", "What is on today?"), message("a1", "assist
 describe("deleting a chat message", () => {
   it("removes a recorded message only after the person confirms", async () => {
     const user = userEvent.setup();
-    const onDeleteMessage = vi.fn();
+    const onDeleteMessages = vi.fn();
     render(<ConversationPanel messages={[]} streaming={false} onSpeak={() => undefined} onStopSpeaking={() => undefined}
-      transcript={{ items, viewingDeviceId: "pc" }} onDeleteMessage={onDeleteMessage} />);
+      transcript={{ items, viewingDeviceId: "pc" }} onDeleteMessages={onDeleteMessages} />);
 
     const reply = await screen.findByRole("article", { name: "assistant message" });
     await user.click(within(reply).getByRole("button", { name: "Delete message" }));
     await user.click(within(reply).getByRole("button", { name: "Keep message" }));
-    expect(onDeleteMessage).not.toHaveBeenCalled();
+    expect(onDeleteMessages).not.toHaveBeenCalled();
 
     await user.click(within(reply).getByRole("button", { name: "Delete message" }));
     await user.click(within(reply).getByRole("button", { name: "Confirm delete message" }));
-    expect(onDeleteMessage).toHaveBeenCalledExactlyOnceWith("a1");
+    expect(onDeleteMessages).toHaveBeenCalledExactlyOnceWith(["a1"]);
 
     const prompt = screen.getByRole("article", { name: "user message" });
     await user.click(within(prompt).getByRole("button", { name: "Delete message" }));
     await user.click(within(prompt).getByRole("button", { name: "Confirm delete message" }));
-    expect(onDeleteMessage).toHaveBeenLastCalledWith("u1");
+    expect(onDeleteMessages).toHaveBeenLastCalledWith(["u1"]);
   });
 
   it("offers no delete without a recorded transcript to remove it from", async () => {
     render(<ConversationPanel streaming={false} onSpeak={() => undefined} onStopSpeaking={() => undefined}
-      messages={[{ id: "local", role: "assistant", text: "Not recorded yet", status: "final" }]} onDeleteMessage={vi.fn()} />);
+      messages={[{ id: "local", role: "assistant", text: "Not recorded yet", status: "final" }]} onDeleteMessages={vi.fn()} />);
     await screen.findByText("Not recorded yet");
     expect(screen.queryByRole("button", { name: "Delete message" })).toBeNull();
   });

@@ -48,6 +48,8 @@ class ScriptedHermes {
   readonly decisions: PermissionDecision[] = [];
   /** Set to keep a reply unfinished after its first words. */
   hold?: Promise<void>;
+  /** Set to end every prompt with an error and no answer. */
+  failing = false;
   private decided?: () => void;
   private sessions = 0;
   constructor(private readonly computer: string) {}
@@ -68,6 +70,7 @@ class ScriptedHermes {
   async *prompt(sessionId: string, input: { text: string; requestId: string }): AsyncIterable<HarnessEvent> {
     const base = { sessionId, requestId: input.requestId };
     this.prompts.push(input.text);
+    if (this.failing) throw new Error("Hermes stopped");
     if (input.text.startsWith("delete")) {
       const decided = new Promise<void>(resolve => { this.decided = resolve; });
       yield { kind: "permission", ...base, permissionRequestId: `permission-${this.prompts.length}`, payload: {

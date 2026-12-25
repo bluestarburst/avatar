@@ -1,6 +1,6 @@
 import { useCallback, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { ConversationPart } from "@assistant/ui";
-import type { BeautifulMessageData, BeautifulMessageMetrics } from "./BeautifulMessage.js";
+import { replyFailure, type BeautifulMessageData, type BeautifulMessageMetrics, type MessageFailure } from "./BeautifulMessage.js";
 
 /* ─────────────────────────────────────────────────────────
  * DIVERGENCE — the in-history notice for a conversation whose
@@ -62,6 +62,10 @@ export interface ReplicatedMessageLike extends DivergenceMessageView {
   route?: string | null;
   executorDeviceName?: string | null;
   metrics?: BeautifulMessageMetrics | null;
+  /** The turn this message belongs to; a reply shares its prompt's. */
+  nodeId?: string;
+  /** Set by `withFailuresOnPrompts`. */
+  failure?: MessageFailure;
 }
 
 export const NOT_RUN_DIVERGED = "not_run_diverged";
@@ -76,6 +80,64 @@ export function toBeautifulMessage(message: ReplicatedMessageLike): BeautifulMes
     ...(message.route ? { route: message.route } : {}),
     ...(message.executorDeviceName ? { executorDeviceName: message.executorDeviceName } : {}),
     ...(message.metrics ? { metrics: message.metrics } : {}),
+    ...(message.failure ? { failure: message.failure } : {}),
+  };
+}
+
+/** Only an error, or nothing at all: there is no answer to keep on screen. */
+function answeredNothing(message: ReplicatedMessageLike): boolean {
+  return !message.text.trim() && message.parts.every((part) =>
+    ["error", "reasoning", "status"].includes((part as ConversationPart).kind));
+}
+
+/**
+ * Moves the error of a reply that answered nothing onto the prompt above it and
+ * drops the empty row. A partial answer keeps its row and its own mark.
+ * `regenerated` names a failed reply already asked again: it and its prompt are
+ * left out, so the new prompt takes their place while the removal is recorded.
+ */
+export function withFailuresOnPrompts<M extends ReplicatedMessageLike>(items: readonly TranscriptItem<M>[], regenerated?: string | null): TranscriptItem<M>[] {
+  const shown: TranscriptItem<M>[] = [];
+  for (const item of items) {
+    if (item.kind === "divergence") {
+      shown.push({ ...item, divergence: { ...item.divergence, branches: item.divergence.branches.map(
+        (branch) => ({ ...branch, items: withFailuresOnPrompts(branch.items, regenerated) })) } });
+      continue;
+    }
+    const { message } = item;
+    const above = shown.at(-1);
+    const prompt = above?.kind === "message" && above.message.role === "user" && message.role === "assistant"
+      && above.message.nodeId === message.nodeId ? above : undefined;
+    if (regenerated && message.messageId === regenerated) {
+      if (prompt) shown.pop();
+      continue;
+    }
+    const failure = prompt && answeredNothing(message) ? replyFailure(toBeautifulMessage(message)) : undefined;
+    if (prompt && failure) shown[shown.length - 1] = { ...prompt, message: { ...prompt.message, failure } };
+    else shown.push(item);
+  }
+  return shown;
+}
+
+/**
+ * Regenerate for the newest reply. While it is being asked again nothing moves;
+ * once the new prompt is recorded, `regenerated` names the failed reply to leave out.
+ */
+export function useRegenerate(newestMessageId: string | undefined, onRetry?: (messageId: string) => void | Promise<void>) {
+  const [asked, setAsked] = useState<string | null>(null);
+  const regenerate = async (messageId: string) => {
+    if (!onRetry || asked === messageId) return;
+    setAsked(messageId);
+    // The caller reports the failure; the failed exchange stays and can be asked again.
+    try { await onRetry(messageId); } catch { setAsked(null); }
+  };
+  return {
+    regenerated: asked && asked !== newestMessageId ? asked : null,
+    /** Offered only on the newest message: an older one cannot be answered in its place. */
+    regenerateFor: (message: BeautifulMessageData) => {
+      const failed = message.failure?.messageId ?? (message.role === "assistant" && message.status === "error" ? message.id : undefined);
+      return onRetry && failed && failed === newestMessageId && failed !== asked ? () => regenerate(failed) : undefined;
+    },
   };
 }
 

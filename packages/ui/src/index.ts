@@ -10,6 +10,7 @@ export {
 } from "@shadcn/react/message-scroller";
 
 export * from "./surfaces.js";
+export * from "./hoverPopover.js";
 export * from "./switch.js";
 export * from "./select.js";
 export * from "./settings.js";

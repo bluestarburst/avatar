@@ -248,6 +248,44 @@ describe("DesktopConversationWorkspaceController", () => {
     ]);
   });
 
+  it("regenerates a failed response in its place, and only the newest one", async () => {
+    const { harness, prompts } = createHarness();
+    const answer = harness.prompt.bind(harness);
+    let failing = true;
+    harness.prompt = async function* (sessionId, input) {
+      if (failing) throw new Error("Hermes stopped");
+      yield* answer(sessionId, input);
+    };
+    const service = hostService({ repository: new InMemoryExecutorStore(), harness, hostDeviceId: "desktop-1" });
+    await service.initialize();
+    const controller = new DesktopConversationWorkspaceController({
+      hostDeviceId: "desktop-1", readLog: turnLog(service).readLog, service,
+    });
+    await controller.initialize();
+    const { conversationId } = await chatRow(controller, service, "Chat");
+    const texts = () => controller.getSnapshot().projections[conversationId]?.messages.map((message) => message.text);
+    await controller.sendPrompt("alpha", conversationId);
+    await service.waitForIdle();
+    await controller.refresh();
+    const failed = controller.getSnapshot().projections[conversationId]!.runs.at(-1)!;
+    expect(failed.state).toBe("error");
+
+    // A prompt that is not recorded leaves the failed exchange where it is.
+    const submit = vi.spyOn(service, "submitLocalTurn").mockRejectedValueOnce(new Error("offline"));
+    await expect(controller.retryPrompt(failed.userMessageId, conversationId)).rejects.toThrow("offline");
+    await controller.refresh();
+    expect(texts()).toHaveLength(2);
+    submit.mockRestore();
+
+    failing = false;
+    await controller.retryPrompt(failed.userMessageId, conversationId);
+    await service.waitForIdle();
+    await controller.refresh();
+    expect(texts()).toEqual(["alpha", "reply:alpha"]);
+    expect(prompts).toHaveLength(1);
+    await expect(controller.retryPrompt(failed.userMessageId, conversationId)).rejects.toThrow("latest failed response");
+  });
+
   it("preserves a device-local draft when switching between shared conversations", async () => {
     const repository = new InMemoryExecutorStore();
     const { harness } = createHarness();

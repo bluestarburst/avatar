@@ -131,10 +131,13 @@ and updater registration. Official release builds require the production identit
   `replica_projection.rs`) drops those messages on every device, empty
   divergence branches included, and lists them as `removedMessageIds`; the
   turn spine is kept. The host service treats a removed id as recorded, so a
-  deleted worker result or Hermes reply is never written again. Three edges
-  author it: the message Delete action in the chat, `avatar history remove`
-  (approval-gated for agents) and the companion's `avatar_history_remove`
-  tool. Hermes' own session and memories are not changed.
+  deleted worker result or Hermes reply is never written again. Four edges
+  author it: the message Delete action in the chat, Regenerate on the newest
+  failed message, `avatar history remove` (approval-gated for agents) and the
+  companion's `avatar_history_remove` tool. Regenerate writes the prompt again as
+  a new turn, then removes the failed prompt and reply. A failed reply with no
+  answer in it is not a row: its prompt shows one error mark, with the reason and
+  Regenerate behind it (`withFailuresOnPrompts` in `DivergenceTranscript.tsx`). Hermes' own session and memories are not changed.
 - **Offline.** Devices may write while disconnected, so threads can diverge.
   When peers reconnect they converge. `replica_projection.rs` computes the
   projection deterministically, and the UI shows divergence notices.

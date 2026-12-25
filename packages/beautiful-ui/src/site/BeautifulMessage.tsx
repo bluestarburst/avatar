@@ -1,5 +1,5 @@
-import type { ConversationPart } from "@assistant/ui";
-import { Check, Clipboard, FileText, LoaderCircle, RotateCcw, Square, Trash2, Volume2 } from "lucide-react";
+import { HoverPopover, type ConversationPart } from "@assistant/ui";
+import { Check, CircleAlert, Clipboard, FileText, LoaderCircle, RotateCcw, Square, Trash2, Volume2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "../atoms/Button.js";
 import StreamingText from "../primitives/StreamingText.js";
@@ -52,6 +52,22 @@ export interface BeautifulMessageData {
   executorDeviceName?: string | null;
   /** Per-turn token speed and timing from Hermes. */
   metrics?: BeautifulMessageMetrics | null;
+  /** The reply to this prompt failed with nothing to show, so the prompt carries its error. */
+  failure?: MessageFailure;
+}
+
+export interface MessageFailure {
+  /** The failed reply. */
+  messageId: string;
+  text: string;
+}
+
+/** What went wrong with a reply, when something did. */
+export function replyFailure(message: Pick<BeautifulMessageData, "id" | "role" | "status" | "parts">): MessageFailure | undefined {
+  if (message.role !== "assistant") return undefined;
+  const errors = (message.parts ?? []).flatMap((part) => part.kind === "error" ? [part.message] : []);
+  if (!errors.length && message.status !== "error") return undefined;
+  return { messageId: message.id, text: errors.join("\n") || "The assistant could not complete this response." };
 }
 
 /** Speed and route of the newest reply that recorded either, for one line beside the composer. */
@@ -246,6 +262,23 @@ export function ReportLinks({ reports, load, open }: { reports: readonly ReportR
   </div>;
 }
 
+/** A failed message is marked by one icon; the reason and Regenerate are behind it. */
+function FailureMark({ failure, onRegenerate, onPrompt, touchFriendly }: {
+  failure: MessageFailure;
+  onRegenerate?: () => void | Promise<void>;
+  onPrompt: boolean;
+  touchFriendly: boolean;
+}) {
+  return <HoverPopover label="Message failed" triggerClassName={`message-failure text-red ${touchFriendly ? "size-11" : "size-8"} ${onPrompt ? "-mx-2" : "-me-3"}`}
+    trigger={<CircleAlert size={16} aria-hidden="true" />}>
+    {(close) => <div className="flex flex-col items-start gap-2">
+      <p className="whitespace-pre-line">{failure.text}</p>
+      {onRegenerate ? <Button variant="secondary" size={touchFriendly ? "md" : "sm"} type="button"
+        onClick={() => { close(); void onRegenerate(); }}><RotateCcw size={14} aria-hidden="true" />Regenerate</Button> : null}
+    </div>}
+  </HoverPopover>;
+}
+
 export function BeautifulMessage({ message, pending, speaking, speechPreparing = false, onSpeak, onStopSpeaking, onRetry, onDelete, onRecommendationDraft, loadToolResultImage, loadReport, onOpenReport, touchFriendly = false, conversational = false, showThinking = !conversational, showSpeechAction = true, showDiagnostics = false, foldLongUserText = false, actionsWhenSettled = false }: {
   message: BeautifulMessageData;
   pending: boolean;
@@ -253,6 +286,7 @@ export function BeautifulMessage({ message, pending, speaking, speechPreparing =
   speechPreparing?: boolean;
   onSpeak(text: string): void;
   onStopSpeaking(): void;
+  /** Ask again in place of this failed exchange. */
   onRetry?: () => void | Promise<void>;
   /** Remove this message from the conversation on every device, after a confirm. */
   onDelete?: () => void | Promise<void>;
@@ -267,7 +301,7 @@ export function BeautifulMessage({ message, pending, speaking, speechPreparing =
   showDiagnostics?: boolean;
   /** Show the user's text verbatim, folding a very long message. */
   foldLongUserText?: boolean;
-  /** Offer copy, speak and retry only once the reply has settled. */
+  /** Offer copy and speak only once the reply has settled. */
   actionsWhenSettled?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
@@ -290,6 +324,8 @@ export function BeautifulMessage({ message, pending, speaking, speechPreparing =
   const segments = timelineSegments(parts.filter(part => part.kind !== "reasoning"));
   const actionClassName = `${touchFriendly ? "size-11 min-h-11" : "size-8"} p-0 rounded-control text-ink-2 hover:text-ink`;
   const diagnostics = showDiagnostics && !isUser ? formatMessageDiagnostics(message) : null;
+  const failure = message.failure ?? replyFailure(message);
+  const failureMark = failure ? <FailureMark failure={failure} onRegenerate={onRetry} onPrompt={isUser} touchFriendly={touchFriendly} /> : null;
   const showActions = !actionsWhenSettled || (!pending && message.status !== "streaming" && message.status !== "pending");
   const deleteAction = onDelete && showActions && !pending ? confirmDelete
     ? <span className="flex items-center gap-1 text-[12px]">
@@ -312,7 +348,7 @@ export function BeautifulMessage({ message, pending, speaking, speechPreparing =
 
   return (
     <article className={`beautiful-message group/message mx-auto flex w-full max-w-[720px] flex-col px-4 py-3 sm:px-6 ${isUser ? "items-end" : "items-start"}`} aria-label={`${message.role} message`} data-route={!isUser && message.role === "assistant" && message.route ? message.route : undefined}>
-      <div className={`flex w-full flex-col gap-3 ${isUser ? "items-end" : "items-start"}`}>
+      <div className="flex w-full items-center gap-1"><div className={`flex min-w-0 flex-1 flex-col gap-3 ${isUser ? "items-end" : "items-start"}`}>
         {reasoning.map(part => <ThinkingState key={part.partId} live={{ text: part.text, status: terminalStatus ?? part.status }} />)}
         {pending && !terminalStatus && !text && !(conversational && activeTools.length > 0) && reasoning.length === 0
           ? <LoadingState label={showThinking ? "Thinking" : "Responding"} variant="Dots" /> : null}
@@ -336,19 +372,17 @@ export function BeautifulMessage({ message, pending, speaking, speechPreparing =
             return <div key={part.partId} className="w-full"><ContextCards chunks={[{ title: part.title, chars: part.snippet ? `${part.snippet.length} characters` : "Source", body: part.snippet ?? part.title, source: href ? new URL(href).hostname : part.title, badge: "SRC", tone: "bg-accent", href }]} labels={{ header: "Source context", count: "1" }} /></div>;
           }
           if (part.kind === "status") return <p key={part.partId} className="text-[12px] text-ink-2">{part.statusLabel}</p>;
-          return part.kind === "error" ? <p key={part.partId} role="alert" className="rounded-control border border-red bg-red-tint px-3 py-2 text-[12px] text-red">{part.message}</p> : null;
+          return null;
         })}
         {!hasText && text ? <div className={isUser ? "max-w-[85%] rounded-card bg-field px-3.5 py-2 text-ink shadow-hairline" : "w-full text-ink"}>{isUser && foldLongUserText ? <CollapsibleUserText text={text} />
           : <BeautifulText text={text} status={message.status ?? (pending ? "streaming" : "final")} onRecommendationDraft={message.role === "assistant" ? onRecommendationDraft : undefined} touchFriendly={touchFriendly} />}</div> : null}
-        {message.role === "assistant" && message.status === "error" && !text.trim() && !parts.some(part => part.kind === "error")
-          ? <p role="alert" className="rounded-control border border-red bg-red-tint px-3 py-2 text-[12px] text-red">The assistant could not complete this response.</p> : null}
-      </div>
+      </div>{isUser ? failureMark : null}</div>
       {message.role !== "assistant" && deleteAction ? <div className={`message-actions mt-1 flex gap-1 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100 ${confirmDelete ? "opacity-100" : touchFriendly ? "opacity-70" : "opacity-0"}`}>{deleteAction}</div> : null}
-      {!isUser && message.role === "assistant" && ((showActions && (text || onRetry || deleteAction)) || diagnostics) ? <div className="message-actions mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-        {showActions && (text || onRetry || deleteAction) ? <div className="flex gap-1 opacity-70 transition-opacity group-hover/message:opacity-100">
+      {!isUser && message.role === "assistant" && (failureMark || (showActions && (text || deleteAction)) || diagnostics) ? <div className="message-actions mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+        {failureMark}
+        {showActions && (text || deleteAction) ? <div className="flex gap-1 opacity-70 transition-opacity group-hover/message:opacity-100">
           {text ? <Button variant="quiet" type="button" onClick={() => void copy()} aria-label={copied ? "Copied" : "Copy response"} className={actionClassName}>{copied ? <Check size={14} /> : <Clipboard size={14} />}</Button> : null}
           {text && showSpeechAction ? <Button variant="quiet" type="button" onClick={() => speaking ? onStopSpeaking() : onSpeak(text)} aria-label={speaking ? speechPreparing ? "Cancel speech preparation" : "Stop speech playback" : "Read message aloud"} className={actionClassName}>{speechPreparing && speaking ? <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" /> : speaking ? <Square size={14} /> : <Volume2 size={14} />}</Button> : null}
-          {onRetry ? <Button variant="quiet" type="button" onClick={() => void onRetry()} aria-label="Retry response" className={actionClassName}><RotateCcw size={14} /></Button> : null}
           {deleteAction}
         </div> : null}
         {diagnostics ? <div data-slot="message-diagnostics" className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] leading-4 text-ink-2">

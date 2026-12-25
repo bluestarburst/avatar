@@ -3435,7 +3435,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
     };
   }, [state.hermesStatus, meshHost?.deviceId, localWakeProfileIds]);
 
-  function retryDesktopConversationMessage(messageId: string): void {
+  async function retryDesktopConversationMessage(messageId: string): Promise<void> {
     const controller = visibleLocalControllerRef.current;
     const conversationId = desktopWorkspace.activeConversationId;
     const projection = conversationId ? desktopWorkspace.projections[conversationId] : undefined;
@@ -3444,18 +3444,21 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
       setDesktopWorkspaceNotice(workspaceMutationNotice(
         new Error("The failed response is unavailable."), "send",
       ));
-      return;
+      throw new Error("The failed response is unavailable.");
     }
-    void controller.retryPrompt(failedRun.userMessageId, conversationId).catch((error) => {
+    try {
+      await controller.retryPrompt(failedRun.userMessageId, conversationId);
+    } catch (error) {
       setDesktopWorkspaceNotice(workspaceMutationNotice(error, "send"));
-    });
+      throw error;
+    }
   }
 
   // A removal is one signed event on the thread; every device drops the message.
-  async function deleteDesktopConversationMessage(conversationId: string, messageId: string): Promise<void> {
+  async function deleteDesktopConversationMessages(conversationId: string, messageIds: string[]): Promise<void> {
     if (!historyReplication) return;
     try {
-      await historyReplication.store.removeMessages(conversationId, [messageId]);
+      await historyReplication.store.removeMessages(conversationId, messageIds);
       historyReplication.notifyChanged();
       void workspaceHostProtocolRef.current?.replicaLocalCommitted().catch(() => undefined);
     } catch (error) {
@@ -5082,8 +5085,8 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                   onRetry={(!chatReady || !desktopWorkspaceReady || workspaceBusy)
                     ? undefined
                     : retryDesktopConversationMessage}
-                  onDeleteMessage={visibleTranscript && visibleConversationId && !workspaceBusy
-                    ? (messageId) => deleteDesktopConversationMessage(visibleConversationId, messageId) : undefined}
+                  onDeleteMessages={visibleTranscript && visibleConversationId && !workspaceBusy
+                    ? (messageIds) => deleteDesktopConversationMessages(visibleConversationId, messageIds) : undefined}
                   // An overtaken prompt is asked again as a new turn after the whole history.
                   onAskAgain={(!chatReady || !desktopWorkspaceReady || workspaceBusy || activeWorkspaceConversation?.archivedAt)
                     ? undefined

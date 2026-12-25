@@ -164,17 +164,23 @@ export class DesktopConversationWorkspaceController {
     return { conversationId: targetConversationId, runId };
   }
 
-  /** "Ask again": the failed response's prompt is written as a new turn at the end of the thread. */
+  /**
+   * Regenerate: the failed response's prompt is written as a new turn, and the failed exchange leaves
+   * the transcript on every device. The new turn is recorded first, so the prompt is never lost.
+   */
   async retryPrompt(userMessageId: string, conversationId = this.store.selectedConversationId()) {
     if (!conversationId) throw new Error("Select a conversation before retrying a response.");
     const projection = this.store.viewSnapshot().projections[conversationId];
     const userMessage = projection?.messages.find((message) => message.messageId === userMessageId);
     const failed = projection?.runs.at(-1);
     if (!userMessage || userMessage.role !== "user" || !userMessage.text.trim()
-      || !failed || !["error", "interrupted"].includes(failed.state)) {
+      || !failed || failed.userMessageId !== userMessageId || !["error", "interrupted"].includes(failed.state)) {
       throw new Error("Only the latest failed response can be retried.");
     }
-    return this.sendPrompt(userMessage.text, conversationId);
+    const sent = await this.sendPrompt(userMessage.text, conversationId);
+    await this.service.removeMessages(conversationId, [failed.userMessageId, failed.assistantMessageId]);
+    await this.refresh();
+    return sent;
   }
 
   async decideApproval(permissionRequestId: string, decision: ApprovalChoice): Promise<void> {

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
-import { BeautifulMessage } from "@assistant/beautiful-ui/site/BeautifulMessage";
+import { BeautifulMessage, type MessageFailure } from "@assistant/beautiful-ui/site/BeautifulMessage";
 import { AgentDirectory } from "@assistant/beautiful-ui/site/AgentMessageMarker";
 import {
   isBookkeepingRow,
   TranscriptItemView,
   toBeautifulMessage,
   useDivergenceSelection,
+  useRegenerate,
+  withFailuresOnPrompts,
   withoutBookkeepingRows,
   type ReplicatedMessageLike,
   type TranscriptItem,
@@ -27,6 +29,7 @@ export type ConversationPanelMessage = DesktopUiState["messages"][number] & {
   createdAt?: string;
   parts?: readonly ConversationPart[];
   status?: "pending" | "streaming" | "final" | "cancelled" | "error";
+  failure?: MessageFailure;
 };
 
 /** Top-level replicated items rendered per page in transcript mode. */
@@ -55,7 +58,7 @@ async function loadReportMarkdown(report: import("@assistant/core/conversation")
   return new TextDecoder("utf-8", { fatal: true }).decode(await loadNativeReport(report));
 }
 
-export function ConversationPanel({ topInset = 20, messages: latestMessages, streaming, loading = false, historyHasMore = false, onLoadHistoryPage, conversational = true, showThinking, showSpeechAction = true, showDiagnostics = false, screenFrame, loadToolResultImage, onOpenReport, speakingMessageId, onSpeak, onStopSpeaking, onRetry, onDeleteMessage, onRecommendationDraft, transcript, onAskAgain, workers }: {
+export function ConversationPanel({ topInset = 20, messages: latestMessages, streaming, loading = false, historyHasMore = false, onLoadHistoryPage, conversational = true, showThinking, showSpeechAction = true, showDiagnostics = false, screenFrame, loadToolResultImage, onOpenReport, speakingMessageId, onSpeak, onStopSpeaking, onRetry, onDeleteMessages, onRecommendationDraft, transcript, onAskAgain, workers }: {
   topInset?: number;
   messages: readonly ConversationPanelMessage[];
   streaming: boolean;
@@ -73,8 +76,8 @@ export function ConversationPanel({ topInset = 20, messages: latestMessages, str
   onSpeak(messageId: string, text: string): void;
   onStopSpeaking(): void;
   onRetry?(messageId: string): void | Promise<void>;
-  /** Remove a recorded message from the conversation on every device. */
-  onDeleteMessage?(messageId: string): void | Promise<void>;
+  /** Remove recorded messages from the conversation on every device. */
+  onDeleteMessages?(messageIds: string[]): void | Promise<void>;
   onRecommendationDraft?(draft: string): void | Promise<void>;
   /** Replicated projection. When set, its items render in place of `messages`, with divergence notices. */
   transcript?: { items: readonly TranscriptItem<ReplicatedMessageLike>[]; viewingDeviceId?: string | null };
@@ -83,8 +86,10 @@ export function ConversationPanel({ topInset = 20, messages: latestMessages, str
   workers?: readonly WorkerLink[];
 }) {
   const divergenceSelection = useDivergenceSelection(transcript?.viewingDeviceId);
-  // Worker reports (kept for placement and status) and title bookkeeping are not rows.
-  const shownItems = useMemo(() => transcript && withoutBookkeepingRows(transcript.items), [transcript?.items]);
+  const { regenerated, regenerateFor } = useRegenerate(latestMessages.at(-1)?.id, onRetry);
+  // Worker reports (kept for placement and status), title bookkeeping and empty failed replies are not rows.
+  const shownItems = useMemo(() => transcript && withFailuresOnPrompts(withoutBookkeepingRows(transcript.items), regenerated),
+    [transcript?.items, regenerated]);
   const transcriptWindow = useTranscriptWindow(shownItems);
   const history = useTranscriptHistory(latestMessages, historyHasMore, onLoadHistoryPage);
   const messages = history.messages;
@@ -207,9 +212,9 @@ export function ConversationPanel({ topInset = 20, messages: latestMessages, str
       speaking={speakingMessageId === message.id}
       onSpeak={(text) => onSpeak(message.id, text)}
       onStopSpeaking={onStopSpeaking}
-      onRetry={!history.historical && message.id === latestMessages.at(-1)?.id && message.role === "assistant" && message.status === "error"
-        && message.id === lastMessage?.id && onRetry ? () => onRetry(message.id) : undefined}
-      onDelete={transcript && onDeleteMessage ? () => onDeleteMessage(message.id) : undefined}
+      onRetry={history.historical ? undefined : regenerateFor(message)}
+      onDelete={transcript && onDeleteMessages
+        ? () => onDeleteMessages([message.id, ...(message.failure ? [message.failure.messageId] : [])]) : undefined}
       onRecommendationDraft={onRecommendationDraft}
       loadToolResultImage={loadToolResultImage}
       loadReport={loadReportMarkdown}
@@ -217,8 +222,9 @@ export function ConversationPanel({ topInset = 20, messages: latestMessages, str
     />
   );
   const renderMessage = (message: ConversationPanelMessage) => {
-    const linked = workerPlacement.afterMessage.get(message.id);
-    return linked ? <>{renderBubble(message)}<WorkerLinks workers={linked} /></> : renderBubble(message);
+    // A failed reply shown on its prompt leaves its workers there too.
+    const linked = [message.id, message.failure?.messageId ?? ""].flatMap((id) => workerPlacement.afterMessage.get(id) ?? []);
+    return linked.length ? <>{renderBubble(message)}<WorkerLinks workers={linked} /></> : renderBubble(message);
   };
 
   const renderTranscriptItem = (item: TranscriptItem<ReplicatedMessageLike>) => <TranscriptItemView
@@ -262,8 +268,10 @@ export function ConversationPanel({ topInset = 20, messages: latestMessages, str
       context={leadingWorkers}
       itemContent={(_index, item) => {
         const content = "kind" in item ? renderTranscriptItem(item) : renderMessage(item);
-        const after = workerPlacement.afterEntry.get("kind" in item ? item.key : item.id);
-        return after ? <>{content}<WorkerLinks workers={after} /></> : content;
+        const failed = "kind" in item && item.kind === "message" ? item.message.failure : undefined;
+        const after = ["kind" in item ? item.key : item.id, failed ? `msg:${failed.messageId}` : ""]
+          .flatMap((key) => workerPlacement.afterEntry.get(key) ?? []);
+        return after.length ? <>{content}<WorkerLinks workers={after} /></> : content;
       }}
       components={components}
     />}
