@@ -31,6 +31,10 @@ pub enum ControlRequest {
     FilesFind {
         request: String,
     },
+    /// Copies, moves, renames or deletes files the person chose.
+    FilesChange {
+        change: Value,
+    },
     /// A file tool call that Fabric routed to this computer.
     FilesProvide {
         tool: String,

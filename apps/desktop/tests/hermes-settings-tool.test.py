@@ -87,7 +87,7 @@ class SettingsToolTest(unittest.TestCase):
         plugin['register'](ctx)
         self.assertEqual([t['name'] for t in ctx.tools], [companion.SETTINGS_TOOL, companion.SETTINGS_MOTION_TOOL, companion.SETTINGS_MIND_TOOL,
                                                         companion.SETTINGS_HISTORY_READ_TOOL, companion.SETTINGS_HISTORY_REMOVE_TOOL,
-                                                        companion.SETTINGS_FILES_FIND_TOOL])
+                                                        companion.SETTINGS_FILES_FIND_TOOL, companion.SETTINGS_FILES_CHANGE_TOOL])
         self.assertEqual(set(ctx.hooks), set(companion.SETTINGS_PLUGIN_MANIFEST['provides_hooks']))
         self.assertEqual(companion.SETTINGS_PLUGIN_MANIFEST['provides_tools'], [t['name'] for t in ctx.tools])
         motion = ctx.tools[1]
@@ -134,6 +134,27 @@ class SettingsToolTest(unittest.TestCase):
         for bad in (None, {}, {"request": " "}, {"request": 4}):
             self.assertIn("error", json.loads(plugin["files_find_handler"](bad)))
         ctl.assert_not_called()
+
+    def test_files_change_only_with_everything_the_change_needs(self):
+        plugin = load_plugin()
+        ctl = plugin["_ctl"] = Mock(return_value={"text": "Moved."})
+        change = plugin["files_change_handler"]
+        sent = lambda: json.loads(ctl.call_args.args[2])
+        self.assertEqual(change({"action": "move", "files": ["Documents/a.pdf"], "folder": "Documents/Taxes", "name": ""}), "Moved.")
+        self.assertEqual(ctl.call_args.args[:2], ("files", "change"))
+        self.assertGreater(ctl.call_args.kwargs["timeout"], 270)
+        self.assertEqual(sent(), {"action": "move", "files": ["Documents/a.pdf"], "folder": "Documents/Taxes"})
+        change({"action": "rename", "files": ["a.pdf"], "name": "b.pdf"})
+        self.assertEqual(sent(), {"action": "rename", "file": "a.pdf", "name": "b.pdf"})
+        change({"action": "delete", "files": ["a.pdf"], "folder": "x"})
+        self.assertEqual(sent(), {"action": "delete", "files": ["a.pdf"]})
+        ctl.reset_mock()
+        for bad in (None, {}, {"action": "delete", "files": []}, {"action": "delete", "files": "a.pdf"}, {"action": "move", "files": ["a"]},
+                    {"action": "rename", "files": ["a", "b"], "name": "c"}, {"action": "erase", "files": ["a"]}):
+            self.assertIn("error", json.loads(change(bad)))
+        ctl.assert_not_called()
+        ctl.side_effect = RuntimeError("The person said no, so nothing was changed.")
+        self.assertIn("said no", json.loads(change({"action": "delete", "files": ["a"]}))["error"])
 
     def test_reflection_is_optional_and_only_confirmed_memory_writes_are_acknowledged(self):
         plugin = load_plugin()

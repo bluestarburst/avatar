@@ -34,6 +34,7 @@ fn request(args: &[String]) -> Result<ControlRequest, String> {
             Ok(ControlRequest::ProfilesPut { template })
         }
         ["files", "find", words] if !words.trim().is_empty() => Ok(ControlRequest::FilesFind { request: words.to_string() }),
+        ["files", "change", raw] => Ok(ControlRequest::FilesChange { change: read_json_arg(raw, "file change")? }),
         ["history", "list", conversation] if !conversation.is_empty() && !conversation.starts_with("--") => {
             Ok(ControlRequest::HistoryList { conversation_id: (*conversation).to_string(), limit: None })
         }
@@ -378,6 +379,7 @@ mod tests {
         assert!(matches!(request(&args(&["files", "find", "my lease"])).unwrap(), ControlRequest::FilesFind { request } if request == "my lease"));
         assert!(request(&args(&["files", "find", " "])).is_err());
         assert!(request(&args(&["files", "find"])).is_err());
+        assert!(matches!(request(&args(&["files", "change", r#"{"action":"delete","files":["a.txt"]}"#])).unwrap(), ControlRequest::FilesChange { change } if change["action"] == "delete"));
     }
 
     #[test]

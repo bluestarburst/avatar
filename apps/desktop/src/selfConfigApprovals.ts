@@ -5,7 +5,7 @@ export interface NativeSelfConfigApproval {
   id: string;
   title: string;
   detail: string;
-  /** The exact command line the agent ran. */
+  /** The exact command line the agent ran. Empty for a change to files, which the summary names. */
   command: string;
   summary: Array<{ label: string; value: string }>;
 }
@@ -20,7 +20,7 @@ export function selfConfigApproval(row: NativeSelfConfigApproval): PendingApprov
     title: row.title,
     detail: row.detail,
     command: row.command,
-    badge: "Self-configuration",
+    badge: row.command ? "Self-configuration" : "Your files",
     summary: row.summary,
   };
 }

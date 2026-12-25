@@ -9,6 +9,9 @@
 // pictures in that folder are described by this computer's own model and searched with the
 // requests in its `requests.json`: [{ "picture": "a.jpg", "request": "..." }].
 //
+// Renaming, copying and a refused deletion are tried as well. A deletion that goes ahead is
+// tested in `crates/file-finder/tests/manage.rs`, so this run leaves nothing in the trash.
+//
 // Build first, without a `.env`, as described in `avatar-settings-read-e2e.mjs`.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -16,7 +19,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectWebview } from "./lib/webview-cdp.mjs";
 import { messageText, SCRIPTED_MODEL, startScriptedModelServer } from "./lib/scripted-model-server.mjs";
@@ -59,6 +62,7 @@ const files = {
 for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
 mkdirSync(join(folder, ".hidden"));
 writeFileSync(join(folder, ".hidden", "lease copy.txt"), "Lease agreement copy.");
+mkdirSync(join(folder, "Taxes"));
 const album = pictures ? readdirSync(pictures).filter((name) => /\.jpe?g$/i.test(name)) : ["IMG_0001.png"];
 if (pictures) for (const name of album) copyFileSync(join(pictures, name), join(folder, name));
 else writeFileSync(join(folder, album[0]), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
@@ -72,10 +76,12 @@ const model = await startScriptedModelServer({
     const tools = new Set((body.tools ?? []).map((tool) => tool.function.name));
     if (tools.has("assistant_compatibility_probe")) return { toolCalls: [{ name: "assistant_compatibility_probe", arguments: { value: "OK" } }] };
     const wanted = /FIND: (.*)/.exec(user)?.[1];
-    if (!wanted) return { content: user.includes("AVATAR_READY") ? "AVATAR_READY" : "OK" };
+    const change = /CHANGE: (.*)/.exec(user)?.[1];
+    if (!wanted && !change) return { content: user.includes("AVATAR_READY") ? "AVATAR_READY" : "OK" };
     const result = messages.slice(index + 1).findLast((message) => message.role === "tool");
     if (result) { seen.push(messageText(result)); return { content: "Here is what I found." }; }
     assert.ok(tools.has("avatar_files_find"), `the companion was not offered avatar_files_find: ${[...tools].join(", ")}`);
+    if (change) return { toolCalls: [{ name: "avatar_files_change", arguments: JSON.parse(change) }] };
     return { toolCalls: [{ name: "avatar_files_find", arguments: { request: wanted } }] };
   },
 });
@@ -128,6 +134,33 @@ async function ask(request) {
   for (let left = 40; seen.length === before && left > 0; left -= 1) await wait(250);
   assert.equal(seen.length, before + 1, "the model called the tool once");
   return { told: seen.at(-1), shown: await page.evaluate((selector) => [...document.querySelectorAll(selector)].at(-1).innerText, card) };
+}
+
+/** Asks for a change. With an answer, the card has to name the exact file first. */
+async function change(wanted, answer, file) {
+  const before = seen.length;
+  await page.type(composer, `CHANGE: ${JSON.stringify(wanted)}`, { submit: true });
+  if (answer) {
+    await page.waitFor("the approval card", (path) => document.querySelector('[aria-label="Approval center"]')?.innerText.includes(path), [join(folder, file)], 60_000);
+    assert.ok(existsSync(join(folder, file)), "nothing happens before the answer");
+    await shoot(`approval-${wanted.action}`);
+    await page.evaluate((label) => [...document.querySelectorAll('[aria-label="Approval center"] button')].find((button) => button.innerText.trim() === label).click(), answer);
+  }
+  for (let left = 120; seen.length === before; left -= 1) { assert.ok(left > 0, `no result for ${wanted.action}`); await wait(500); }
+  await page.waitFor("the end of the reply", (selector) => { const input = document.querySelector(selector); return input && !document.querySelector('button[aria-label="Stop response"]'); }, [composer], 60_000);
+  return seen.at(-1);
+}
+
+async function changeFiles() {
+  const place = basename(folder);
+  assert.match(await change({ action: "copy", files: ["house papers.txt"], folder: `${place}/Taxes` }), /Copied "house papers\.txt" to/);
+  assert.ok(existsSync(join(folder, "Taxes", "house papers.txt")));
+  assert.match(await change({ action: "delete", files: ["recipes.txt"] }, "Deny", "recipes.txt"), /said no/);
+  assert.ok(existsSync(join(folder, "recipes.txt")), "a refused deletion keeps the file");
+  assert.match(await change({ action: "rename", files: [`${place}/house papers.txt`], name: "lease 2026" }, "Allow once", "house papers.txt"), /Renamed to "lease 2026\.txt"/);
+  assert.ok(existsSync(join(folder, "lease 2026.txt")) && !existsSync(join(folder, "house papers.txt")));
+  files["lease 2026.txt"] = files["house papers.txt"];
+  delete files["house papers.txt"];
 }
 
 async function shoot(name) { writeFileSync(join(shots, `${name}.png`), await page.screenshot()); }
@@ -228,13 +261,14 @@ async function main() {
     assert.match(plain.told, /No model on the person's own computers can look at pictures/);
     assert.match(plain.shown, /no model on your computers can look at pictures/);
     await shoot("no-vision");
+    await changeFiles();
   }
 
   await invoke("assistant_desktop_files", { change: { enabled: false, folders: [folder] } });
   const index = join(localData, "file-search");
   assert.deepEqual(readdirSync(index).filter((name) => !/settings/.test(name)), [], "turning it off deletes the index");
   assert.notEqual((await avatar("files", "find", "the lease")).code, 0);
-  assert.deepEqual(Object.keys(files).map((name) => readFileSync(join(folder, name), "utf8")), Object.values(files), "no file changed");
+  assert.deepEqual(Object.keys(files).map((name) => readFileSync(join(folder, name), "utf8")), Object.values(files), "no other file changed");
   await assert.rejects(invoke("assistant_desktop_files_preview", { id, request: "Alder" }));
 }
 
