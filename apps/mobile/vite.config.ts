@@ -28,7 +28,7 @@ const testExecArgv = process.allowedNodeEnvironmentFlags.has("--experimental-web
   ? ["--no-experimental-webstorage"]
   : [];
 
-// Every worker loads the whole app. More than eight are no faster, and take RAM and CPU from other work.
+// Every worker loads the whole app. One per CPU takes 5 GB or more on a large PC and starves other work.
 const testWorkers = Math.min(8, Math.max(1, availableParallelism() - 1));
 
 export default defineConfig({
