@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { loadTs } from './load-ts.mjs';
 import { normalizeMotion } from '../src/motionScript.mjs';
-import { CARRIED, DRIVE_LIBRARY, FLOATING, MOTION_LIBRARY, SINKING, TRAVEL_LIBRARY, TRIP_LIBRARY } from '../src/motionLibrary.mjs';
+import { CARRIED, DRIVE_LIBRARY, FLOATING, MOTION_LIBRARY, OWN_TIME_LIBRARY, SINKING, TRAVEL_LIBRARY, TRIP_LIBRARY } from '../src/motionLibrary.mjs';
 
 const { bodyVolumes, intrusion } = await loadTs('armSpace');
 const { builtinMotion, createMotionLayer, lasting } = await loadTs('motionLayer');
@@ -41,7 +41,7 @@ function person() {
 }
 
 test('no motion jerks a joint or puts an arm through the body, from the first frame to the last', () => {
-  for (const spec of [...MOTION_LIBRARY, ...TRAVEL_LIBRARY, ...DRIVE_LIBRARY, ...TRIP_LIBRARY, CARRIED, FLOATING, SINKING]) {
+  for (const spec of [...MOTION_LIBRARY, ...OWN_TIME_LIBRARY, ...TRAVEL_LIBRARY, ...DRIVE_LIBRARY, ...TRIP_LIBRARY, CARRIED, FLOATING, SINKING]) {
     // What it holds needs a browser to draw; the movement is the same without.
     const motion = normalizeMotion({ ...spec, props: undefined }), p = person();
     const vrm = { scene: p.body, meta: { metaVersion: '1' }, humanoid: { getNormalizedBoneNode: name => p.nodes[name] } };

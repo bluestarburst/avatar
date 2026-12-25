@@ -14,7 +14,7 @@ are in [docs/testing-strategy.md](docs/testing-strategy.md).
   `apps/desktop/src/settings/defaultProfileTemplates.ts`: **Avatar**
   (protected), **Research** (`researcher`), **Builder** (`builder`) and
   **Orchestrator** (`orchestrator`).
-- **Optional extras.** The desktop character, **Personality** and **Curiosity**
+- **Optional extras.** The desktop character, **Personality** and **Free time**
   are off for new users and live in Settings → Character. The two background
   profiles are created only when the user first turns one on
   (`setBackgroundExtra`). While the character is off, Hermes does not offer
@@ -962,7 +962,7 @@ To retire or rename a profile:
   end it. When Avatar changes this plugin it asks a running gateway to reload
   the profile's plugins (`reload_running_gateway`), which reads them only once.
   It injects no input.
-- **Background profiles.** Curiosity and Personality are optional extras. Each
+- **Background profiles.** Free time (the `curiosity` profile) and Personality are optional extras. Each
   template selects one desktop, an interval and a quiet period. Hermes cron
   runs a preflight script that checks Avatar activity, including projected
   runs, streaming replies, voice, approvals and local interaction. Missing
@@ -977,13 +977,35 @@ To retire or rename a profile:
   It only removes a day-old offline delegation from this desktop's idle
   checks. It preserves signed history and never asserts cancellation.
   Returning executors, live streams and approvals still block idle work.
-  Curiosity keeps discoveries in the local journal. Only recent entries
-  marked worth sharing enter ordinary chat context. Personality reviews final user and
+  Personality reviews final user and
   assistant messages and proposes changes. A failed or cancelled review
   leaves its messages available until a proposal commits. Avatar memory shows the owner's
   local review queue. Mood and interests can update immediately. Lasting
   suggestions require acceptance. The overlay reads bounded style values.
   Launch at login starts the desktop with its main window hidden.
+- **Free time.** Each free period is one Hermes cron run of the `curiosity`
+  profile and one activity: explore, research, learn, play, make, test or rest.
+  Avatar offers three kinds (`avatar_free_time.rs`), weighed by mood, hour,
+  interests and what she did lately; a kind that fills three of the last nine
+  is left out. She picks one with `avatar_free_time_choose` and ends with
+  `avatar_free_time_finish`. A notebook in the mind file holds at most five open
+  things, each with its next step. An interrupted activity stays open there and
+  comes back first.
+  The profile has the `web` and `file` toolsets and Avatar's own two. Its
+  `pre_tool_call` hook allows only the chosen kind's tools, 12 web calls, and
+  plain text or SVG files in `workspace/free-time` of that profile; everything
+  else is blocked, not asked about. SVG with scripts, links or outside images
+  is refused, and web calls that hold the person's name, contact details or a
+  local path are not sent.
+  `pre_tool_call` and `post_tool_call` also tell the body the kind of step with
+  `avatar activity doing`: one word from a fixed list, accepted only while that
+  run holds its claim. No text, title or file name is sent. `motionScript.mjs`
+  (`OWN_WORK`, `OWN_MOMENTS`) maps words to motions.
+  Settings → Character lists every activity, the notebook and the files. Erasing
+  removes the entry, its files and its Hermes session (`DELETE
+  /api/sessions/{id}`); a session that cannot be deleted yet is retried. Hermes
+  keeps the latest cron report until the next run replaces it. Only recent
+  finds marked worth sharing, at most one in four, enter ordinary chat context.
 - **Avatar lip sync.** Speech sends `assistant-avatar-speech` cues to the
   avatar window. Native OmniVoice/Pocket playback emits each WAV's loudness
   envelope (`local_tts.rs`) and a stop cue. Browser playback routes through an

@@ -1,11 +1,12 @@
-//! The companion's mind: what the Curiosity and Personality background profiles learn,
-//! kept by Avatar in `<appData>/avatar-mind.json` on the desktop that owns them.
+//! The companion's mind: what it does in its free time (`avatar_free_time.rs`) and what
+//! Personality learns, kept by Avatar in `<appData>/avatar-mind.json` on the desktop that owns them.
 //!
 //! Three layers. Core identity (the Avatar profile and SOUL.md) is never
 //! touched here. Learned traits, style preferences, gesture cues and memories
-//! wait for the owner to accept them. Mood, interests and discoveries apply at
+//! wait for the owner to accept them. Mood, interests and free time apply at
 //! once, stay bounded and fade. The companion reads a short summary before each turn
 //! (`context`), and the overlay reads `style`.
+use crate::avatar_free_time::{Doing, Erased, Offer, Pastime, Project};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -23,7 +24,6 @@ const SUGGESTION_LIFETIME_MS: u64 = 14 * DAY_MS;
 const DECIDED_MEMORY_MS: u64 = 30 * DAY_MS;
 const MAX_PENDING: usize = 30;
 const MAX_INTERESTS: usize = 12;
-const MAX_DISCOVERIES: usize = 20;
 const MAX_NOTES: usize = 12;
 const MAX_MEMORIES: usize = 24;
 const MAX_BATCH: usize = 40;
@@ -53,17 +53,6 @@ pub struct Interest {
     pub label: String,
     pub weight: f64,
     pub updated_at_ms: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Discovery {
-    pub id: String,
-    pub topic: String,
-    pub summary: String,
-    pub links: Vec<String>,
-    pub at_ms: u64,
-    pub worth_sharing: bool,
 }
 
 /// An accepted preference, cue or memory, with the evidence it came from.
@@ -118,7 +107,18 @@ pub struct Mind {
     pub trait_steps: serde_json::Map<String, Value>,
     pub mood: Option<Mood>,
     pub interests: Vec<Interest>,
-    pub discoveries: Vec<Discovery>,
+    /// What she did, newest first. Finds from builds that only read are kept as exploring.
+    #[serde(default, alias = "discoveries")]
+    pub activities: Vec<Pastime>,
+    #[serde(default)]
+    pub notebook: Vec<Project>,
+    #[serde(default)]
+    pub doing: Option<Doing>,
+    #[serde(default)]
+    pub offered: Option<Offer>,
+    /// Hermes sessions of erased activities that Hermes has not deleted yet.
+    #[serde(default)]
+    pub erased_sessions: Vec<String>,
     pub learned: Vec<Learned>,
     pub suggestions: Vec<Suggestion>,
     pub review: Review,
@@ -136,7 +136,11 @@ impl Default for Mind {
             trait_steps: serde_json::Map::new(),
             mood: None,
             interests: Vec::new(),
-            discoveries: Vec::new(),
+            activities: Vec::new(),
+            notebook: Vec::new(),
+            doing: None,
+            offered: None,
+            erased_sessions: Vec::new(),
             learned: Vec::new(),
             suggestions: Vec::new(),
             review: Review::default(),
@@ -158,7 +162,7 @@ fn number(value: &Value, key: &str) -> Option<f64> {
     value.get(key).and_then(Value::as_f64).filter(|n| n.is_finite())
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+pub fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str).map(str::trim)
 }
 
@@ -179,9 +183,6 @@ const TRAIT_STEP: f64 = 0.05;
 const TRAIT_STEP_MS: u64 = 7 * DAY_MS;
 const TRAIT_REACH: f64 = 0.2;
 
-/// One find in this many may be brought up with the person.
-const SHARE_ONE_IN: usize = 4;
-
 fn refused_text(value: &str) -> Option<String> {
     let lower = value.to_lowercase();
     if SECRET_WORDS.iter().any(|word| lower.contains(word)) {
@@ -199,7 +200,7 @@ fn refused_text(value: &str) -> Option<String> {
         .map(|word| format!("Refused: \"{word}\" points at a sensitive inference or an instruction, not an observation."))
 }
 
-fn bounded_text(value: Option<&str>, min: usize, max: usize, what: &str) -> Result<String, String> {
+pub fn bounded_text(value: Option<&str>, min: usize, max: usize, what: &str) -> Result<String, String> {
     let value = value.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
     let length = value.chars().count();
     if length < min || length > max {
@@ -208,7 +209,7 @@ fn bounded_text(value: Option<&str>, min: usize, max: usize, what: &str) -> Resu
     Ok(value)
 }
 
-fn normalized(value: &str) -> String {
+pub fn normalized(value: &str) -> String {
     value.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -222,14 +223,17 @@ fn suggestion_key(kind: &str, value: &Value) -> String {
 }
 
 impl Mind {
-    fn id(&mut self, prefix: &str) -> String {
+    pub fn id(&mut self, prefix: &str) -> String {
         let id = format!("{prefix}-{}", self.next_id);
         self.next_id += 1;
         id
     }
 
-    /// Expire stale suggestions, forget old decisions and fade a finished mood.
+    /// Expire stale suggestions, forget old decisions, fade a finished mood and close a run whose time is up.
     pub fn tidy(&mut self, now: u64) {
+        if self.doing.as_ref().is_some_and(|doing| doing.until_ms <= now) {
+            self.end_doing("unfinished", &[], now);
+        }
         for suggestion in &mut self.suggestions {
             if suggestion.status == "pending" && suggestion.expires_ms <= now {
                 suggestion.status = "expired".into();
@@ -423,37 +427,6 @@ impl Mind {
         Ok(json!({ "mood": mood, "interestsAdded": interests, "pending": accepted, "refused": problems }))
     }
 
-    pub fn record_discovery(&mut self, input: &Value, now: u64) -> Result<Value, String> {
-        let topic = bounded_text(text(input, "topic"), 3, 80, "A topic")?;
-        let summary = bounded_text(text(input, "summary"), 20, 600, "A summary")?;
-        let links: Vec<String> = input["links"].as_array().map(|links| links.iter().filter_map(Value::as_str).map(str::trim).map(str::to_string).collect()).unwrap_or_default();
-        if links.len() > 3 || links.iter().any(|link| !link.starts_with("https://") || link.len() > 300 || link.contains(char::is_whitespace)) {
-            return Err("Give up to 3 https links.".into());
-        }
-        let wanted = input.get("worthSharing").and_then(Value::as_bool).unwrap_or(false);
-        // The model finds nearly everything worth telling, so its word alone is not enough.
-        let held_back = if !wanted {
-            None
-        } else if bounded_text(text(input, "because"), 20, 200, "The reason").is_err() {
-            Some("no reason of 20–200 characters was given in because")
-        } else if links.is_empty() {
-            Some("it has no source")
-        } else if self.discoveries.iter().take(SHARE_ONE_IN - 1).any(|d| d.worth_sharing) {
-            Some("a recent find is already waiting to be shared")
-        } else {
-            None
-        };
-        let worth_sharing = wanted && held_back.is_none();
-        let id = self.id("d");
-        self.discoveries.insert(0, Discovery { id: id.clone(), topic, summary, links, at_ms: now, worth_sharing });
-        self.discoveries.truncate(MAX_DISCOVERIES);
-        let mut answer = json!({ "recorded": id, "worthSharing": worth_sharing });
-        if let Some(why) = held_back {
-            answer["note"] = json!(format!("Saved, not marked for sharing: {why}. Do not record it again."));
-        }
-        Ok(answer)
-    }
-
     /// The owner accepts or rejects a pending suggestion.
     pub fn review(&mut self, id: &str, accept: bool, now: u64) -> Result<Value, String> {
         self.tidy(now);
@@ -495,8 +468,8 @@ impl Mind {
         }
     }
 
-    /// Removes something learned, an interest or a discovery by ID or label.
-    pub fn forget(&mut self, id: &str) -> Result<Value, String> {
+    /// Removes something learned, an interest, an activity or a notebook entry by ID or label.
+    pub fn forget(&mut self, id: &str) -> Result<Erased, String> {
         if let Some(index) = self.learned.iter().position(|l| l.id == id) {
             let item = self.learned.remove(index);
             if item.kind == "memory" && item.saved == Some(true) {
@@ -504,22 +477,25 @@ impl Mind {
                     self.memory_removals.push(text.to_string());
                 }
             }
-            return Ok(json!({ "forgot": id }));
+            return Ok(Erased::default());
         }
-        let before = self.interests.len() + self.discoveries.len();
+        if let Some(erased) = self.erase(id) {
+            return Ok(erased);
+        }
+        let before = self.interests.len();
         self.interests.retain(|i| normalized(&i.label) != normalized(id));
-        self.discoveries.retain(|d| d.id != id);
-        if self.interests.len() + self.discoveries.len() == before {
+        if self.interests.len() == before {
             return Err("Nothing with that ID or label is stored.".into());
         }
-        Ok(json!({ "forgot": id }))
+        Ok(Erased::default())
     }
 
-    pub fn reset(&mut self, scope: &str) -> Result<Value, String> {
+    pub fn reset(&mut self, scope: &str) -> Result<Erased, String> {
+        let mut erased = Erased::default();
         match scope {
             "mood" => self.mood = None,
             "interests" => self.interests.clear(),
-            "discoveries" => self.discoveries.clear(),
+            "free-time" => erased = self.erase_free_time(),
             "learned" => {
                 for item in self.learned.iter().filter(|l| l.kind == "memory" && l.saved == Some(true)) {
                     if let Some(text) = item.value["text"].as_str() {
@@ -533,14 +509,15 @@ impl Mind {
                 self.suggestions.clear();
             }
             "all" => {
+                erased = self.erase_free_time();
                 let removals: Vec<String> = self.learned.iter().filter(|l| l.kind == "memory" && l.saved == Some(true))
                     .filter_map(|l| l.value["text"].as_str().map(str::to_string)).collect();
                 let review = std::mem::take(&mut self.review);
-                *self = Mind { memory_removals: removals, next_id: self.next_id, review, ..Mind::default() };
+                *self = Mind { memory_removals: removals, next_id: self.next_id, review, erased_sessions: std::mem::take(&mut self.erased_sessions), ..Mind::default() };
             }
-            _ => return Err("Reset mood, interests, discoveries, learned or all.".into()),
+            _ => return Err("Reset mood, interests, free-time, learned or all.".into()),
         }
-        Ok(json!({ "reset": scope }))
+        Ok(erased)
     }
 
     /// The owner sets traits directly.
@@ -617,14 +594,6 @@ impl Mind {
         })
     }
 
-    /// What one Curiosity run reads to pick a thread.
-    pub fn interests_packet(&self) -> Value {
-        json!({
-            "interests": self.interests,
-            "recent": self.discoveries.iter().take(8).map(|d| json!({ "topic": d.topic, "atMs": d.at_ms })).collect::<Vec<_>>(),
-        })
-    }
-
     /// What the overlay needs: the current mood level and how expressive to be.
     pub fn style(&self, now: u64) -> Value {
         let mood = self.mood.as_ref().map(|mood| json!({ "name": mood.name, "level": mood_level(mood, now), "setAtMs": mood.set_at_ms, "minutes": mood.minutes, "intensity": mood.intensity }));
@@ -679,8 +648,8 @@ impl Mind {
         if !cues.is_empty() {
             lines.push(format!("Gestures that fit (avatar_motion, only when the moment comes): {}.", cues.join(", ")));
         }
-        if let Some(found) = self.discoveries.iter().find(|d| d.worth_sharing && now.saturating_sub(d.at_ms) < 2 * DAY_MS) {
-            lines.push(format!("You recently explored: {} — {}", found.topic, found.summary.chars().take(160).collect::<String>()));
+        if let Some(found) = self.activities.iter().find(|a| a.worth_sharing && now.saturating_sub(a.at_ms) < 2 * DAY_MS) {
+            lines.push(format!("In your free time you did this ({}): {} — {}", found.kind, found.topic, found.summary.chars().take(160).collect::<String>()));
         }
         lines
     }
@@ -688,6 +657,7 @@ impl Mind {
     pub fn public(&self, now: u64) -> Value {
         let mut value = serde_json::to_value(self).unwrap_or(Value::Null);
         value["style"] = self.style(now);
+        value["account"] = self.account(now);
         value
     }
 }
@@ -766,13 +736,57 @@ pub fn propose(app: &tauri::AppHandle, input: &Value) -> Result<Value, String> {
     update(app, |mind, now| mind.propose(input, &motions, now))
 }
 
-pub fn interests(app: &tauri::AppHandle) -> Result<Value, String> {
-    Ok(read(app)?.interests_packet())
+/// Offers this admitted run its kinds of activity.
+pub fn offer(app: &tauri::AppHandle, run_id: &str) -> Result<Value, String> {
+    use chrono::Timelike;
+    update(app, |mind, now| Ok(mind.offer(run_id, chrono::Local::now().hour(), now)))
+}
+
+pub fn choose(app: &tauri::AppHandle, input: &Value, until: u64) -> Result<Value, String> {
+    update(app, |mind, now| mind.choose(input, now, until))
+}
+
+pub fn finish(app: &tauri::AppHandle, input: &Value) -> Result<Value, String> {
+    let folder = crate::hermes_backend::free_time_folder(app);
+    update(app, |mind, now| {
+        let files = changed_files(mind, &folder);
+        mind.finish(input, &files, now)
+    })
+}
+
+/// The run is over before she finished: the person came back, or it stopped by itself.
+pub fn end_doing(app: &tauri::AppHandle, run_id: &str, outcome: &str) -> Result<bool, String> {
+    let folder = crate::hermes_backend::free_time_folder(app);
+    update(app, |mind, now| {
+        if mind.doing.as_ref().is_none_or(|doing| doing.run_id != run_id) {
+            return Ok(false);
+        }
+        let files = changed_files(mind, &folder);
+        Ok(mind.end_doing(outcome, &files, now))
+    })
+}
+
+fn changed_files(mind: &Mind, folder: &Path) -> Vec<String> {
+    mind.doing.as_ref().map(|doing| crate::avatar_free_time::changed_since(folder, doing.since_ms)).unwrap_or_default()
 }
 
 #[tauri::command]
 pub fn assistant_desktop_mind_read(app: tauri::AppHandle) -> Result<Value, String> {
-    Ok(read(&app)?.public(now_ms()))
+    public(&app)
+}
+
+/// The mind with the files in her folder, for the owner.
+pub fn public(app: &tauri::AppHandle) -> Result<Value, String> {
+    let mut value = read(app)?.public(now_ms());
+    value["files"] = crate::avatar_free_time::files(&crate::hermes_backend::free_time_folder(app)).into_iter()
+        .map(|(name, bytes, changed)| json!({ "name": name, "bytes": bytes, "changedMs": changed })).collect();
+    Ok(value)
+}
+
+/// One of her files, as text.
+#[tauri::command]
+pub fn assistant_desktop_mind_file(app: tauri::AppHandle, name: String) -> Result<String, String> {
+    crate::avatar_free_time::read_file(&crate::hermes_backend::free_time_folder(&app), &name)
 }
 
 #[tauri::command]
@@ -782,11 +796,36 @@ pub fn assistant_desktop_mind_style(app: tauri::AppHandle) -> Result<Value, Stri
 
 /// The owner's own changes from Settings → Personality.
 #[tauri::command]
-pub fn assistant_desktop_mind_change(app: tauri::AppHandle, change: Value) -> Result<Value, String> {
-    owner_change(&app, &change)
+pub async fn assistant_desktop_mind_change(app: tauri::AppHandle, change: Value) -> Result<Value, String> {
+    owner_change(&app, &change).await
 }
 
-pub fn owner_change(app: &tauri::AppHandle, change: &Value) -> Result<Value, String> {
+/// Deletes what an erased activity left outside the mind file: her files and the Hermes sessions.
+async fn clean_up(app: &tauri::AppHandle, erased: Erased) -> Result<(), String> {
+    let folder = crate::hermes_backend::free_time_folder(app);
+    if erased.whole_folder {
+        crate::avatar_free_time::delete_folder(&folder)?;
+    } else {
+        crate::avatar_free_time::delete_files(&folder, &erased.files)?;
+    }
+    update(app, |mind, _| { mind.erased_sessions.extend(erased.sessions); Ok(()) })?;
+    erase_sessions(app).await
+}
+
+/// Deletes the Hermes sessions of what the owner erased. What Hermes cannot delete now stays listed for the next time.
+pub(crate) async fn erase_sessions(app: &tauri::AppHandle) -> Result<(), String> {
+    let mut left = 0;
+    for session in read(app)?.erased_sessions {
+        if crate::hermes_backend::delete_background_session("curiosity", &session).await.is_ok() {
+            update(app, |mind, _| { mind.erased_sessions.retain(|s| *s != session); Ok(()) })?;
+        } else {
+            left += 1;
+        }
+    }
+    if left > 0 { Err(format!("Erased here. Hermes still has {left} of its own records of it, and Avatar deletes them when Hermes runs again.")) } else { Ok(()) }
+}
+
+pub async fn owner_change(app: &tauri::AppHandle, change: &Value) -> Result<Value, String> {
     match change["action"].as_str() {
         Some("review") => {
             let id = change["id"].as_str().ok_or("Name the suggestion.")?.to_string();
@@ -795,11 +834,22 @@ pub fn owner_change(app: &tauri::AppHandle, change: &Value) -> Result<Value, Str
         }
         Some("forget") => {
             let id = change["id"].as_str().ok_or("Name what to forget.")?.to_string();
-            update(app, |mind, _| mind.forget(&id))
+            let running = read(app)?.doing;
+            if running.as_ref().is_some_and(|doing| doing.project == id) {
+                crate::avatar_activity::stop(app, "curiosity");
+            }
+            let erased = update(app, |mind, _| mind.forget(&id))?;
+            clean_up(app, erased).await?;
+            Ok(json!({ "forgot": id }))
         }
         Some("reset") => {
             let scope = change["scope"].as_str().ok_or("Name what to reset.")?.to_string();
-            update(app, |mind, _| mind.reset(&scope))
+            if matches!(scope.as_str(), "free-time" | "all") {
+                crate::avatar_activity::stop(app, "curiosity");
+            }
+            let erased = update(app, |mind, _| mind.reset(&scope))?;
+            clean_up(app, erased).await?;
+            Ok(json!({ "reset": scope }))
         }
         Some("traits") => update(app, |mind, _| mind.set_traits(&change["traits"])),
         Some("interest") => {
@@ -1011,16 +1061,20 @@ mod tests {
         assert!(mind.suggestions.is_empty());
     }
 
+    /// Reads about one topic and reports it, as a whole free period would.
+    fn find(mind: &mut Mind, topic: &str, links: Value, because: &str) -> Value {
+        mind.offered = Some(Offer { run_id: "run".into(), kinds: vec!["explore".into()] });
+        mind.choose(&json!({ "runId": "run", "kind": "explore", "about": topic }), NOW, NOW + 900_000).unwrap();
+        mind.finish(&json!({ "runId": "run", "summary": "Something new about it, long enough.", "state": "done", "links": links,
+            "worthSharing": !because.is_empty(), "because": because }), &[], NOW).unwrap()
+    }
+
     #[test]
     fn quiet_results_stay_in_the_journal_and_only_shareable_results_enter_context() {
-        for share in [false, true] {
+        for because in ["", "They asked about the night sky yesterday."] {
             let mut mind = Mind::default();
-            mind.record_discovery(&json!({
-                "topic": "Stargazing", "summary": "December has several meteor showers.",
-                "links": ["https://example.org/stars"], "worthSharing": share, "because": "They asked about the night sky yesterday."
-            }), NOW).unwrap();
-            assert_eq!(mind.discoveries.len(), 1);
-            assert_eq!(mind.context(NOW, true).contains("Stargazing"), share);
+            find(&mut mind, "Stargazing", json!(["https://example.org/stars"]), because);
+            assert_eq!(mind.context(NOW, true).contains("Stargazing"), !because.is_empty());
             assert!(!mind.context(NOW + 3 * DAY_MS, true).contains("Stargazing"));
         }
     }
@@ -1028,14 +1082,24 @@ mod tests {
     #[test]
     fn at_most_one_find_in_four_is_shared_and_only_with_a_reason_and_a_source() {
         let mut mind = Mind::default();
-        let find = |because: &str, links: Value| json!({ "topic": "Tides", "summary": "Why the sea rises twice a day.", "links": links, "worthSharing": true, "because": because });
-        let source = json!(["https://example.org/tides"]);
-        let good = find("They sail and asked about tides.", source.clone());
-        assert_eq!(mind.record_discovery(&find("", source), NOW).unwrap()["worthSharing"], false);
-        assert_eq!(mind.record_discovery(&find("They sail and asked about tides.", json!([])), NOW).unwrap()["worthSharing"], false);
-        let shared: Vec<bool> = (0..9).map(|_| mind.record_discovery(&good, NOW).unwrap()["worthSharing"] == true).collect();
+        let (source, reason) = (json!(["https://example.org/tides"]), "They sail and asked about tides.");
+        assert_eq!(find(&mut mind, "Tides", source.clone(), "Short")["worthSharing"], false);
+        assert_eq!(find(&mut mind, "Tides", json!([]), reason)["worthSharing"], false);
+        let shared: Vec<bool> = (0..9).map(|_| find(&mut mind, "Tides", source.clone(), reason)["worthSharing"] == true).collect();
         assert_eq!(shared, [true, false, false, false, true, false, false, false, true]);
-        assert_eq!(mind.discoveries.len(), 11, "every find is still kept");
+        assert_eq!(mind.activities.len(), 11, "everything is still kept");
+    }
+
+    #[test]
+    fn a_mind_from_before_free_time_keeps_its_finds() {
+        let mut old = serde_json::to_value(mind_with_batch()).unwrap();
+        for key in ["activities", "notebook", "doing", "offered"] {
+            old.as_object_mut().unwrap().remove(key);
+        }
+        old["discoveries"] = json!([{ "id": "d-1", "topic": "Tides", "summary": "Why the sea rises.", "links": [], "atMs": NOW, "worthSharing": false }]);
+        let mind: Mind = serde_json::from_value(old).unwrap();
+        assert_eq!((mind.activities[0].kind.as_str(), mind.activities[0].outcome.as_str()), ("explore", "finished"));
+        assert_eq!(mind.review.batch.len(), 2, "and everything else");
     }
 
     #[test]
@@ -1065,16 +1129,15 @@ mod tests {
     }
 
     #[test]
-    fn discoveries_take_https_links_only_and_owner_resets_are_scoped() {
+    fn owner_resets_are_scoped() {
         let mut mind = Mind::default();
-        assert!(mind.record_discovery(&json!({ "topic": "io_uring", "summary": "Its win is CPU efficiency rather than raw speed.", "links": ["http://x.test"] }), NOW).is_err());
-        mind.record_discovery(&json!({ "topic": "io_uring", "summary": "Its win is CPU efficiency rather than raw speed.", "links": ["https://example.com/a"], "worthSharing": true, "because": "They are tuning the same system call." }), NOW).unwrap();
+        find(&mut mind, "io_uring", json!(["https://example.com/a"]), "They are tuning the same system call.");
         mind.add_interests(&[json!({ "label": "Rust networking" })], NOW).unwrap();
-        assert!(mind.context(NOW, true).contains("You recently explored: io_uring"));
+        assert!(mind.context(NOW, true).contains("In your free time you did this (explore): io_uring"));
         mind.set_traits(&json!({ "humor": 0.9 })).unwrap();
         assert!(mind.set_traits(&json!({ "charisma": 0.9 })).is_err());
-        mind.reset("discoveries").unwrap();
-        assert!(mind.discoveries.is_empty() && mind.interests.len() == 1);
+        assert!(mind.reset("free-time").unwrap().whole_folder);
+        assert!(mind.activities.is_empty() && mind.notebook.is_empty() && mind.interests.len() == 1);
         mind.reset("learned").unwrap();
         assert_eq!(mind.trait_value("humor"), 0.5);
         mind.forget("rust networking").unwrap();

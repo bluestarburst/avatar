@@ -217,6 +217,20 @@ pub fn remove(app: &tauri::AppHandle, name: &str) -> Result<Value, String> {
     }
 }
 
+/// All the overlay is ever told about her free time. A closed list, so no title, file name or page can reach it.
+pub const OWN_TIME: &[&str] = &["choosing", "searching", "reading", "writing", "tinkering", "stuck", "pleased", "again", "interrupted"];
+
+/// Shows what kind of thing she is doing in her free time, for as long as that run may last.
+pub async fn own_time(app: &tauri::AppHandle, doing: &str, seconds: u64) -> Result<Value, String> {
+    if !OWN_TIME.contains(&doing) {
+        return Err(format!("Free time looks like one of: {}.", OWN_TIME.join(", ")));
+    }
+    if app.get_webview_window("avatar").is_none() {
+        return Ok(json!({ "shown": false }));
+    }
+    send(app, json!({ "kind": "background", "work": doing, "seconds": seconds })).await
+}
+
 pub async fn background(app: &tauri::AppHandle, kind: Option<String>, seconds: Option<f64>) -> Result<Value, String> {
     if kind.as_deref().is_some_and(|k| k != "explore" && k != "research") {
         return Err("Background work is explore or research.".into());

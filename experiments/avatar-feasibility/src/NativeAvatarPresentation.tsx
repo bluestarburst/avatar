@@ -13,6 +13,7 @@ import './nativeSurface.css';
 import {mountAvatarSettings} from './avatarSettings.js';
 import {recordAvatarClickTrace} from './avatarClickTrace.js';
 import {avatarUiScale,unscaleRect} from './avatarUiScale.js';
+import {OWN_MOMENTS,OWN_WORK,type OwnMoment,type OwnWork} from './motionScript.mjs';
 import {headPanelLayout} from './settingsState.mjs';
 
 export interface GuidanceControlProps {onStop():void;pending:boolean;feedback:string;instruction:string;canStop:boolean;canTakeover:boolean;onTakeover():void;onHandback():void;desktopSupported:boolean;humanControl:boolean;ownsControl:boolean;controlPending:boolean;onPause():void;onResume():void;canPause:boolean;canResume:boolean;goalPending:boolean}
@@ -21,7 +22,7 @@ type SubscribeToMenu=(listener:(action:string)=>void)=>Promise<()=>void>;
 /** Lip-sync cues from speech playback in another window or the native player. */
 type SubscribeToSpeech=(listener:(cue:unknown)=>void)=>Promise<()=>void>;
 /** A request from `avatar motion …` or `avatar background …`; the handler's return value is the answer. */
-export type AvatarMotionRequest={stage?:string;action?:string;direction?:string|null;found?:boolean;precise?:boolean;kind:'play'|'stop'|'background'|'drive';name?:string;motion?:unknown;seconds?:number|null;work?:'explore'|'research'|null};
+export type AvatarMotionRequest={stage?:string;action?:string;direction?:string|null;found?:boolean;precise?:boolean;kind:'play'|'stop'|'background'|'drive';name?:string;motion?:unknown;seconds?:number|null;work?:string|null};
 type SubscribeToMotion=(handler:(request:AvatarMotionRequest)=>unknown)=>Promise<()=>void>;
 /** One existing shell/presentation; native tray owns every setting. */
 export function NativeAvatarPresentation({presentation,overlay,createRenderer,connected=true,subscribeToMenu,subscribeToSpeech,subscribeToMotion,readCursor,navigation,externalApproval=false,renderApproval,renderGuidanceControls,renderReports,renderMarkdown}: {presentation:AssistantPresentation;overlay:NativeOverlay;createRenderer?:typeof mountAvatarRenderer;connected?:boolean;subscribeToMenu?:SubscribeToMenu;subscribeToSpeech?:SubscribeToSpeech;subscribeToMotion?:SubscribeToMotion;readCursor?:()=>Promise<{x:number;y:number}>;navigation?:AvatarNavigation;externalApproval?:boolean;renderApproval?:RenderAvatarApproval;renderGuidanceControls?:(props:GuidanceControlProps)=>ReactNode;renderReports?:RenderAvatarReports;renderMarkdown?:RenderAvatarMarkdown}) {
@@ -388,7 +389,8 @@ export function NativeAvatarPresentation({presentation,overlay,createRenderer,co
       stage.current?.stop();
       if(request.kind==='background'){
         window.clearTimeout(backgroundTimer);
-        const work=request.work==='explore'||request.work==='research'?request.work:null;
+        const known=request.work&&(Object.hasOwn(OWN_WORK,request.work)||Object.hasOwn(OWN_MOMENTS,request.work));
+        const work=known?request.work as OwnWork|OwnMoment:null;
         current.setBackgroundWork(work);
         if(work)backgroundTimer=window.setTimeout(()=>surface.current?.setBackgroundWork(null),Math.min(3600,Math.max(10,request.seconds??600))*1000);
         return {background:work};

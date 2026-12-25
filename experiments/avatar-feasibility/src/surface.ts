@@ -2,6 +2,7 @@ import { avatarUiScale, mountAvatarUiScalePreview } from './avatarUiScale.js';
 import { createAvatarUiScalePreference } from './chatState.mjs';
 import { findCancellableConversationRun, type AssistantPresentation, type AssistantPresentationSnapshot } from '../../../packages/core/src/presentation.js';
 import { mountAvatarApproval, type RenderAvatarApproval } from './avatarApproval.js';
+import type { OwnMoment, OwnWork } from './motionScript.mjs';
 import { mountAvatarRenderer, type AvatarRenderer } from './renderer.js';
 import { avatarComposerMarkup, mountAvatarChat, type RenderAvatarReports, type RenderAvatarMarkdown } from './avatarChat.js';
 
@@ -222,7 +223,7 @@ export function mountAvatarSurface(
     speak:(cue:unknown)=>renderer.speak?.(cue),
     playMotion:(spec:{name?:string;motion?:unknown;seconds?:number})=>{if(!renderer.playMotion)throw new Error('Motions are unavailable in this renderer.');return renderer.playMotion(spec);},
     stopMotion:()=>renderer.stopMotion?.(),
-    setBackgroundWork:(kind:'explore'|'research'|null)=>renderer.setBackgroundWork?.(kind),
+    setBackgroundWork:(kind:OwnWork|OwnMoment|null)=>renderer.setBackgroundWork?.(kind),
     setSeated:(value:boolean)=>renderer.setSeated?.(value),
     setPlacement:(kind:number)=>{if(renderer.setPlacement)renderer.setPlacement(kind);else renderer.setSeated?.(kind>0);approval?.layout();},
     geometry,

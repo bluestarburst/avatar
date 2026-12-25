@@ -575,5 +575,30 @@ const DRIVES=[
     {t:.94,bones:legs([52,84],[74,40])}]},
 ];
 
+/** Seen only in her free time; nobody asks for these by name. */
+const OWN_TIME=[
+  // Something small in one palm, and the other hand busy at it.
+  {name:'tinker',label:'Tinkering',duration:8,loop:true,stance:'any',gaze:'own',props:[{kind:'sparkles',hand:'left',from:.7,to:.92}],keys:[
+    {t:0,hands:{left:hand('front',[.045,-.02,-.06],'relaxed',[-.5,.35,.6],'up'),right:hand('front',[.03,.05,-.03],'pinch',[-.75,-.3,.4],'down')},bones:{head:[19,5,-3],spine:[6,0,0]},face:{relaxed:.15}},
+    {t:.09,hands:{right:hand('front',[.012,.032,-.04],'pinch',[-.75,-.3,.4],'down')}},
+    {t:.18,hands:{right:hand('front',[.026,.044,-.03],'pinch',[-.7,-.35,.4],'down')},bones:{head:[21,2,2]}},
+    {t:.28,hands:{right:hand('front',[.008,.03,-.045],'pinch',[-.75,-.3,.4],'down')}},
+    {t:.4,hands:{right:hand('front',[.03,.05,-.03],'pinch',[-.7,-.35,.4],'down')},bones:{head:[18,7,-5],spine:[5,2,0]}},
+    {t:.5,hands:{right:hand('front',[.012,.034,-.042],'pinch',[-.75,-.3,.4],'down')}},
+    // Holds it up and has a look.
+    {t:.66,hands:{left:hand('front',[.05,.05,-.08],'relaxed',[-.45,.45,.6],'up'),right:hand('front',[.085,.03,-.05],'relaxed',[-.55,.2,.5],'down')},bones:{head:[8,-7,7],spine:[1,-1,0]},face:{happy:.35}},
+    {t:.84,hands:{left:hand('front',[.05,.052,-.08],'relaxed',[-.45,.45,.6],'up')},bones:{head:[7,4,-6]},face:{happy:.45}},
+  ]},
+  // Looked up from what she was doing, found somebody there.
+  {name:'caught',label:'Looking up',duration:3,stance:'any',gaze:'viewer',keys:[
+    {t:0,hands:release,bones:{head:[0,0,0],spine:[0,0,0]},root:{y:0,pitch:0}},
+    {t:.2,hands:both('chest',[.09,.03,.06],'open',[-.1,1,.3],'front'),bones:{head:[-6,0,4],spine:[-4,0,0]},root:{y:.012,pitch:-2},face:{surprised:.5,happy:0}},
+    {t:.4,hands:both('chest',[.088,.025,.06],'open',[-.1,1,.3],'front'),bones:{head:[-5,0,5]},root:{y:.01,pitch:-2},face:{surprised:.35}},
+    {t:.62,hands:both('chest',[.035,.0,.05],'relaxed',[-.4,.8,.3],'back'),bones:{head:[6,0,-7],spine:[2,0,0]},root:{y:0,pitch:1},face:{surprised:0,happy:.5}},
+    {t:.8,bones:{head:[4,0,-6]},face:{happy:.5}},
+    {t:1,hands:release,bones:{head:[0,0,0],spine:[0,0,0]},root:{y:0,pitch:0},face:{happy:0}},
+  ]},
+];
+export const OWN_TIME_LIBRARY=OWN_TIME.map(felt);
 export const MOTION_LIBRARY=MOTIONS.map(felt),DRIVE_LIBRARY=DRIVES.map(felt);
 export const BUILTIN_MOTION_NAMES=MOTION_LIBRARY.map(motion=>motion.name);

@@ -134,12 +134,14 @@ fn request(args: &[String]) -> Result<ControlRequest, String> {
             profile: (*profile).to_string(),
             idle_seconds: idle.parse().map_err(|_| "--idle takes whole seconds.".to_string())?,
         }),
+        ["activity", "doing", profile, run_id, word] if !profile.is_empty() => Ok(ControlRequest::ActivityDoing { run_id: (*run_id).to_string(), profile: (*profile).to_string(), word: (*word).to_string() }),
         ["activity", "release", profile, run_id] if !profile.is_empty() => Ok(ControlRequest::ActivityRelease { run_id: (*run_id).to_string(), profile: (*profile).to_string() }),
         ["mind"] => Ok(ControlRequest::MindRead),
         ["mind", "conversation", run_id] => Ok(ControlRequest::MindConversation { run_id: (*run_id).to_string() }),
         ["mind", "propose", raw] if !raw.is_empty() => Ok(ControlRequest::MindPropose { proposal: read_json_arg(raw, "proposal")? }),
-        ["mind", "discovery", raw] if !raw.is_empty() => Ok(ControlRequest::MindDiscovery { discovery: read_json_arg(raw, "discovery")? }),
-        ["mind", "interests"] => Ok(ControlRequest::MindInterests),
+        ["mind", "offer", run_id] if !run_id.is_empty() => Ok(ControlRequest::MindOffer { run_id: (*run_id).to_string() }),
+        ["mind", "choose", raw] if !raw.is_empty() => Ok(ControlRequest::MindChoose { choice: read_json_arg(raw, "choice")? }),
+        ["mind", "finish", raw] if !raw.is_empty() => Ok(ControlRequest::MindFinish { result: read_json_arg(raw, "result")? }),
         ["mind", "context"] => Ok(ControlRequest::MindContext),
         ["mind", "memory-saved", text, flags @ ..] if !text.is_empty() => Ok(ControlRequest::MindMemorySaved {
             text: (*text).to_string(),
@@ -151,8 +153,8 @@ fn request(args: &[String]) -> Result<ControlRequest, String> {
         }),
         ["mind", verdict @ ("accept" | "reject"), id] if !id.is_empty() => Ok(ControlRequest::MindReview { id: (*id).to_string(), accept: *verdict == "accept" }),
         ["mind", "forget", id] if !id.is_empty() => Ok(ControlRequest::MindForget { id: (*id).to_string() }),
-        ["mind", "reset", scope] if ["mood", "interests", "discoveries", "learned", "all"].contains(scope) => Ok(ControlRequest::MindReset { scope: (*scope).to_string() }),
-        _ => Err("Usage: avatar doctor | device identity | devices list | devices revoke <device-id> | devices restore <device-id> <revoked-at> | profiles list | profiles status | profiles put <json|-> | profiles remove <template-id> | model-configs list | model-configs put <json|-> | model-configs remove <config-id> | config read [--hosts] | config snapshot create [--label <name>] | config snapshot list | config snapshot show <id> | config snapshot restore <id> | config apply <json|-> | models inspect <ref> | models pull <ref> [--device <device-id>] | models test <model> | setup status | hermes status | ollama status | ollama residency get | ollama residency set <on|off> | engines status | engines update [--engine llamacpp] [--version bNNNNN] | llama status | llama install | llama download <json|-> | llama serve <json|-> | llama stop | llama remove <model> | strata status | strata prepare <json|-> | strata serve <json|-> | strata stop | strata remove <model> | skills status | skills reset [<skill>] | ui state | ui actions | ui call <action> [<json>|-] | launch-at-login [on|off] | motion list | motion play <name|json|file.json|-> [--seconds N] [--save] | motion stop | motion remove <name> | drive <json|-> | background <explore|research|clear> [--seconds N] | activity | activity admit <curiosity|personality> --idle <seconds> | activity release <curiosity|personality> <run-id> | mind | mind conversation <run-id> | mind propose <json|-> | mind discovery <json|-> | mind interests | mind context | mind memory-saved <text> [--removed] | mind accept|reject <id> | mind forget <id> | mind reset <mood|interests|discoveries|learned|all> | capabilities".into()),
+        ["mind", "reset", scope] if ["mood", "interests", "free-time", "learned", "all"].contains(scope) => Ok(ControlRequest::MindReset { scope: (*scope).to_string() }),
+        _ => Err("Usage: avatar doctor | device identity | devices list | devices revoke <device-id> | devices restore <device-id> <revoked-at> | profiles list | profiles status | profiles put <json|-> | profiles remove <template-id> | model-configs list | model-configs put <json|-> | model-configs remove <config-id> | config read [--hosts] | config snapshot create [--label <name>] | config snapshot list | config snapshot show <id> | config snapshot restore <id> | config apply <json|-> | models inspect <ref> | models pull <ref> [--device <device-id>] | models test <model> | setup status | hermes status | ollama status | ollama residency get | ollama residency set <on|off> | engines status | engines update [--engine llamacpp] [--version bNNNNN] | llama status | llama install | llama download <json|-> | llama serve <json|-> | llama stop | llama remove <model> | strata status | strata prepare <json|-> | strata serve <json|-> | strata stop | strata remove <model> | skills status | skills reset [<skill>] | ui state | ui actions | ui call <action> [<json>|-] | launch-at-login [on|off] | motion list | motion play <name|json|file.json|-> [--seconds N] [--save] | motion stop | motion remove <name> | drive <json|-> | background <explore|research|clear> [--seconds N] | activity | activity admit <curiosity|personality> --idle <seconds> | activity release <curiosity|personality> <run-id> | mind | mind conversation <run-id> | mind propose <json|-> | mind offer <run-id> | mind choose <json|-> | mind finish <json|-> | mind context | mind memory-saved <text> [--removed] | mind accept|reject <id> | mind forget <id> | mind reset <mood|interests|free-time|learned|all> | capabilities".into()),
     }
 }
 
@@ -343,6 +345,7 @@ mod tests {
         assert!(matches!(request(&args(&["activity"])).unwrap(), ControlRequest::Activity));
         assert!(matches!(request(&args(&["activity", "admit", "curiosity", "--idle", "300"])).unwrap(), ControlRequest::ActivityAdmit { profile, idle_seconds: 300 } if profile == "curiosity"));
         assert!(request(&args(&["activity", "admit", "curiosity", "--idle", "soon"])).is_err());
+        assert!(matches!(request(&args(&["activity", "doing", "curiosity", "r1", "reading"])).unwrap(), ControlRequest::ActivityDoing { word, .. } if word == "reading"));
         assert!(matches!(request(&args(&["activity", "release", "personality", "r1"])).unwrap(), ControlRequest::ActivityRelease { profile, run_id } if run_id == "r1" && profile == "personality"));
         assert!(matches!(request(&args(&["mind"])).unwrap(), ControlRequest::MindRead));
         assert!(matches!(request(&args(&["mind", "propose", r#"{"mood":null}"#])).unwrap(), ControlRequest::MindPropose { proposal } if proposal["mood"].is_null()));

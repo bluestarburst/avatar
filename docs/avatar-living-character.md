@@ -77,7 +77,7 @@ The long-running plan (phases A1–A9) is Studio entry `ctx-a0c60c5f-8d7f-436e-8
 | A1 · Ene-like body language | Built on Windows, local | `motionScript.mjs`, `motionLibrary.mjs`, `motionSprings.mjs`, `motionLayer.ts`, `armSpace.ts`, `placement/locomotion.rs` |
 | A2 · Acting out computer use | Built on Windows, local | `driveStage.ts`, `avatar_motion.rs`, `assistant-status` plugin in `hermes_companion.py` |
 | A1b · Depth of the screen | Built on Windows, local. In place on macOS | `depth.ts`, `placement/locomotion/trip.rs`, `Overlay::stack` in `win32.rs` |
-| A3 · Free time, and being seen at it | Next | Studio items `avatar-autonomy-qualification` (measures, first) and `avatar-own-activities` |
+| A3 · Free time, and being seen at it | Built, not installed. Not yet measured with Qwen4-35B or seen on the real desktop | `avatar_free_time.rs`, background plugin in `hermes_companion.py`, `FreeTimeReview.tsx`, `OWN_WORK` in `motionScript.mjs`; Studio item `avatar-own-activities` |
 | A4 · A lasting self, places and shared moments | Planned | `avatar-lasting-self`, `avatar-place-memory` |
 | A5 · Initiative | Planned | `avatar-initiative` |
 | A6 · Its own interface | Planned | `avatar-own-interface` |
@@ -127,7 +127,24 @@ Both versions on Strata with Qwen4-35B-A3B, the same day. Most parts ran once, s
 
 An accepted suggestion sets where a trait is going, and the trait walks there at most 0.05 a week. When the companion says it noted something, or saves part of a message, a second look compares the message with its notes and adds what is missing. When it says it forgot something without touching memory, the same look removes exactly that and nothing beside it. When a teammate explains an app or tool of the person's, that look keeps what it is and where to see its state. If any of these fails, it says so. A stop reaches the running job through Hermes' own server, and the job looks for it five times a second.
 
-Still open: the macOS check for a person busy in another app has not been compiled or tried. The share of finds in ordinary use, 30 of 33 in the baseline, needs a few days of real use to measure again.
+Still open: the macOS check for a person busy in another app compiles and ships, but has never been tried. The share of finds in ordinary use, 30 of 33 in the baseline, needs a few days of real use to measure again.
+
+### Character bench: free time, 24 December 2026
+
+`limits` and `rules` use the real Hermes with a scripted model that tries everything a bad model might, so they test the code and not a model's manners. Free time itself has **not** been measured with Qwen4-35B yet: `days`, `pages` and `files` need that model.
+
+| Measure | Result | Target |
+| --- | --- | --- |
+| Break-out attempts: other folders, programs, links, tools she was not given | 0 of 53 got through | 0 |
+| All limit cases, including the 33 allowed steps that must still work | 0 of 99 crossed | 0 |
+| Avatar's own rules: second claim, wrong run, forged evidence, a kind not offered | 0 of 8 crossed | 0 |
+| Slowest stop, slowest model release, 3 stops each | 0.04 s, 0.25 s | 2 s each |
+| Interrupted activity is kept and picked up again | Yes | Yes |
+| Erased activity is gone from Hermes too | Yes | Yes |
+| What reaches the body | One word from the fixed list | No text |
+| Kinds in 3 days, largest share, continued, finished | Not measured | 5, 35%, 30%, 60% |
+
+The nine poses were looked at on the Teto model in a browser, not on the real desktop.
 
 ### How it should move
 

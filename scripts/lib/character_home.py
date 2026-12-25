@@ -148,6 +148,11 @@ class Bench:
         path = self.state / 'avatar-mind.json'
         return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
 
+    def change_mind(self, **parts):
+        """Sets parts of Avatar's store, for a past the bench did not live through."""
+        path = self.state / 'avatar-mind.json'
+        path.write_text(json.dumps({**self.mind(), **parts}), encoding='utf-8')
+
     def transcript(self, messages):
         """messages: [(id, role, text)], the finished conversation Personality reviews."""
         items = [{'kind': 'message', 'message': {'messageId': i, 'role': role, 'status': 'final', 'text': text}} for i, role, text in messages]

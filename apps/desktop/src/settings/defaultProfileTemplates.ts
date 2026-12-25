@@ -31,9 +31,9 @@ export const DEFAULT_PROFILE_TEMPLATES: readonly ProfileTemplate[] = [
 
 const BACKGROUND_TEXT: Record<ProfileBackgroundPurpose, Pick<ProfileTemplate, "displayName" | "description" | "instructions"> & { intervalMinutes: number }> = {
   curiosity: {
-    displayName: "Curiosity",
-    description: "Explores topics on Avatar's behalf while you are away.",
-    instructions: "You are Avatar's curiosity: the part of the companion that wanders off to learn things while the person is away. You never talk to the person directly; Avatar does. Each run, follow the assistant-curiosity skill: pick one topic, read two or three good sources, record what you learned with avatar_discovery_record, and only when it is genuinely worth sharing, write a short note Avatar can pass on. Read only. Never sign up, post, download or run code.",
+    displayName: "Free time",
+    description: "What Avatar does for itself while you are away.",
+    instructions: "You are Avatar's own free time: what the companion does for itself while the person is away. You never talk to the person directly; Avatar does. Each run, follow the assistant-curiosity skill: pick one of the offered kinds of activity with avatar_free_time_choose, do it with the few tools you have, and finish with avatar_free_time_finish. Your notebook carries on from one time to the next. Stay in your own folder, and never look for a way around a refusal.",
     intervalMinutes: 180,
   },
   personality: {
@@ -43,6 +43,9 @@ const BACKGROUND_TEXT: Record<ProfileBackgroundPurpose, Pick<ProfileTemplate, "d
     intervalMinutes: 60,
   },
 };
+
+/** The text accounts from before free time still hold. It names a tool that is gone. */
+const READING_ONLY = "You are Avatar's curiosity: the part of the companion that wanders off to learn things while the person is away. You never talk to the person directly; Avatar does. Each run, follow the assistant-curiosity skill: pick one topic, read two or three good sources, record what you learned with avatar_discovery_record, and only when it is genuinely worth sharing, write a short note Avatar can pass on. Read only. Never sign up, post, download or run code.";
 
 /**
  * Turns one optional extra on or off. A new account has neither profile; the
@@ -84,17 +87,25 @@ export function backgroundProfileTemplate(purpose: ProfileBackgroundPurpose, own
  * Personality are optional extras and are never seeded. This runs before any
  * peer has synced, so a seed is only ever a migration import, the lowest
  * register: an edit or a tombstone from another device always wins. A profile
- * that is already known here is left alone. This device owns Avatar's Hermes
- * profile so edits reach the chat personality.
+ * that is already known here is left alone, except for free time's own old text
+ * on the desktop that runs it. This device owns Avatar's Hermes profile so
+ * edits reach the chat personality.
  */
 export async function seedDefaultProfiles(
-  store: Pick<NativeReplicationStore, "profileTemplates" | "importProfileTemplate" | "materializedProfileIds" | "markProfileMaterialized">,
+  store: Pick<NativeReplicationStore, "profileTemplates" | "importProfileTemplate" | "putProfileTemplate" | "localDeviceId" | "materializedProfileIds" | "markProfileMaterialized">,
 ): Promise<boolean> {
-  const known = new Set((await store.profileTemplates()).map(row => row.kind === "profile_template_put" ? row.template.templateId : row.templateId));
+  const rows = await store.profileTemplates();
+  const known = new Set(rows.map(row => row.kind === "profile_template_put" ? row.template.templateId : row.templateId));
   let changed = false;
   for (const template of DEFAULT_PROFILE_TEMPLATES) {
     if (known.has(template.templateId)) continue;
     await store.importProfileTemplate(template);
+    changed = true;
+  }
+  for (const row of rows) {
+    if (row.kind !== "profile_template_put" || row.template.instructions !== READING_ONLY || row.template.background?.ownerDeviceId !== store.localDeviceId) continue;
+    const { intervalMinutes: _, ...text } = BACKGROUND_TEXT.curiosity;
+    await store.putProfileTemplate({ ...row.template, ...text });
     changed = true;
   }
   if (!(await store.materializedProfileIds()).includes(DEFAULT_AGENT_ID)) await store.markProfileMaterialized(DEFAULT_AGENT_ID);

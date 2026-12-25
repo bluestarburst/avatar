@@ -1,4 +1,5 @@
 export const MOTION_LIBRARY: Array<{ name: string } & Record<string, unknown>>;
+export const OWN_TIME_LIBRARY: Array<{ name: string } & Record<string, unknown>>;
 export const TRAVEL_LIBRARY: Array<{ name: string } & Record<string, unknown>>;
 export const TRIP_LIBRARY: Array<{ name: string } & Record<string, unknown>>;
 export const LINGER: Record<string, [number, number]>;

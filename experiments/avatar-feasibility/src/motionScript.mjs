@@ -295,8 +295,16 @@ export function toolMotion(toolId){
 }
 
 /**
+ * What Hermes work of its own looks like (a scheduled job): these words are all the
+ * body is ever told about it, never a title, a file name or a page.
+ */
+export const OWN_WORK={explore:'read',research:'investigate',choosing:'hum',searching:'investigate',reading:'read',writing:'write',tinkering:'tinker',stuck:'think'};
+/** Things that happen once: she is glad about it, goes back to something, or is interrupted. */
+export const OWN_MOMENTS={pleased:'clap',again:'nod',interrupted:'caught'};
+
+/**
  * The motion its current activity calls for, or null for the plain clip.
- * `background` is Hermes work it is doing on its own (a scheduled job).
+ * `background` is one of `OWN_WORK`.
  */
 export function activityMotion({phase,toolId,speaking,spoken=0,seated,lying,sleeping,background}){
   if(lying||sleeping)return null;
@@ -305,7 +313,7 @@ export function activityMotion({phase,toolId,speaking,spoken=0,seated,lying,slee
   if(phase==='approval'||phase==='error')return null;
   // A long answer gets bigger gestures now and then.
   if(speaking)return spoken%20>11?'story':'talk';
-  if(background)return background==='research'?'investigate':'read';
+  if(background&&Object.hasOwn(OWN_WORK,background))return OWN_WORK[background];
   return null;
 }
 

@@ -43,7 +43,7 @@ const choices = (values: readonly number[], current: number, label: (value: numb
   [...new Set([...values, current])].sort((a, b) => a - b).map(value => ({ id: String(value), label: label(value) }));
 
 const BACKGROUND_PURPOSE_TEXT: Record<ProfileBackgroundPolicy["purpose"], string> = {
-  curiosity: "Explores topics on its own while you are away and shares what is worth telling you.",
+  curiosity: "Reads, learns, plays and makes small things of its own while you are away.",
   personality: "Reads finished conversations and suggests the companion's mood, style, gestures and memories for you to review.",
 };
 
