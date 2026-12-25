@@ -16,6 +16,8 @@ import {
   withoutBookkeepingRows,
   toBeautifulMessage,
   useDivergenceSelection,
+  useRegenerate,
+  withFailuresOnPrompts,
   type ReplicatedMessageLike,
   type TranscriptItem,
 } from "@assistant/beautiful-ui/site/DivergenceTranscript";
@@ -1399,8 +1401,10 @@ export function MobileConversation({
 }) {
   // Bookkeeping rows stay in history, but the conversation shows only what the agent says.
   const messages = allMessages.filter((message) => !isBookkeepingRow(message));
-  const transcript = useMemo(() => allTranscript && { ...allTranscript, items: withoutBookkeepingRows(allTranscript.items) },
-    [allTranscript?.items, allTranscript?.viewingDeviceId]);
+  const { regenerated, regenerateFor } = useRegenerate(messages.at(-1)?.id, onRetry);
+  const transcript = useMemo(() => allTranscript && { ...allTranscript,
+    items: withFailuresOnPrompts(withoutBookkeepingRows(allTranscript.items), regenerated) },
+    [allTranscript?.items, allTranscript?.viewingDeviceId, regenerated]);
   const agentDirectory = useCallback((delivery: AgentDelivery) => messagedAgent(projections, delivery, onOpenAgentThread),
     [projections, onOpenAgentThread]);
   const divergenceSelection = useDivergenceSelection(transcript?.viewingDeviceId);
@@ -1509,8 +1513,7 @@ export function MobileConversation({
       speechPreparing={speechPreparing}
       onSpeak={(text) => onSpeak(message.id, text)}
       onStopSpeaking={onStopSpeaking}
-      onRetry={message.role === "assistant" && message.status === "error"
-        && message.id === lastMessage?.id && onRetry ? () => onRetry(message.id) : undefined}
+      onRetry={regenerateFor(message)}
       onRecommendationDraft={onRecommendationDraft}
       touchFriendly
     /></AgentDirectory.Provider>

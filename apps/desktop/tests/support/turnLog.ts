@@ -59,6 +59,11 @@ export class TurnLog {
           assistantMessageId: `${id}:reply`, runId: `${id}:run`, text, harnessKind: "hermes", createdAtMs: Date.now() });
         return { nodeId: id, runId: `${id}:run` };
       },
+      removeMessages: async (conversationId, messageIds) => {
+        const thread = this.thread(conversationId);
+        thread.messages = thread.messages.filter(message => !messageIds.includes(message.messageId));
+        this.listener();
+      },
       recordRunState: async (run, state, _epoch, errorCode) => this.setState(run.conversationId, run.userMessageId, state, errorCode),
       recordSettled: async ({ run, reply }) => {
         if (run.errorCode === "not_run_diverged") return;

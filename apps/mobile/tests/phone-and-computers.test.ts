@@ -80,6 +80,22 @@ describe.skipIf(!replicaHarnessAvailable)("a phone and the computers that host i
     expect(await account.thread(desk.history.transcript(DEFAULT_AGENT_ID))).toEqual(await phoneThread(phone));
   }, 60_000);
 
+  it("asks a failed prompt again in its place, on the phone and on the computer", async () => {
+    const { account, phone } = await signIn("desk");
+    const desk = account.computer("desk");
+    const failedReply = () => phone.view().workspace?.projections[DEFAULT_AGENT_ID]?.messages.find(message => message.status === "error");
+    desk.hermes.failing = true;
+    await phone.sendConversationPrompt("plan my day", DEFAULT_AGENT_ID);
+    await vi.waitFor(() => expect(failedReply()).toBeDefined(), WAIT);
+
+    desk.hermes.failing = false;
+    await phone.retryConversationResponse(failedReply()!.messageId, DEFAULT_AGENT_ID);
+    const conversation = [asked("plan my day", "desk"), answered("plan my day", "desk")];
+    await vi.waitFor(async () => expect(await phoneThread(phone)).toEqual(conversation), WAIT);
+    await vi.waitFor(async () => expect(await account.thread(desk.history.transcript(DEFAULT_AGENT_ID))).toEqual(conversation), WAIT);
+    expect(desk.hermes.prompts).toEqual(["plan my day", "plan my day"]);
+  }, 60_000);
+
   it("shows what Hermes wants to run and runs it only after the phone allows it", async () => {
     const { account, phone } = await signIn("desk");
     const desk = account.computer("desk");

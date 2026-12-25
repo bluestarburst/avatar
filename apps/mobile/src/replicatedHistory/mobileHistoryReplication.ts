@@ -40,6 +40,8 @@ export interface MobileHistoryReplication {
   newlySettledPeers(snapshot: SettledRouteSnapshot): string[];
   spineHeads(conversationId: string): Promise<string[]>;
   transcript(conversationId: string): Promise<ReplicatedTranscript | null>;
+  /** Takes messages out of the thread on every device. */
+  removeMessages(conversationId: string, messageIds: readonly string[]): Promise<void>;
   subscribe(listener: () => void): () => void;
 }
 
@@ -133,6 +135,11 @@ export async function createMobileHistoryReplication(
     },
     spineHeads: conversationId => store.spineHeads(conversationId),
     transcript: conversationId => store.transcript(conversationId),
+    async removeMessages(conversationId, messageIds) {
+      await store.removeMessages(conversationId, messageIds);
+      changed();
+      void replication.localCommitted().catch(() => undefined);
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };

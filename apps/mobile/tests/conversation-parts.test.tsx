@@ -322,14 +322,16 @@ describe("mobile canonical conversation parts", () => {
     expect(screen.queryByText("Saved mobile tool result.")).toBeNull();
     expect(screen.getByRole("link", { name: /Mobile source/ })).toBeTruthy();
     expect(screen.getByText("Finalizing mobile response")).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toContain("Mobile response was interrupted.");
+    expect(screen.queryByText("Mobile response was interrupted.")).toBeNull();
     expect(document.querySelector("[href^='javascript:']")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Copy response" }));
     expect(writeText).toHaveBeenCalledWith(
       "# Canonical mobile reply\n\n```json\n{\"mobile\":true}\n```\n\n[blocked](data:text/html,bad)",
     );
-    await user.click(screen.getByRole("button", { name: "Retry response" }));
+    await user.click(screen.getByRole("button", { name: "Message failed" }));
+    expect(await screen.findByText("Mobile response was interrupted.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Regenerate" }));
     expect(onRetry).toHaveBeenCalledWith("mobile-assistant");
     const speech = screen.getByRole("button", { name: "Read message aloud" });
     expect(speech.className).toContain("min-h-11");

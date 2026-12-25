@@ -278,6 +278,11 @@ export async function createDesktopHistoryReplication(
       void options.committed().catch(() => undefined);
       return { nodeId, runId };
     },
+    removeMessages: async (conversationId, messageIds) => {
+      await store.removeMessages(conversationId, messageIds);
+      changed();
+      void options.committed().catch(() => undefined);
+    },
     pendingTurns: async executorEpoch => Promise.all(
       (await store.pendingExecutorTurns(executorEpoch)).map(turn => acceptedTurnPrompt(turn, Date.now())),
     ),

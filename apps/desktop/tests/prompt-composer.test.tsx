@@ -139,7 +139,7 @@ it("stays read-only before it was ever ready, and on a thread that takes no prom
  view.rerender(<Owned ready={false} closed send={send}/>);
  expect(field().disabled).toBe(true);
 });
-it("shows a run only as the transcript's thinking animation and an error row, never as composer text",()=>{
+it("shows a run only as the transcript's thinking animation and an error mark, never as composer text",()=>{
  const noop=()=>{};
  const row=(status:"streaming"|"error",parts:object[]=[])=>({id:"m1",role:"assistant" as const,text:"",status,parts} as never);
  const view=render(<><BeautifulMessage message={row("streaming")} pending speaking={false} onSpeak={noop} onStopSpeaking={noop}/>
@@ -148,7 +148,8 @@ it("shows a run only as the transcript's thinking animation and an error row, ne
  expect(document.querySelector(".composer-status")).toBeNull();
  view.rerender(<><BeautifulMessage message={row("error")} pending={false} speaking={false} onSpeak={noop} onStopSpeaking={noop}/>
   <PromptComposer busy={false} ready onCancel={noop} onSend={noop} onVoiceStart={noop}/></>);
- expect(screen.getByRole("alert").textContent).toContain("could not complete");
+ expect(screen.getByRole("button",{name:"Message failed"})).toBeTruthy();
+ expect(screen.queryByText(/could not complete/)).toBeNull();
  expect(screen.queryByText("Thinking")).toBeNull();
  expect(document.querySelector(".composer-status")).toBeNull();
 });

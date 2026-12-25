@@ -1300,8 +1300,11 @@ export class MobileBrowserMeshChat {
     if (!run) throw new Error("The failed response is unavailable.");
     const prompt = projection?.messages.find((message) => message.messageId === run.userMessageId);
     if (!prompt) throw new Error("The failed response is unavailable.");
-    // A retry asks the same thing again as a new turn at the end of the thread.
-    return this.sendConversationPrompt(prompt.text, conversationId);
+    // The same thing is asked again as a new turn. Once that is recorded, the failed
+    // exchange leaves the transcript on every device.
+    const sent = await this.sendConversationPrompt(prompt.text, conversationId);
+    await this.history?.removeMessages(conversationId, [run.userMessageId, run.assistantMessageId]);
+    return sent;
   }
 
   async requestHostMaintenance(request: HostMaintenanceRequest): Promise<HostMaintenanceResult> {

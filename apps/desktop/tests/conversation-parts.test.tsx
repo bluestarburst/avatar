@@ -111,14 +111,16 @@ describe("desktop canonical conversation parts", () => {
     expect(screen.queryByText("Saved tool output.")).toBeNull();
     expect(screen.getByRole("link", { name: /OpenRTC source/ })).toBeTruthy();
     expect(screen.getByText("Finalizing desktop response")).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toContain("A recoverable error occurred.");
+    expect(screen.queryByText("A recoverable error occurred.")).toBeNull();
     expect(document.querySelector("[href^='javascript:']")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Copy response" }));
     expect(writeText).toHaveBeenCalledWith(
       "# Canonical desktop reply\n\n```ts\nconst desktop = true;\n```\n\n[blocked](javascript:alert(1))",
     );
-    await user.click(screen.getByRole("button", { name: "Retry response" }));
+    await user.click(screen.getByRole("button", { name: "Message failed" }));
+    expect(await screen.findByText("A recoverable error occurred.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Regenerate" }));
     expect(onRetry).toHaveBeenCalledWith("assistant-message");
     await user.click(screen.getByRole("button", { name: "Read message aloud" }));
     expect(onSpeak).toHaveBeenCalledWith(
