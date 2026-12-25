@@ -1,4 +1,5 @@
 import { dirname, resolve } from "node:path";
+import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -23,6 +24,9 @@ const workspaceOpenRtcEntry = resolve(assistantRoot, "../openrtc/packages/openrt
 const workspaceOpenRtcNativeEntry = resolve(assistantRoot, "../openrtc/packages/openrtc/dist/native.js");
 const useWorkspaceOpenRtcContract = process.env.ASSISTANT_OPENRTC_WORKSPACE_CONTRACT === "1";
 const tauriDevHost = process.env.TAURI_DEV_HOST;
+
+// Every worker loads the whole app. More than eight are no faster, and take RAM and CPU from other work.
+const testWorkers = Math.min(8, Math.max(1, availableParallelism() - 1));
 
 export default defineConfig({
   envDir: assistantRoot,
@@ -71,5 +75,5 @@ export default defineConfig({
     rollupOptions: { input: { main: resolve(appRoot, "index.html"), avatar: resolve(appRoot, "avatar.html") } },
   },
   // Importing the whole app takes longer than Vitest's 5 seconds on a busy machine.
-  test: { execArgv: testExecArgv, testTimeout: 20_000 },
+  test: { execArgv: testExecArgv, maxWorkers: testWorkers, testTimeout: 20_000 },
 });

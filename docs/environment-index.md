@@ -523,6 +523,7 @@ Static references include optional flags, test fixtures, SDK constants and names
 | `VITE_OPENRTC_RUNTIME` | client-visible override | ARCHITECTURE.md |
 | `VITE_OPENRTC_SECRET_KEY` | restricted | CONTRIBUTING.md |
 | `VITE_OPENRTC_SPACE_KEY` | restricted | packages/core/tests/browser-presence.test.ts |
+| `VITEST_MAX_WORKERS` | local review | docs/testing-strategy.md |
 | `VOICE_TEST_BOOTSTRAP` | local review | apps/desktop/tests/omnivoice-install.test.py |
 | `VOICE_TEST_UV` | local review | apps/desktop/tests/omnivoice-install.test.py |
 | `XDG_CONFIG_HOME` | local review | apps/desktop/src-tauri/src/launch_at_login.rs |
