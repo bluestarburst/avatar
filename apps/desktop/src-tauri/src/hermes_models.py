@@ -781,6 +781,14 @@ def _strata_health(base):
     return health if isinstance(health, dict) and health.get('service') == 'strata' else None
 
 
+def _strata_loads_on_use(base):
+    """Whether Strata unloaded an idle model that it loads again for the next request."""
+    models = _http_get_json(base + '/v1/models', timeout=1.5)
+    rows = models.get('data') if isinstance(models, dict) else None
+    row = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
+    return row.get('status') == {'value': 'unloaded'}
+
+
 def _strata_status_meta(base):
     """Best-effort read of Strata's /status for engine version and concurrency slots."""
     data = _http_get_json(base + '/status', timeout=1.5)
@@ -918,7 +926,7 @@ def strata_status(endpoint=None):
     parallel = concurrency.get('serving') if type(concurrency.get('serving')) is int and concurrency['serving'] > 0 else None
     qualified_family = bool(family in STRATA_QUALIFIED_FAMILIES)
     result = {
-        'state': 'ready' if health.get('loaded') else 'starting',
+        'state': 'ready' if health.get('loaded') or _strata_loads_on_use(base) else 'starting',
         'endpoint': base,
         'installUrl': STRATA_INSTALL_URL,
         'family': family,

@@ -6,9 +6,11 @@ import type { ModelConfigEntry } from "@assistant/core/conversation";
  * what each Hermes llama.cpp model took from GPU memory while it was loaded.
  * Nothing here is replicated or saved; a restart starts with a fresh pick.
  */
-type Observed = { tokensPerSecond: number[]; firstTokenMs: number[] };
+type Observed = { tokensPerSecond: number[]; firstTokenMs: number[]; lastTurnMs?: number };
 
 const SAMPLES = 5;
+/** The shortest idle time after which an engine unloads a model (Ollama). A reply after that may include loading it. */
+const IDLE_RELEASE_MS = 10 * 60_000;
 const routes = new Map<string, { key: string; sinceMs: number; model?: string }>();
 const observed = new Map<string, Observed>();
 /** GPU memory a model took while loaded: the drop in free memory when it alone loaded, or the rise when it alone unloaded. */
@@ -96,16 +98,20 @@ export function freeAfterLoad(): number | undefined {
 /**
  * Records a finished reply's speed against the model the profile ran. Hermes
  * times a whole turn, tool calls included, so one turn can only understate
- * the engine: the policy reads the best of the last few turns.
+ * the engine: the policy reads the best of the last few turns. The first-token
+ * time of the first reply after an idle spell is left out: an idle model may
+ * have been unloaded, and loading it again says nothing about its speed.
  */
-export function observeTurn(profileId: string, metrics: { tokensPerSecond?: number; durationMs?: number; decodeDurationMs?: number } | undefined): void {
+export function observeTurn(profileId: string, metrics: { tokensPerSecond?: number; durationMs?: number; decodeDurationMs?: number } | undefined, nowMs = Date.now()): void {
   const model = routes.get(profileId)?.model;
   if (!model || !metrics || metrics.decodeDurationMs === undefined) return;
   const row = observed.get(model) ?? { tokensPerSecond: [], firstTokenMs: [] };
   if (typeof metrics.tokensPerSecond === "number" && metrics.tokensPerSecond > 0) {
     row.tokensPerSecond = [...row.tokensPerSecond, metrics.tokensPerSecond].slice(-SAMPLES);
   }
-  if (typeof metrics.durationMs === "number" && metrics.durationMs >= metrics.decodeDurationMs) {
+  const warm = row.lastTurnMs !== undefined && nowMs - (metrics.durationMs ?? 0) - row.lastTurnMs < IDLE_RELEASE_MS;
+  row.lastTurnMs = nowMs;
+  if (warm && typeof metrics.durationMs === "number" && metrics.durationMs >= metrics.decodeDurationMs) {
     row.firstTokenMs = [...row.firstTokenMs, metrics.durationMs - metrics.decodeDurationMs].slice(-SAMPLES);
   }
   observed.set(model, row);

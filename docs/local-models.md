@@ -47,6 +47,11 @@ Avatar gives Strata 4 GB of RAM to keep each conversation ready, so several
 profiles can take turns without rereading their history. Strata may also use up
 to 32 GB of disk for this.
 
+A loaded Qwen4 holds about 50 GB of committed memory, including what it has on
+the GPU. Unless **Keep the model ready** is on, Strata lets go of it after 30
+minutes without a request, and the next reply waits about 20 seconds while the
+model loads. Avatar llama.cpp follows the same setting.
+
 Muse Glimmer 1.5 30B is fast for one conversation (262–358 tok/s) but keeps no
 cache between turns with more than one slot, and concurrent requests fail until
 a release has the fix in
