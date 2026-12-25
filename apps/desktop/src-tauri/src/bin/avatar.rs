@@ -1,5 +1,7 @@
 #[path = "../ctl_protocol.rs"]
 mod protocol;
+#[path = "../files_provider.rs"]
+mod files_provider;
 use protocol::{ControlCall, ControlRequest, ControlResponse, CALLER_AGENT, CALLER_ENV};
 use std::io::{BufRead, BufReader, Read, Write};
 
@@ -31,6 +33,9 @@ fn request(args: &[String]) -> Result<ControlRequest, String> {
             let template = read_json_arg(raw, "profile template")?;
             Ok(ControlRequest::ProfilesPut { template })
         }
+        ["files", "find", words] if !words.trim().is_empty() => Ok(ControlRequest::FilesFind { request: words.to_string(), computer: None }),
+        ["files", "find", words, "--on", computer] if !words.trim().is_empty() && !computer.trim().is_empty() => Ok(ControlRequest::FilesFind { request: words.to_string(), computer: Some(computer.to_string()) }),
+        ["files", "change", raw] => Ok(ControlRequest::FilesChange { change: read_json_arg(raw, "file change")? }),
         ["history", "list", conversation] if !conversation.is_empty() && !conversation.starts_with("--") => {
             Ok(ControlRequest::HistoryList { conversation_id: (*conversation).to_string(), limit: None })
         }
@@ -225,7 +230,11 @@ fn exchange(path: &std::path::Path, call: &ControlCall) -> Result<ControlRespons
     serde_json::from_str(&line).map_err(|e| format!("Invalid Assistant control response: {e}"))
 }
 fn run() -> Result<(), String> {
-    let request = request(&std::env::args().skip(1).collect::<Vec<_>>())?;
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    if let Some(done) = files_provider::run(&args, exchange) {
+        return done;
+    }
+    let request = request(&args)?;
     let agent = std::env::var(CALLER_ENV).is_ok_and(|value| value == CALLER_AGENT);
     let response = exchange(&protocol::endpoint()?, &ControlCall { agent, request })?;
     if let Some(error) = response.error {
@@ -366,6 +375,15 @@ mod tests {
         );
         assert!(request(&args(&["ui", "call", "prompt.send", "not json"])).is_err());
     }
+    #[test]
+    fn files_are_found_by_the_words_asked_for() {
+        assert!(matches!(request(&args(&["files", "find", "my lease"])).unwrap(), ControlRequest::FilesFind { request, computer: None } if request == "my lease"));
+        assert!(matches!(request(&args(&["files", "find", "my lease", "--on", "laptop"])).unwrap(), ControlRequest::FilesFind { computer: Some(computer), .. } if computer == "laptop"));
+        assert!(request(&args(&["files", "find", " "])).is_err());
+        assert!(request(&args(&["files", "find"])).is_err());
+        assert!(matches!(request(&args(&["files", "change", r#"{"action":"delete","files":["a.txt"]}"#])).unwrap(), ControlRequest::FilesChange { change } if change["action"] == "delete"));
+    }
+
     #[test]
     fn history_commands_name_one_conversation_and_its_message_ids() {
         assert!(matches!(

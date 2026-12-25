@@ -203,6 +203,9 @@ interface PreparedTurn {
   work: Promise<{ route: string | null; sessionId: string; inputs?: string } | undefined>;
 }
 
+/** Something Avatar itself waits for the person to allow, such as moving their files. */
+export interface OwnerApproval { id: string; title: string; description: string; command: string }
+
 export class ConversationHostService {
   private readonly replicatedExecution?: ConversationHostServiceOptions["replicatedExecution"];
   private readonly repository: ExecutorStore;
@@ -229,6 +232,7 @@ export class ConversationHostService {
   private readonly conversationQueues = new Map<string, Promise<void>>();
   /** Decisions on one approval are applied one at a time, so the first one wins. */
   private readonly approvalQueues = new Map<string, Promise<unknown>>();
+  private readonly ownerApprovals = new Map<string, { conversationId: string; answer(allow: boolean): Promise<void> }>();
   private admissions: Promise<void> = Promise.resolve();
   private unsubscribeReplica?: () => void;
   private readonly activeControllers = new Map<string, AbortController>();
@@ -702,13 +706,44 @@ export class ConversationHostService {
       && [selected, input.decision].some(choice => choice === "allow_session" || choice === "allow_always")) {
       throw new Error("The permission response does not match its recorded scope.");
     }
-    const next = (this.approvalQueues.get(input.permissionRequestId) ?? Promise.resolve())
-      .catch(() => undefined).then(() => this.applyDecision(input, decision));
-    this.approvalQueues.set(input.permissionRequestId, next);
+    return this.approvalTurn(input.permissionRequestId, () => this.applyDecision(input, decision));
+  }
+
+  private async approvalTurn<T>(permissionRequestId: string, work: () => Promise<T>): Promise<T> {
+    const next = (this.approvalQueues.get(permissionRequestId) ?? Promise.resolve()).catch(() => undefined).then(work);
+    this.approvalQueues.set(permissionRequestId, next);
     try {
       return await next;
     } finally {
-      if (this.approvalQueues.get(input.permissionRequestId) === next) this.approvalQueues.delete(input.permissionRequestId);
+      if (this.approvalQueues.get(permissionRequestId) === next) this.approvalQueues.delete(permissionRequestId);
+    }
+  }
+
+  /**
+   * Shows Avatar's own approvals with the running reply, so the person can answer on the phone they
+   * are asking from. The first answer counts, and one that is no longer waiting closes everywhere.
+   */
+  async shareOwnerApprovals(waiting: readonly OwnerApproval[], answer: (id: string, allow: boolean) => Promise<void>): Promise<void> {
+    if (this.disposed || !this.metadata || (!waiting.length && !this.ownerApprovals.size)) return;
+    const running = (await this.repository.listRecoverableRuns()).filter(run => run.state === "running");
+    const run = running.find(value => this.assistantIdentity(value.conversationId)) ?? running[0];
+    for (const { id, ...shown } of waiting) {
+      if (!run || this.ownerApprovals.has(id)) continue;
+      const subject = { permissionRequestId: id, conversationId: run.conversationId, runId: run.runId, toolCallId: id, ...shown };
+      await this.approvalTurn(id, async () => {
+        if (this.ownerApprovals.has(id)) return;
+        await this.writeApproval({ ...subject, approvalSubjectDigest: await conversationWorkspaceValueDigest(subject), allowSession: false, allowAlways: false,
+          requestedAtMs: Date.now(), status: "pending", decidedAtMs: null, decidedByDeviceId: null, decisionCommandId: null, decisionDigest: null });
+        this.ownerApprovals.set(id, { conversationId: run.conversationId, answer: allow => answer(id, allow) });
+      });
+    }
+    for (const [id, { conversationId }] of this.ownerApprovals) {
+      if (waiting.some(approval => approval.id === id)) continue;
+      await this.approvalTurn(id, async () => {
+        const register = await this.approvalRegister(conversationId, id);
+        if (register?.status === "pending") await this.writeApproval({ ...register, status: "expired" });
+        this.ownerApprovals.delete(id);
+      });
     }
   }
 
@@ -731,8 +766,13 @@ export class ConversationHostService {
       permissionRequestId: input.permissionRequestId, approval: approvalSummary(state),
     });
     if (decided.status === "applied") return result(decided);
-    if (!replay) await this.writeApproval(decided);
-    await this.harness.respondToPermission(input.permissionRequestId, decision);
+    const owner = this.ownerApprovals.get(input.permissionRequestId);
+    if (owner) {
+      await owner.answer(input.decision === "allow_once");
+    } else {
+      if (!replay) await this.writeApproval(decided);
+      await this.harness.respondToPermission(input.permissionRequestId, decision);
+    }
     const applied: ApprovalStateEvent = { ...decided, status: "applied" };
     await this.writeApproval(applied);
     return result(applied);

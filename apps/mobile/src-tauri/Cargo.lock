@@ -274,6 +274,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "assistant-file-receiver"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "assistant-harness-fleet-store"
 version = "0.1.0"
 dependencies = [
@@ -305,6 +313,7 @@ version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
  "assistant-conversation-store",
+ "assistant-file-receiver",
  "assistant-harness-fleet-store",
  "assistant-local-speech",
  "assistant-native-transport-trust",

@@ -6,7 +6,7 @@ import {
   type ConversationWireMessage, type DeviceSigningIdentity, type PairedDeviceRecord,
 } from "@assistant/core/conversation";
 import { createHarnessId, harnessDescriptorSchema, type DeviceModelCatalog, type HarnessWireMessage } from "@assistant/core/harness-fleet";
-import type { BrowserMeshSnapshot } from "@assistant/core/browser";
+import type { BrowserFilesHandlers, BrowserMeshSnapshot, FilesLink } from "@assistant/core/browser";
 import type { HarnessAdapter, HarnessEvent, PermissionDecision } from "../../../../packages/adapters/src/harnessAdapter.js";
 import { HermesHarnessCommandExecutor } from "../../../../packages/adapters/src/hermes/commandExecutor.js";
 import type { HermesManagementAdapter } from "../../../../packages/adapters/src/hermes/managementAdapter.js";
@@ -16,6 +16,7 @@ import { createDesktopHistoryReplication, type DesktopHistoryReplication } from 
 import { seedDefaultProfiles } from "../../../desktop/src/settings/defaultProfileTemplates.js";
 import type { EnrolledComputerKey, EnrolledHost, MobileDeviceEnrollmentPersistence } from "../../src/deviceEnrollmentClient.js";
 import { ReplicaHarness } from "./agentThreadReplica.js";
+import { linkPhoneFiles, type ComputerFiles } from "./phoneFiles.js";
 
 /**
  * One account: a phone and the computers that run Hermes for it. The phone client,
@@ -98,6 +99,7 @@ export interface Computer {
   hermes: ScriptedHermes;
   history: DesktopHistoryReplication;
   assembly: AssistantConversationAssembly;
+  shared: ComputerFiles;
 }
 
 export async function createAccount(computerNames: readonly string[]) {
@@ -232,7 +234,7 @@ export async function createAccount(computerNames: readonly string[]) {
       await history.refreshPairings();
       await settle(name);
     });
-    computers.set(name, { name, hermes, history, assembly });
+    computers.set(name, { name, hermes, history, assembly, shared: { files: new Map(), searchOn: true, asked: [] } });
   }
 
   async function settle(name: string): Promise<void> {
@@ -268,9 +270,16 @@ export async function createAccount(computerNames: readonly string[]) {
     },
   };
 
+  const fileLinks = new Map<string, ReturnType<typeof linkPhoneFiles>>();
   const listeners = new Set<() => void>();
   /** What `createAssistantBrowserOpenRtcControlPlane` returns to the phone. */
-  function phonePlane(config: { onConversationMessage?(message: ConversationWireMessage): unknown; onHarnessMessage?(message: HarnessWireMessage): unknown }) {
+  function phonePlane(config: { onConversationMessage?(message: ConversationWireMessage): unknown; onHarnessMessage?(message: HarnessWireMessage): unknown; files?: BrowserFilesHandlers }) {
+    for (const file of fileLinks.values()) file.close();
+    fileLinks.clear();
+    for (const [name, { shared }] of computers) if (config.files) {
+      fileLinks.set(name, linkPhoneFiles({ phone: PHONE, computer: name, handlers: config.files, identity: identities.get(name)!, shared, connected: () => connected(PHONE, name),
+        paired: async deviceId => (await store.call({ op: "paired_devices", device: name }) as PairedDeviceRecord[]).find(device => device.deviceId === deviceId) ?? null }));
+    }
     handlers.set(PHONE, async wire => {
       if ("harness" in wire) await config.onHarnessMessage?.(wire.harness);
       else await config.onConversationMessage?.(wire.conversation);
@@ -286,6 +295,7 @@ export async function createAccount(computerNames: readonly string[]) {
         send(PHONE, envelope.targetDeviceId, { conversation: { type: "workspace", payload: envelope } }),
       sendConversationDeviceEnrollmentRequest: (request: Extract<ConversationWireMessage, { type: "device_enrollment_request" }>["payload"]) =>
         send(PHONE, request.targetDeviceId, { conversation: { type: "device_enrollment_request", payload: request } }),
+      requestFiles: ((deviceId, message, limits) => fileLinks.get(deviceId)!.request(message, limits)) as FilesLink["requestFiles"],
       sendHarnessMessage: (message: HarnessWireMessage) => send(PHONE, message.targetDeviceId, { harness: message }),
     };
   }
@@ -333,6 +343,7 @@ export async function createAccount(computerNames: readonly string[]) {
       return transcriptMessages((await transcript)?.items ?? []).map(({ role, text, executorDeviceId }) => ({ role, text, executorDeviceId }));
     },
     async close() {
+      for (const file of fileLinks.values()) file.close();
       for (const computer of computers.values()) await computer.assembly.dispose();
       await Promise.all(inboxes.values());
       await store.close();

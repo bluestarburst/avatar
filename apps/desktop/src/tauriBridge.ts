@@ -95,6 +95,21 @@ export interface NativeLaunchAtLogin { supported: boolean; enabled: boolean }
 export async function launchAtLogin(enabled?: boolean): Promise<NativeLaunchAtLogin | null> {
   return invoke<NativeLaunchAtLogin>("assistant_desktop_launch_at_login", enabled === undefined ? {} : { enabled });
 }
+export interface FileSearchFolder { path: string; name: string; location: string; available: boolean }
+export interface FileSearchState {
+  enabled: boolean; folders: FileSearchFolder[]; suggestions: FileSearchFolder[];
+  progress?: { listed: boolean; files: number; unread: number; pictures: number; undescribed: number };
+  noVision: boolean;
+}
+/** File search on this computer; pass `change` to choose folders or turn it on or off. */
+export const fileSearch = (change?: { enabled: boolean; folders: string[] }) => invoke<FileSearchState>("assistant_desktop_files", change ? { change } : {});
+export const chooseFileFolder = async () => invoke<FileSearchFolder | null>("assistant_desktop_files_choose");
+export async function previewFoundFile(id: string, request: string): Promise<{ picture?: string; excerpt?: string }> {
+  return await invoke<{ picture?: string; excerpt?: string }>("assistant_desktop_files_preview", { id, request }) ?? {};
+}
+export async function openFoundFile(id: string, inFolder: boolean): Promise<void> {
+  await invoke<void>("assistant_desktop_files_open", { id, inFolder });
+}
 /** Avatar mode: this computer's overlay. Its character is written into the saved Avatar profile by the app. */
 export interface AvatarModeStatus { enabled: boolean; overlaySupported: boolean }
 export const getAvatarMode = () => invoke<AvatarModeStatus>("assistant_desktop_avatar_mode");

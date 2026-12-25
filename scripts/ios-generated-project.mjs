@@ -157,6 +157,14 @@ export function patchIosCallInfo(source, microphoneUsage = IOS_MICROPHONE_USAGE)
   );
 }
 
+/** Files brought from a computer land in the app's folder, which the Files app shows with these keys. */
+export function patchIosFilesInfo(source) {
+  const next = source.replace(/^        (?:UIFileSharingEnabled|LSSupportsOpeningDocumentsInPlace):[^\n]*\n/gm, "");
+  const versionLine = next.match(/^        CFBundleVersion: [^\n]+\n/m)?.[0];
+  if (!versionLine) throw new Error("The generated iOS project no longer has the expected Info.plist properties.");
+  return next.replace(versionLine, `${versionLine}        UIFileSharingEnabled: true\n        LSSupportsOpeningDocumentsInPlace: true\n`);
+}
+
 /** Splice the committed tao scene workaround into Tauri's generated main.mm. */
 export function patchIosMainSource(source, workaround) {
   const block = workaroundBegin + workaround.replace(/\n*$/, "\n") + workaroundEnd;

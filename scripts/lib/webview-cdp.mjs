@@ -76,9 +76,11 @@ class Webview {
       expression: `(${fn})(...${JSON.stringify(args)})`,
       returnByValue: true,
       awaitPromise: true,
+      // The page keeps its own content security policy, also for code called from here.
+      allowUnsafeEvalBlockedByCSP: false,
     });
     if (result.exceptionDetails) {
-      throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+      throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.exception?.value ?? result.exceptionDetails.text);
     }
     return result.result.value;
   }

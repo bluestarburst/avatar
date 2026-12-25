@@ -4,7 +4,7 @@ import {readFileSync,writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {syncIosAppIcons} from './lib/ios-app-icons.mjs';
-import {patchIosCallInfo,patchIosSceneManifest,patchIosMainSource} from './ios-generated-project.mjs';
+import {patchIosCallInfo,patchIosFilesInfo,patchIosSceneManifest,patchIosMainSource} from './ios-generated-project.mjs';
 const apple=fileURLToPath(new URL('../apps/mobile/src-tauri/gen/apple/',import.meta.url));
 const spec=apple+'project.yml';
 const client=process.env.AVATAR_IOS_GOOGLE_CLIENT_ID;
@@ -29,7 +29,7 @@ if(!project.includes('com.apple.developer.applesignin:')){
 const externals=/      - path: Externals\n(?:        excludes:\n          - "\*\*\/\*\.a"\n)*/;
 if(!externals.test(project))throw Error('Generated Externals layout changed');
 project=project.replace(externals,'      - path: Externals\n        excludes:\n          - "**/*.a"\n');
-project=patchIosCallInfo(project);
+project=patchIosFilesInfo(patchIosCallInfo(project));
 project=patchIosSceneManifest(project);
 const main=apple+'Sources/assistant-mobile/main.mm';
 const workaround=new URL('../apps/mobile/ios/tao-scene-workaround.mm',import.meta.url);

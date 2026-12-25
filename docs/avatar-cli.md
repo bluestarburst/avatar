@@ -49,6 +49,20 @@ Build with `cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --bin 
   - `history remove <conversation> <message-id>...` (agents: needs approval):
     removes 1–64 messages from that conversation on every device. It records
     one `message_removed` event; Hermes' session and memories are unchanged.
+- **Files on the person's computers** (each off until turned on in Settings, This computer):
+  - `files find <request> [--on <computer>]`: finds files for a request in the
+    person's own words, through Fabric on every enrolled computer in reach, or on the
+    one named ("my laptop", its name, "here"). Read-only. Returns `text`: names, folders and dates, never
+    what a file says.
+  - `files change <json|->`: `{"action":"copy"|"move","files":[…],"folder":"…"}`,
+    `{"action":"rename","file":"…","name":"…"}`, `{"action":"delete","files":[…]}` or
+    `{"action":"send","files":[…],"to":"<computer>"}`, with up to 25 files named as
+    search shows them, and `"computer":"…"` when they are on another one. Moving,
+    renaming and deleting wait for approval of the exact files, whoever asks. Nothing is replaced, and deleted files
+    go to the system trash.
+  - `files provider <endpoint>`, `files read <path>` and
+    `files picture <path> <pixels>` are started by Fabric and the app. The last
+    two open one file with limited memory and need no running app.
 - **Local Ollama residency**:
   - `ollama residency get`, `ollama residency set <on|off>`.
 - **Local engines** (this computer's Hermes built-in llama.cpp runtime):

@@ -1021,6 +1021,79 @@ To retire or rename a profile:
   written and saved by a teammate with a shell. `avatar_history_read` and `avatar_history_remove` run `avatar history
   list|remove assistant-companion` when the person asks Avatar to delete chat
   messages; the removal waits for the owner's approval card.
+- **File search on a computer.** Off until the person turns it on for a
+  computer and chooses its folders in Settings, This computer.
+  `crates/file-finder` owns the rules, the index and the search: names, kinds,
+  dates, folders and the words inside text, PDF, Office, OpenDocument and EPUB
+  files. Password stores, keys, app data and hidden folders stay out even inside a
+  chosen folder, and every rule is checked again before a result is shown or
+  opened. Files that exist only in the cloud are found by name and never
+  downloaded. The index is `file-search/` in the app's local data; turning the
+  feature off deletes it. It is built while the computer, every profile and the
+  voice are idle (`avatar_activity::quiet`), and stops when any of them is needed.
+  Each document and picture is opened by `avatar files read|picture`, a separate
+  process with a time and memory limit.
+  A request goes from the companion's `avatar_files_find` tool, in the
+  `assistant-settings` plugin (Hermes' public `PluginContext.register_tool`), to
+  `avatar files find`, then through Fabric (`fabric_tools.rs`) to the provider that
+  the same command runs as (`avatar files provider`, `--upstream-config`), which
+  asks the app. Fabric discovers, routes and records the call; Avatar has no second
+  way to run a file tool. The request is read by rules, without a model.
+  The conversation's model gets names, folders and dates, cleaned and quoted, and
+  never the text inside a file; with an online model those names go to its
+  provider. Fabric's local database keeps each request and its result, names
+  included, for its own retention time.
+  Pictures are described once every document has been read, one at a time and only
+  while the computer is idle, and are then found by what they show
+  (`file_vision.rs`). A model has to name two plain colours before it is trusted to
+  see. Windows and Linux use the loaded local model or the smallest installed Ollama
+  vision model; a Mac runs none and asks an enrolled host over
+  `assistant.inference.v1`, marked as background work, which a host that is in use
+  declines or stops; it is then asked again a minute later. Models that run in the cloud are never asked. Only a picture of
+  at most 640 pixels is sent, and descriptions stay in the index of the computer that
+  holds the picture. Without a vision model Avatar says so and searches pictures by
+  name, date and folder.
+  The app shows the files from the tool's own
+  result (`filesCard.ts`), never from a reply. Previews load on screen only, and a
+  program or script is shown in its folder instead of being started.
+- **Changing files.** `avatar_files_change` copies, moves, renames
+  or deletes files that search covers, through `avatar files change` and the Fabric
+  tools `avatar.files.copy|move|rename|delete`. `Finder::plan` first names every
+  exact file and destination. A move, a rename and a deletion then wait for the same
+  approval card as other changes by an agent (`self_config_approval.rs`), which lists
+  the full paths; the answer counts for that plan only. `file_changes.rs` asks where
+  Fabric's call arrives, so a call from any other agent waits too. Those three tools
+  give Fabric no destructive hint, because its own approval could not name the files.
+  Just before its turn each file is checked again, and one that changed is left
+  alone. No file is ever replaced: the system refuses the rename, and a copy gets a
+  free name. Deleting uses the system trash and is refused on a drive without one.
+- **Files on the person's other computers.** A search asks this computer and every
+  other enrolled one at once, or the one the person names, and a computer that is
+  offline, has file search off or does not answer is named as not searched
+  (`file_devices.rs`). Questions and answers use the application channel
+  `assistant_files` on Avatar's existing OpenRTC connection
+  (`packages/core/src/files`). Each question is signed with the asking device's
+  enrollment key, for one device and one use. The computer that has the files checks
+  the signature against the key it saved at enrollment, and Rust checks again before
+  every answer and every piece of a file that the device is still enrolled and file
+  search is on. It then runs the file tool through its own Fabric. Its index,
+  descriptions and file contents stay there; names, folders and dates go to the
+  device that asked, and so to the model of that conversation.
+  A file is brought by the device that wants it, when the person presses Save, with
+  the published `openrtc-file-transfer` on the channel `assistant_file_bytes`. Only a
+  transfer this device asked that computer for is accepted. Both ends work piece by
+  piece, `crates/file-receiver` keeps an unfinished file for seven days, and pressing
+  Save again goes on where it stopped. The file gets a free name only once its
+  SHA-256 is right: in Downloads on a computer, in Avatar's folder in the Files app
+  on an iPhone. Avatar has no retry timer for this. The fifth file tool,
+  `avatar.files.send`, asks another computer to bring a file in the same way. A phone
+  has no files to search and is never sent one; the person presses Save there.
+  To change files on another computer, that computer plans the change and names the
+  exact files, the person approves them where they are asking, and the plan runs once
+  there if it still names the same files. The desktop shows its own approvals and
+  also records file approvals with the running reply
+  (`ConversationHostService.shareOwnerApprovals`), so the person can answer on the
+  phone. The first answer counts.
 - **Cross-profile status.** Every Hermes profile home enables the
   `assistant-status` plugin and its `assistant_status` toolset. The
   `avatar_profiles_status` tool runs `avatar profiles status`, which composes
@@ -1217,7 +1290,7 @@ To retire or rename a profile:
 | --- | --- | --- |
 | Hermes (on each computer) | Agent loop, profiles, sessions, memory, skills, cron, wake word, voice, computer use, built-in tools, model providers | Integrates through its public edges; does not rebuild any of these. Each Hermes gateway stays on the computer that owns it. |
 | OpenRTC | Transport between devices, device discovery, authenticated carriage, connection lifecycle, retry and reconnection, including coordination-gateway grant minting and WebSocket handshake classification (HTTP 429 admission waits, non-retryable 402) | Names the target device and sends conversation and management commands over OpenRTC. Calls `devices.start` once per mesh host generation and remeshes only on an explicit user Retry. Same-principal auth refresh updates assertions in place and must not tear down the mesh owner. Adds no retry timers, connection state or route selection. Rate-limit Retry UI presents OpenRTC's wait; it does not schedule remesh. |
-| Fabric | Extra and remote MCP tools, routing, leases, policy, audit | Connects Hermes to Fabric. Fabric uses its own `fabric.capability.v1` channel, and Assistant does not advertise Fabric tools in presence. |
+| Fabric | Extra and remote MCP tools, routing, leases, policy, audit | Connects Hermes to Fabric and offers this computer's file tools as a Fabric provider. Fabric uses its own `fabric.capability.v1` channel, and Assistant does not advertise Fabric tools in presence. |
 | Assistant | Same-account device enrollment, the `assistant.conversation.v1` protocol with ACKs and idempotency, replicated history, approval UX, transcript projection, UI, and its own llama.cpp engine (Avatar llama.cpp) | This is the product layer. Avatar llama.cpp reaches Hermes only as a custom endpoint. |
 
 The desktop host's streaming cadence is traceable with `ASSISTANT_DISPATCH_TRACE=1`: `stream.publish` (host sends a `stream_delta` to subscribed devices), `stream.receive` (a peer's delta arrives) and `stream.render` (the delta is applied to the conversation store the UI renders from), each as one `[assistant-dispatch]` stderr line with `conv`, `seq`, `chars` and wall-clock `at` in ms, written through `assistant_desktop_dispatch_trace`. Unset, the WebView stops calling native after the first reply. Each device has its own ordered queue of `stream_delta`s, and a turn never waits for one, nor for commit announcements: a device that is asleep only loses its own live pieces, and replication brings it the saved reply.

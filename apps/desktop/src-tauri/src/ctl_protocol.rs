@@ -27,6 +27,22 @@ pub enum ControlRequest {
     ProfilesRemove {
         template_id: String,
     },
+    /// Finds the person's files for a request in their own words.
+    FilesFind {
+        request: String,
+        /// One computer, by the name the person used. Every computer without it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
+    },
+    /// Copies, moves, renames or deletes files the person chose.
+    FilesChange {
+        change: Value,
+    },
+    /// A file tool call that Fabric routed to this computer.
+    FilesProvide {
+        tool: String,
+        input: Value,
+    },
     /// The newest recorded messages of one conversation, oldest first.
     HistoryList {
         conversation_id: String,

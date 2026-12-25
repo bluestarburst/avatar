@@ -6,6 +6,7 @@ mod device_debug;
 mod openrtc_device_signer;
 mod transport_trust;
 mod result_media;
+mod files;
 
 #[tauri::command]
 async fn assistant_open_received_report(app: tauri::AppHandle, report: assistant_result_media_store::reports::MarkdownReport, bytes: Vec<u8>) -> Result<(), String> {
@@ -476,6 +477,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             result_media::assistant_mobile_result_media,
             assistant_open_received_report,
+            files::assistant_mobile_files_receive,
+            files::assistant_mobile_files_write,
+            files::assistant_mobile_files_open,
             assistant_mobile_health,
             assistant_mobile_platform,
             assistant_mobile_e2e_event,
