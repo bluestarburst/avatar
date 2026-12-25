@@ -46,19 +46,19 @@ const held=(v,most)=>Math.max(-most,Math.min(most,v));
 export function drifting(time,moving){
   const [x,y,z]=moving.map(v=>held(v,1.6));
   const leg=(phase,period,side)=>({
-    [side+'UpperLeg']:[4.5*wave(time,period,phase)+26*z+10*y,0,-20*x],
-    [side+'LowerLeg']:[8*wave(time,period,phase+.9)+16*Math.abs(z)-14*y+6*Math.abs(x),0,-8*x],
-    [side+'Foot']:[5*wave(time,period,phase+1.6)+8*Math.abs(z),0,0],
+    [side+'UpperLeg']:[2.6*wave(time,period,phase)+26*z+10*y,0,-20*x],
+    [side+'LowerLeg']:[4.6*wave(time,period,phase+.9)+16*Math.abs(z)-14*y+6*Math.abs(x),0,-8*x],
+    [side+'Foot']:[3*wave(time,period,phase+1.6)+8*Math.abs(z),0,0],
   });
   return {
-    root:{y:.012*wave(time,4.2),roll:2.6*wave(time,5.5,1),pitch:2*wave(time,3.7,2),yaw:2.5*wave(time,7.3)},
+    root:{y:.009*wave(time,6.4),roll:.9*wave(time,8.6,1),pitch:.9*wave(time,5.9,2),yaw:1.5*wave(time,11.3)},
     bones:{
-      ...leg(0,3.4,'left'),...leg(2.1,2.9,'right'),
-      spine:[1.5*wave(time,3.7,2.6)-5*z,0,1.6*wave(time,5.5,1.6)+4*x],
-      chest:[1.2*wave(time,3.7,3),1.6*wave(time,7.3,.5),1.2*wave(time,5.5,2)],
-      head:[2*wave(time,3.7,3.6),3*wave(time,7.3,1.2),3*wave(time,5.5,2.6)+5*x],
+      ...leg(0,5.3,'left'),...leg(2.1,4.6,'right'),
+      spine:[.8*wave(time,5.9,2.6)-5*z,0,.6*wave(time,8.6,1.6)+4*x],
+      chest:[.8*wave(time,5.9,3),.9*wave(time,11.3,.5),.5*wave(time,8.6,2)],
+      head:[1.2*wave(time,5.9,3.6),1.8*wave(time,11.3,1.2),1.2*wave(time,8.6,2.6)+5*x],
     },
     // Hands drift with it, in body heights; the left one a little after the right.
-    hand:side=>[.006*wave(time,3.1,side==='left'?1.2:0)-.03*x,.01*wave(time,4.2,side==='left'?1.3:.6)-.03*y,-.035*z],
+    hand:side=>[.003*wave(time,4.8,side==='left'?1.2:0)-.03*x,.006*wave(time,6.4,side==='left'?1.3:.6)-.03*y,-.035*z],
   };
 }
