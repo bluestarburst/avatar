@@ -22,6 +22,13 @@ pub(crate) enum Seer {
     Enrolled { device: String, model: String },
 }
 
+/// Why there was no answer. A computer in use is asked again soon.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Failure { InUse, Other(String) }
+
+impl From<String> for Failure { fn from(error: String) -> Self { Self::Other(error) } }
+impl From<&str> for Failure { fn from(error: &str) -> Self { Self::Other(error.into()) } }
+
 static KNOWN: AtomicU8 = AtomicU8::new(0);
 
 /// Whether a vision model was there the last time one was needed; `None` before that.
@@ -29,14 +36,17 @@ pub(crate) fn available() -> Option<bool> {
     match KNOWN.load(Ordering::Relaxed) { 1 => Some(true), 2 => Some(false), _ => None }
 }
 
-/// The first model that proves it can see.
-pub(crate) async fn find(app: &tauri::AppHandle) -> Option<Seer> {
-    let mut found = None;
+/// The first model that proves it can see, or `InUse` when a computer that may have one is busy.
+pub(crate) async fn find(app: &tauri::AppHandle) -> Result<Option<Seer>, Failure> {
+    let mut in_use = false;
     for seer in candidates(app).await {
-        if can_see(app, &seer).await { found = Some(seer); break; }
+        match can_see(app, &seer).await {
+            Ok(()) => { KNOWN.store(1, Ordering::Relaxed); return Ok(Some(seer)); }
+            Err(failure) => in_use |= failure == Failure::InUse,
+        }
     }
-    KNOWN.store(if found.is_some() { 1 } else { 2 }, Ordering::Relaxed);
-    found
+    KNOWN.store(if in_use { 0 } else { 2 }, Ordering::Relaxed);
+    if in_use { Err(Failure::InUse) } else { Ok(None) }
 }
 
 async fn candidates(app: &tauri::AppHandle) -> Vec<Seer> {
@@ -74,19 +84,17 @@ fn small_vision_model(listed: &Value) -> Option<String> {
 }
 
 /// A model that cannot see may still answer, so it has to name two plain colours first.
-async fn can_see(app: &tauri::AppHandle, seer: &Seer) -> bool {
+async fn can_see(app: &tauri::AppHandle, seer: &Seer) -> Result<(), Failure> {
     for (name, colour) in [("red", [220, 20, 20]), ("blue", [20, 40, 220])] {
-        let Ok(square) = assistant_file_finder::plain_picture(colour) else { return false; };
-        match ask(app, seer, "What colour is this picture? Answer with one word.", &square, 200).await {
-            Ok(answer) if answer.to_lowercase().contains(name) => {}
-            _ => return false,
-        }
+        let square = assistant_file_finder::plain_picture(colour)?;
+        let answer = ask(app, seer, "What colour is this picture? Answer with one word.", &square, 200).await?;
+        if !answer.to_lowercase().contains(name) { return Err("This model cannot see.".into()); }
     }
-    true
+    Ok(())
 }
 
 /// What the picture shows, as words for the index. An error means nobody could look now.
-pub(crate) async fn describe(app: &tauri::AppHandle, seer: &Seer, picture: &[u8]) -> Result<String, String> {
+pub(crate) async fn describe(app: &tauri::AppHandle, seer: &Seer, picture: &[u8]) -> Result<String, Failure> {
     if picture.len() > PICTURE_LIMIT { return Err("This picture is too large to send.".into()); }
     Ok(searchable(&ask(app, seer, ASK, picture, 700).await?))
 }
@@ -102,7 +110,7 @@ fn searchable(answer: &str) -> String {
     [value["shows"].as_str().unwrap_or_default(), &words, value["text"].as_str().unwrap_or_default()].iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join("\n")
 }
 
-async fn ask(app: &tauri::AppHandle, seer: &Seer, question: &str, picture: &[u8], tokens: u32) -> Result<String, String> {
+async fn ask(app: &tauri::AppHandle, seer: &Seer, question: &str, picture: &[u8], tokens: u32) -> Result<String, Failure> {
     let picture = format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(picture));
     let (Seer::Here { model, .. } | Seer::Enrolled { model, .. }) = seer;
     let body = json!({
@@ -114,7 +122,7 @@ async fn ask(app: &tauri::AppHandle, seer: &Seer, question: &str, picture: &[u8]
     let reply = match seer {
         Seer::Here { address, .. } => {
             let reply = crate::fast_llama::client().post(format!("{address}v1/chat/completions")).timeout(ANSWER_LIMIT).json(&body).send().await.map_err(|e| e.to_string())?;
-            if !reply.status().is_success() { return Err(format!("The model answered {}.", reply.status())); }
+            if !reply.status().is_success() { return Err(format!("The model answered {}.", reply.status()).into()); }
             reply.json::<Value>().await.map_err(|e| e.to_string())?
         }
         Seer::Enrolled { device, .. } => enrolled(app, device, "POST", "/inference/v1/chat/completions", Some(body.to_string())).await?,
@@ -123,11 +131,12 @@ async fn ask(app: &tauri::AppHandle, seer: &Seer, question: &str, picture: &[u8]
 }
 
 /// The same request the local inference adapter sends, marked so a busy host declines it.
-async fn enrolled(app: &tauri::AppHandle, device: &str, method: &str, path: &str, body: Option<String>) -> Result<Value, String> {
+async fn enrolled(app: &tauri::AppHandle, device: &str, method: &str, path: &str, body: Option<String>) -> Result<Value, Failure> {
     let mut request = json!({ "type": "inference.request", "version": 1, "requestId": uuid::Uuid::new_v4().to_string(), "method": method, "path": path, "headers": { "x-avatar-work": "background" } });
     if let Some(body) = body { request["body"] = Value::String(body); }
     let call = crate::ctl_ui::request(app, "call", Some("inference.request".into()), json!({ "deviceId": device, "request": request }));
     let reply = tokio::time::timeout(ANSWER_LIMIT, call).await.map_err(|_| "The other computer took too long.")??;
+    if reply["status"] == 503 { return Err(Failure::InUse); }
     if reply["status"] != 200 { return Err("The other computer could not look at it now.".into()); }
     serde_json::from_str(reply["body"].as_str().unwrap_or_default()).map_err(|_| "The other computer gave an unreadable answer.".into())
 }

@@ -402,7 +402,7 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
         ControlRequest::ConfigRead { hosts_only } => {
             crate::self_config::config_read(&app, hosts_only).await
         }
-        ControlRequest::FilesFind { request } => crate::file_search::find(&app, &request).await,
+        ControlRequest::FilesFind { request, computer } => crate::file_search::find(&app, &request, computer.as_deref()).await,
         // Asks for approval itself, once it knows every exact file.
         ControlRequest::FilesChange { change } => crate::file_changes::change(&app, change).await,
         ControlRequest::FilesProvide { tool, input } => crate::file_search::provide(&app, &tool, input).await,

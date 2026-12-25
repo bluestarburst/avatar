@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { replicaHarnessAvailable, replicaHarnessPath } from "./support/agentThreadReplica.js";
 import { ACCOUNT_ID, DEFAULT_AGENT_ID, createAccount, type Account } from "./support/phoneAndComputers.js";
 import { MobileBrowserMeshChat } from "../src/browserMeshChat.js";
+import { memoryStore } from "../../../packages/core/tests/support/linked-devices.js";
 
 const current = vi.hoisted(() => ({ account: undefined as undefined | { phonePlane(config: never): unknown } }));
 vi.mock("@assistant/core/browser", async importOriginal => ({
@@ -24,11 +25,12 @@ if (process.env.ASSISTANT_REQUIRE_REPLICA_HARNESS === "1" && !replicaHarnessAvai
 const WAIT = { timeout: 10_000, interval: 20 };
 const phones: MobileBrowserMeshChat[] = [];
 let account: Account | undefined;
+let kept = memoryStore();
 
 function openPhone(): MobileBrowserMeshChat {
   const phone = new MobileBrowserMeshChat({
     apiKey: "pk_test", auth: { getAssertion: async () => "assertion" } as never, principalId: ACCOUNT_ID, deviceId: "phone",
-    displayName: "Phone", deviceEnrollmentPersistence: account!.persistence, replicatedHistory: { invoke: account!.phoneInvoke as never },
+    displayName: "Phone", deviceEnrollmentPersistence: account!.persistence, replicatedHistory: { invoke: account!.phoneInvoke as never }, fileStore: kept.store,
   });
   phones.push(phone);
   return phone;
@@ -36,6 +38,7 @@ function openPhone(): MobileBrowserMeshChat {
 
 async function signIn(...computers: string[]) {
   account = await createAccount(computers);
+  kept = memoryStore();
   current.account = account as never;
   for (const computer of computers) await account.connectPhone(computer);
   const phone = openPhone();
@@ -108,6 +111,63 @@ describe.skipIf(!replicaHarnessAvailable)("a phone and the computers that host i
     expect(desk.hermes.decisions).toEqual([{ outcome: "selected", optionId: "allow_once" }]);
     expect(phone.view().approvals).toEqual([]);
     expect(await desk.history.store.approvalRegisters(DEFAULT_AGENT_ID)).toMatchObject([{ status: "applied", decidedByDeviceId: "phone" }]);
+  }, 60_000);
+
+  it("shows the exact files Avatar wants to change, and the first answer from any device counts", async () => {
+    const { account, phone } = await signIn("desk");
+    const desk = account.computer("desk");
+    const service = desk.assembly.service;
+    let finish!: () => void;
+    desk.hermes.hold = new Promise<void>(resolve => { finish = resolve; });
+    await phone.sendConversationPrompt("move the lease", DEFAULT_AGENT_ID);
+    await vi.waitFor(() => expect(desk.hermes.prompts).toHaveLength(1), WAIT);
+    const waiting = (id: string) => ({ id: `self-config:${id}`, title: "Move this file?", description: "No other file is replaced.", command: "Move: C:\\Docs\\lease.txt → C:\\Docs\\Taxes\\lease.txt\nOn: desk" });
+    const answers: unknown[] = [];
+    const answer = async (id: string, allow: boolean) => { answers.push([id, allow]); };
+
+    await service.shareOwnerApprovals([waiting("a")], answer);
+    await vi.waitFor(() => expect(phone.view().approvals).toMatchObject([{ title: "Move this file?", command: waiting("a").command, allowSession: false, allowAlways: false }]), WAIT);
+    await phone.decideApproval("self-config:a", "allow_once");
+    await vi.waitFor(() => expect(answers).toEqual([["self-config:a", true]]), WAIT);
+    await service.shareOwnerApprovals([], answer);
+
+    // Answered at the computer: it closes on the phone without asking Avatar again.
+    await service.shareOwnerApprovals([waiting("b")], answer);
+    await vi.waitFor(() => expect(phone.view().approvals).toMatchObject([{ permissionRequestId: "self-config:b" }]), WAIT);
+    await service.shareOwnerApprovals([], answer);
+    await vi.waitFor(() => expect(phone.view().approvals).toEqual([]), WAIT);
+    expect(answers).toHaveLength(1);
+    expect(desk.hermes.decisions).toEqual([]);
+    finish();
+    await vi.waitFor(async () => expect((await phoneThread(phone)).at(-1)).toEqual(answered("move the lease", "desk")), WAIT);
+    const registers = await desk.history.store.approvalRegisters(DEFAULT_AGENT_ID);
+    expect(registers.map(({ permissionRequestId, status }) => [permissionRequestId, status]).sort()).toEqual([["self-config:a", "applied"], ["self-config:b", "expired"]]);
+  }, 60_000);
+
+  it("saves a file from the computer that has it, and stops when that computer removes the phone or turns file search off", async () => {
+    const { account, phone } = await signIn("desk", "laptop");
+    const { shared } = account.computer("laptop");
+    const lease = new Uint8Array(300_000).map((_, index) => index % 251);
+    shared.files.set("f1", { name: "Lease 2026.pdf", bytes: lease });
+    await vi.waitFor(async () => expect(await account.phoneAccess("laptop")).toMatchObject({ deviceId: "phone" }), WAIT);
+
+    // The desk answers in chat; the laptop has the file.
+    const seen: number[] = [];
+    expect(await phone.files!.fetch("laptop", "f1", received => seen.push(received))).toMatchObject({ name: "Lease 2026.pdf", folder: "Downloads" });
+    expect(Buffer.compare(kept.saved.get("Lease 2026.pdf")!, lease)).toBe(0);
+    expect(seen.at(-1)).toBe(lease.length);
+    expect(await phone.files!.preview("laptop", "f1", "lease")).toEqual({ excerpt: "Lease 2026.pdf" });
+    expect(shared.asked).toEqual(["phone offer", "phone preview"]);
+
+    shared.searchOn = false;
+    await expect(phone.files!.fetch("laptop", "f1")).rejects.toThrow("File search is off on this computer.");
+    shared.searchOn = true;
+    await account.revokePhone("laptop");
+    await expect(phone.files!.fetch("laptop", "f1")).rejects.toThrow("not allowed");
+    expect(shared.asked).toHaveLength(2);
+    await account.disconnectPhone("desk");
+    await expect(phone.files!.fetch("desk", "f1")).rejects.toThrow();
+    account.failures.length = 0;
   }, 60_000);
 
   it("keeps a message written out of reach and sends it once when the computer is back", async () => {

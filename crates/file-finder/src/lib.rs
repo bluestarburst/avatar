@@ -26,6 +26,8 @@ pub struct Settings {
     pub folders: Vec<PathBuf>,
 }
 
+pub const OFF: &str = "File search is off on this computer. It can be turned on in Settings, under This computer.";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Found {
@@ -38,6 +40,9 @@ pub struct Found {
     pub modified: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taken: Option<i64>,
+    /// The share of the words asked for that this file has, which compares files of several computers.
+    #[serde(default)]
+    pub fit: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -263,7 +268,7 @@ impl Finder {
     }
 
     fn index(&self) -> Result<&Connection, String> {
-        self.index.as_ref().ok_or_else(|| "File search is off on this computer. It can be turned on in Settings, under This computer.".into())
+        self.index.as_ref().ok_or_else(|| OFF.into())
     }
 
     fn private(&self, path: &Path) -> bool {
@@ -435,11 +440,11 @@ impl Finder {
     }
 
     /// How well each file matches the words, or nothing when there are no words to match.
-    fn scores(&self, request: &Request) -> Result<Option<HashMap<i64, f64>>, String> {
+    fn scores(&self, request: &Request) -> Result<Option<HashMap<i64, (f64, f64)>>, String> {
         if !request.terms.iter().any(|term| term.weight >= 1.0) { return Ok(None); }
         let index = self.index()?;
         let total: f64 = index.query_row("SELECT COUNT(*) FROM files", [], |row| row.get::<_, i64>(0)).map_err(text)? as f64;
-        let mut scores: HashMap<i64, f64> = HashMap::new();
+        let mut scores: HashMap<i64, (f64, f64)> = HashMap::new();
         let mut matched: HashMap<i64, f64> = HashMap::new();
         let mut possible = 0.0;
         for term in &request.terms {
@@ -464,14 +469,15 @@ impl Finder {
             }
             if term.weight >= 1.0 { possible += 1.0; }
             for (row, value) in best {
-                *scores.entry(row).or_default() += value * term.weight;
+                scores.entry(row).or_default().0 += value * term.weight;
                 *matched.entry(row).or_default() += term.weight.min(1.0);
             }
         }
-        for (row, score) in &mut scores {
+        for (row, (score, fit)) in &mut scores {
             // A file with all the words beats one that repeats a single word.
             let share = (matched.get(row).copied().unwrap_or_default() / f64::max(possible, 1.0)).min(1.0);
             *score *= 0.25 + share * share;
+            *fit = share;
         }
         // A word such as "picture" alone does not make a match.
         scores.retain(|row, _| matched.get(row).copied().unwrap_or_default() >= 0.4);
@@ -494,7 +500,7 @@ impl Finder {
         Ok(near.into_iter().take(3).map(|(_, term)| (term, 0.7)).collect())
     }
 
-    fn pick(&self, request: &Request, scores: Option<&HashMap<i64, f64>>, limit: usize) -> Result<Vec<Found>, String> {
+    fn pick(&self, request: &Request, scores: Option<&HashMap<i64, (f64, f64)>>, limit: usize) -> Result<Vec<Found>, String> {
         let index = self.index()?;
         let kinds = request.kinds.iter().map(|kind| format!("'{}'", kind.as_str())).collect::<Vec<_>>().join(",");
         let mut filter = if kinds.is_empty() { "1".to_string() } else { format!("kind IN ({kinds})") };
@@ -506,27 +512,27 @@ impl Finder {
         let (from, to) = request.when.unwrap_or((0, 0));
         let mut statement = index.prepare(&format!("SELECT row, id, root, relative, modified FROM files WHERE read_state <> 3 AND {filter} ORDER BY modified DESC")).map_err(text)?;
         let mut rows = statement.query([from, to]).map_err(text)?;
-        let mut ranked: Vec<(f64, i64, String)> = Vec::new();
+        let mut ranked: Vec<(f64, i64, String, f64)> = Vec::new();
         while let Some(row) = rows.next().map_err(text)? {
-            let score = match scores {
+            let (score, fit) = match scores {
                 Some(scores) => match scores.get(&row.get::<_, i64>(0).map_err(text)?) { Some(score) => *score, None => continue },
-                None => 0.0,
+                None => (0.0, 1.0),
             };
             if let Some(folder) = &request.folder {
                 let (root, relative): (String, String) = (row.get(2).map_err(text)?, row.get(3).map_err(text)?);
                 let inside = folder_name(Path::new(&root)).eq_ignore_ascii_case(folder) || relative.split('/').rev().skip(1).any(|part| part.eq_ignore_ascii_case(folder));
                 if !inside { continue; }
             }
-            ranked.push((score, row.get(4).map_err(text)?, row.get(1).map_err(text)?));
+            ranked.push((score, row.get(4).map_err(text)?, row.get(1).map_err(text)?, fit));
         }
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
         // Weak matches after a strong one are noise.
         let floor = ranked.first().map_or(0.0, |best| best.0 * 0.12);
         let mut files = Vec::new();
-        for (score, _, id) in ranked {
+        for (score, _, id, fit) in ranked {
             if files.len() >= limit || score < floor { break; }
             // The index can be behind; only files that are still there and still allowed are shown.
-            if let Ok(file) = self.check(&id) { files.push(file.found); }
+            if let Ok(file) = self.check(&id) { files.push(Found { fit, ..file.found }); }
         }
         Ok(files)
     }
@@ -547,7 +553,7 @@ impl Finder {
         if !metadata.is_file() || rules::hidden(&metadata) { return Err(GONE.into()); }
         let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         let found = Found {
-            id: id.into(), folder: shown_folder(&root, &relative), kind: Kind::of(&extension(&path)), size: metadata.len(), modified: ms(metadata.modified()), taken, name,
+            id: id.into(), folder: shown_folder(&root, &relative), kind: Kind::of(&extension(&path)), size: metadata.len(), modified: ms(metadata.modified()), taken, name, fit: 0.0,
         };
         Ok(Checked { id: id.into(), path, root, found })
     }

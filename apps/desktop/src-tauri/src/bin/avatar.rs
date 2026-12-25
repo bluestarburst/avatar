@@ -33,7 +33,8 @@ fn request(args: &[String]) -> Result<ControlRequest, String> {
             let template = read_json_arg(raw, "profile template")?;
             Ok(ControlRequest::ProfilesPut { template })
         }
-        ["files", "find", words] if !words.trim().is_empty() => Ok(ControlRequest::FilesFind { request: words.to_string() }),
+        ["files", "find", words] if !words.trim().is_empty() => Ok(ControlRequest::FilesFind { request: words.to_string(), computer: None }),
+        ["files", "find", words, "--on", computer] if !words.trim().is_empty() && !computer.trim().is_empty() => Ok(ControlRequest::FilesFind { request: words.to_string(), computer: Some(computer.to_string()) }),
         ["files", "change", raw] => Ok(ControlRequest::FilesChange { change: read_json_arg(raw, "file change")? }),
         ["history", "list", conversation] if !conversation.is_empty() && !conversation.starts_with("--") => {
             Ok(ControlRequest::HistoryList { conversation_id: (*conversation).to_string(), limit: None })
@@ -376,7 +377,8 @@ mod tests {
     }
     #[test]
     fn files_are_found_by_the_words_asked_for() {
-        assert!(matches!(request(&args(&["files", "find", "my lease"])).unwrap(), ControlRequest::FilesFind { request } if request == "my lease"));
+        assert!(matches!(request(&args(&["files", "find", "my lease"])).unwrap(), ControlRequest::FilesFind { request, computer: None } if request == "my lease"));
+        assert!(matches!(request(&args(&["files", "find", "my lease", "--on", "laptop"])).unwrap(), ControlRequest::FilesFind { computer: Some(computer), .. } if computer == "laptop"));
         assert!(request(&args(&["files", "find", " "])).is_err());
         assert!(request(&args(&["files", "find"])).is_err());
         assert!(matches!(request(&args(&["files", "change", r#"{"action":"delete","files":["a.txt"]}"#])).unwrap(), ControlRequest::FilesChange { change } if change["action"] == "delete"));

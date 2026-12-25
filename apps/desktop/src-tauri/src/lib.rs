@@ -21,6 +21,7 @@ mod fabric_admin;
 mod fabric_tools;
 mod file_search;
 mod file_changes;
+mod file_devices;
 mod file_vision;
 mod hermes_backend;
 mod call_speech_stream;
@@ -305,11 +306,7 @@ async fn assistant_desktop_inference_proxy(
     sender_device_id: String,
     request: inference_hosting::ProxyRequest,
 ) -> Result<inference_hosting::ProxyResponse, String> {
-    let pairing = assistant_conversation_store::execute_pairing(&app,
-        assistant_conversation_store::PairingRepositoryRequest::GetPairedDevice { device_id: sender_device_id })?;
-    let record: assistant_conversation_store::PairingDeviceRecord = serde_json::from_value(pairing.payload)
-        .map_err(|_| "Inference requires an enrolled device.")?;
-    if record.revoked_at.is_some() { return Err("Device enrollment revoked.".into()); }
+    file_devices::enrolled(&app, &sender_device_id)?;
     developer_api::proxy_enrolled(&app, request).await
 }
 
@@ -1234,6 +1231,11 @@ pub fn run_with_native_composition(
             file_search::assistant_desktop_files_choose,
             file_search::assistant_desktop_files_preview,
             file_search::assistant_desktop_files_open,
+            file_devices::assistant_desktop_files_answer,
+            file_devices::assistant_desktop_files_read,
+            file_devices::assistant_desktop_files_receive,
+            file_devices::assistant_desktop_files_write,
+            file_devices::assistant_desktop_files_open_received,
             avatar_mind::assistant_desktop_mind_read,
             avatar_mind::assistant_desktop_mind_style,
             avatar_mind::assistant_desktop_mind_change,

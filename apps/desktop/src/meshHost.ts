@@ -2,6 +2,7 @@ import {
   assistantBrowserOpenRtcConfigFromEnv,
   createAssistantBrowserOpenRtcControlPlane,
   createBrowserCapability,
+  type BrowserFilesHandlers,
   type BrowserMeshSnapshot,
   type BrowserOpenRtcControlPlaneConfig,
   type BrowserControlPlaneTraceEvent,
@@ -13,6 +14,7 @@ import type {
   ConversationDeviceEnrollmentResult,
   ConversationWorkspaceEnvelope,
   ConversationWireMessage,
+  FilesLink,
   HarnessWireMessage,
   InferenceWireRequest,
   InferenceWireResponse,
@@ -77,6 +79,8 @@ export interface DesktopMeshHostOptions extends DesktopMeshConnectionPolicy {
   onRemoteActivity?: (deviceId: string) => void;
   onHarnessMessage?: (message: HarnessWireMessage) => void | Promise<void>;
   onInferenceMessage?: (request: InferenceWireRequest, senderDeviceId: string) => InferenceWireResponse | null | Promise<InferenceWireResponse | null>;
+  /** File requests between enrolled devices. */
+  files?: BrowserFilesHandlers;
 }
 
 /**
@@ -129,6 +133,7 @@ export class DesktopMeshHost {
       enableToolResultImages: options.approvedConversationPeerDeviceId === undefined,
       enableMessageSpeech: options.approvedConversationPeerDeviceId === undefined,
       enableResultReports: options.approvedConversationPeerDeviceId === undefined,
+      ...(options.files && options.approvedConversationPeerDeviceId === undefined ? { files: options.files } : {}),
       capabilities: this.advertisedCapabilities(),
       onConversationMessage: (message, openRtcSenderDeviceId) => {
         emitDesktopDeviceTrace({ traceKind: "conversation-received", conversationType: message.type, workspaceKind: message.type === "workspace" ? message.payload.payload.kind : undefined });
@@ -359,6 +364,9 @@ export class DesktopMeshHost {
   requestInference(deviceId: string, request: InferenceWireRequest): Promise<InferenceWireResponse> {
     return this.plane.requestInference(deviceId, request);
   }
+
+  readonly requestFiles: FilesLink["requestFiles"] = (deviceId, message, options) => this.plane.requestFiles(deviceId, message, options);
+  readonly sendFile: FilesLink["sendFile"] = (peerId, header, source, signal) => this.plane.sendFile(peerId, header, source, signal);
 
   sendCallSpeechFrame(targetDeviceId: string, frame: CallSpeechFrame): Promise<void> {
     return this.plane.sendCallSpeechFrame(targetDeviceId, frame);

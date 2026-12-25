@@ -10,6 +10,9 @@ import {
   openRtcStartupFailureMessage,
   createAssistantBrowserOpenRtcControlPlane,
   createBrowserCapability,
+  DeviceFiles,
+  nativeFileStore,
+  type FileStore,
   type BrowserMeshSnapshot,
   type OpenRtcControlPlaneRuntime,
   type OpenRtcClientFactory,
@@ -164,6 +167,8 @@ export interface MobileBrowserMeshConfig {
   replication?: HistoryReplication;
   /** Native replicated history; the store is opened after enrollment. */
   replicatedHistory?: { invoke: NativeReplicaInvoke };
+  /** Where files from the computers are saved. The app itself saves through Rust. */
+  fileStore?: FileStore;
   e2eRole?: "primary" | "secondary";
   e2ePhase?: "initial" | "catchup";
   /**
@@ -221,6 +226,8 @@ export class MobileBrowserMeshChat {
   private readonly messageSpeech: MessageSpeechReceiver;
   private readonly resultReports: MobileResultReports;
   private readonly resultMedia: MobileResultMedia;
+  /** Brings files from the enrolled computers. Absent where the app cannot save one. */
+  readonly files?: DeviceFiles;
   readonly loadToolResultImage = (image: ToolResultImage): Promise<string | null> => this.resultMedia.load(image);
   private screenFrame?: AgentScreenFrame;
   private workspaceUnsubscribe?: () => void;
@@ -305,6 +312,9 @@ export class MobileBrowserMeshChat {
         return this.workspaceController.requestToolResultImage(request);
       },
     );
+    const fileStore = config.fileStore ?? (isNativeShell()
+      ? nativeFileStore(invoke, { receive: "assistant_mobile_files_receive", write: "assistant_mobile_files_write" }) : undefined);
+    if (fileStore) this.files = new DeviceFiles({ link: () => this.plane, identity: () => this.deviceIdentity, store: fileStore });
     this.deviceEnrollmentPersistence = config.deviceEnrollmentPersistence
       ?? nativeAwareMobileDeviceEnrollmentPersistence();
     this.plane = createAssistantBrowserOpenRtcControlPlane({
@@ -331,6 +341,7 @@ export class MobileBrowserMeshChat {
         this.localDeviceId = deviceId;
         return deviceId;
       } : undefined,
+      ...(this.files ? { files: this.files } : {}),
       enableMessageSpeech: true,
       createMessageSpeechSink: (binding, sender) => this.messageSpeech.createSink(binding, sender),
       enableResultReports: true,

@@ -243,7 +243,7 @@ import { AssistantChatStage } from "@assistant/beautiful-ui/site/AssistantChatSt
 import { DockedApprovalPrompt } from "@assistant/beautiful-ui/site/BeautifulApprovalPrompt";
 import { findLatestPendingApprovalPrompt } from "@assistant/beautiful-ui/site/parseApprovalPrompt";
 import { ApprovalCenter, type PendingApproval } from "./components/ApprovalCenter.js";
-import { SELF_CONFIG_APPROVAL_PREFIX, selfConfigApproval } from "./selfConfigApprovals.js";
+import { SELF_CONFIG_APPROVAL_PREFIX, selfConfigApproval, sharedFileApprovals } from "./selfConfigApprovals.js";
 import {
   canonicalJwk,
   desktopsToEnroll,
@@ -261,6 +261,7 @@ import type { ConversationWorkspaceHostProtocol } from "./conversationWorkspaceH
 import { localVoiceError, VoiceCallFailure, voiceCallFailureFromNative } from "./voiceCallFailure.js";
 import { NativeExecutorStore } from "./nativeExecutorStore.js";
 import { DesktopFileActions } from "./fileActions.js";
+import { createDesktopDeviceFiles, enrolledFileDevices } from "./deviceFiles.js";
 import { loadNativeToolResultImage, loadNativeReport, openNativeReport, isTauriEnvironment } from "./tauriBridge.js";
 import { primaryProviderRecovery, providerRecoveryMessage } from "./providerRecovery.js";
 import type { DesktopConversationWorkspaceController } from "./desktopConversationWorkspaceController.js";
@@ -673,6 +674,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   const harnessSessionRef = useRef<string | null>(null);
   const activePromptRef = useRef<{ requestId: string; controller: AbortController } | null>(null);
   const hostDeviceIdentityRef = useRef<DeviceSigningIdentity | null>(null);
+  const [deviceFiles] = useState(() => createDesktopDeviceFiles({ link: () => meshHostRef.current, identity: () => hostDeviceIdentityRef.current,
+    paired: deviceId => getNativePairedConversationDevice(deviceId) }));
+  const fileDevices = useMemo(() => enrolledFileDevices(meshSnapshot, pairedDevices), [meshSnapshot, pairedDevices]);
   const accountId = authSession?.account.uid ?? authSession?.principalId;
   const [assistantCapabilities, setAssistantCapabilities] = useState<AssistantDeviceCapabilities | null>(null);
   const assistantCapabilitiesRef = useRef(assistantCapabilities);
@@ -1133,6 +1137,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           assistantCapabilities: assistantCapabilitiesRef.current ?? undefined,
           approvedConversationPeerDeviceId: ownerConnectionPolicy?.approvedConversationPeerDeviceId,
           approvedOpenRtcPeerDeviceId: ownerConnectionPolicy?.approvedOpenRtcPeerDeviceId,
+          files: deviceFiles,
           onRemoteActivity: sender => {
             if (enrolledInputs.current.has(sender)) void invoke("assistant_desktop_activity_mark", { source: "remote" }).catch(() => {});
           },
@@ -3880,6 +3885,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           return next.length === current.length && next.every((row, index) => row.id === current[index]?.id)
             ? current : next;
         });
+        await workspaceHostServiceRef.current?.shareOwnerApprovals(sharedFileApprovals(pending), async (id, allow) => {
+          if (!await decideNativeSelfConfigApproval(id.slice(SELF_CONFIG_APPROVAL_PREFIX.length), allow)) throw new Error("This approval is no longer available.");
+        });
       } catch {
         // The host may still be starting.
       }
@@ -4397,6 +4405,8 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   const workspaceApprovals: PendingApproval[] = Object.values(desktopWorkspace.projections)
     .flatMap((projection) => projection.approvals.filter((approval) =>
       projection.runs.some((run) => run.runId === approval.runId && run.state === "running")))
+    // This computer already shows its own approvals. They are in the thread for the phone.
+    .filter((approval) => !approval.permissionRequestId.startsWith(SELF_CONFIG_APPROVAL_PREFIX))
     .filter((approval) => approval.status === "pending" || recordedApprovalChoice(approval.status))
     .map((approval) => ({
       id: `workspace:${approval.permissionRequestId}`,
@@ -4697,6 +4707,11 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
         if (!paired || paired.revokedAt || !meshHost || !hostPairingReady) throw new Error("The inference host is not enrolled or Avatar is not ready.");
         return meshHost.requestInference(deviceId, request);
       } },
+      "files.devices": { describe: "List the enrolled devices file search can ask.", run: () => ({ devices: fileDevices }) },
+      "files.request": { describe: "Ask an enrolled computer about its files.", run: args => {
+        const { deviceId, request, limitMs } = args as { deviceId: string; request: import("@assistant/core/browser").FileRequest; limitMs: number };
+        return deviceFiles.ask(deviceId, request, { limitMs });
+      } },
       "devices.reconnect": { describe: "Reconnect device sync, as Retry connection does.", run: () => { setMeshActivation(value => value + 1); return { reconnecting: true }; } },
     }),
     bridge: tauriBridge as unknown as Record<string, unknown>,
@@ -4971,7 +4986,8 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           <motion.div key={primaryView} className="flex min-h-0 flex-1 flex-col" initial={reducedMotion ? false : { x: 8 }} animate={{ x: 0 }} transition={{ duration: reducedMotion ? 0 : 0.19, ease: "easeOut" }}>
         {primaryView !== "chat" ? <ApprovalCenter approvals={[...workspaceApprovals, ...approvals, ...selfConfigApprovals]} onDecision={decideApproval} onApprovalSettings={openApprovalSettings} /> : null}
         {primaryView === "chat" ? (
-          <DesktopFileActions deviceId={localDeviceId}>
+          <DesktopFileActions deviceId={localDeviceId} files={deviceFiles}
+            reachable={fileDevices.filter(device => device.connected && !device.phone).map(device => device.deviceId).join("\n")}>
           <WorkerStage conversationId={visibleConversationId} workers={workers} replication={historyReplication}
             profileTemplates={profileTemplates}
             showDiagnostics={showChatDiagnostics}

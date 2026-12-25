@@ -18,6 +18,8 @@ export interface FoundFile {
 
 export interface FilesCard {
   request: string;
+  /** The best files of all computers, as places in `computers` and its `files`. */
+  order: [computer: number, file: number][];
   computers: { deviceId: string; computer: string; files: FoundFile[]; stillReading: boolean; undescribed: number; noVision: boolean }[];
   notSearched: { computer: string; reason: string }[];
 }
@@ -31,14 +33,19 @@ export function filesFromTool(part: Pick<ConversationToolPart, "resultText" | "t
   try {
     const card = object(JSON.parse(CARD.exec(part.resultText)?.[1] ?? ""));
     if (card.version !== 1) return undefined;
+    const computers = list(card.computers, 16).map((value) => {
+      const one = object(value);
+      const progress = object(one.progress);
+      return { deviceId: text(one.deviceId), computer: text(one.computer), files: list(one.files, 20).map(file),
+        stillReading: progress.listed !== true || whole(progress.unread) > 0,
+        undescribed: whole(one.undescribed), noVision: one.noVision === true };
+    });
     return {
-      request: text(card.request),
-      computers: list(card.computers, 16).map((value) => {
-        const one = object(value);
-        const progress = object(one.progress);
-        return { deviceId: text(one.deviceId), computer: text(one.computer), files: list(one.files, 20).map(file),
-          stillReading: progress.listed !== true || whole(progress.unread) > 0,
-          undescribed: whole(one.undescribed), noVision: one.noVision === true };
+      request: text(card.request), computers,
+      order: list(card.order, 20).map((value) => {
+        const [computer, place] = list(value, 2).map(whole);
+        if (!computers[computer!]?.files[place!]) throw new Error("not a listed file");
+        return [computer!, place!];
       }),
       notSearched: list(card.notSearched, 16).map((value) => {
         const one = object(value);

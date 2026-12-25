@@ -105,13 +105,22 @@ pub async fn proxy(
     }
     let since = crate::avatar_mind::now_ms();
     let background = request.background && request.body.is_some();
-    if background && !crate::avatar_activity::quiet(app, 60).await { return Err("This computer is in use.".into()); }
+    if background && !crate::avatar_activity::quiet(app, 60).await { return Ok(in_use()); }
     let serve = gateway.proxy_enrolled_inference(request.method, request.path, request.body, crate::strata_engine::managed_inference_target().await);
     if !background { return serve.await; }
     // Dropping the request also stops the model, so a reply here never waits for it.
     tokio::select! {
         reply = serve => reply,
-        () = crate::avatar_activity::until_interrupted(since) => Err("This computer is in use.".into()),
+        () = crate::avatar_activity::until_interrupted(since) => Ok(in_use()),
+    }
+}
+
+/// An answer rather than an error, so the other computer knows to ask again later.
+fn in_use() -> assistant_developer_api::EnrolledProxyResponse {
+    assistant_developer_api::EnrolledProxyResponse {
+        status: 503,
+        headers: std::collections::BTreeMap::from([("content-type".into(), "application/json".into())]),
+        body: serde_json::json!({ "error": { "message": "This computer is in use." } }).to_string(),
     }
 }
 

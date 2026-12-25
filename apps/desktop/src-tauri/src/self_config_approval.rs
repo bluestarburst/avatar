@@ -5,7 +5,7 @@
 //! `ApprovalCard` as every other permission). Approval is bound to the digest of
 //! the exact request, can be used once, and expires. Calls from the owner's own
 //! terminal are not gated; calls from Hermes-launched processes always are.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -17,7 +17,7 @@ pub(crate) const DEFAULT_APPROVAL_TTL: Duration = Duration::from_secs(150);
 /// How long an approved request may wait before it must run.
 const GRANT_TTL: Duration = Duration::from_secs(30);
 
-#[derive(Clone, Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SummaryRow {
     pub label: String,
@@ -25,7 +25,7 @@ pub(crate) struct SummaryRow {
 }
 
 /// What the owner sees on the approval card.
-#[derive(Clone, Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ApprovalView {
     pub title: String,

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { syncIosAppIcons } from "./lib/ios-app-icons.mjs";
-import { patchIosCallInfo } from "./ios-generated-project.mjs";
+import { patchIosCallInfo, patchIosFilesInfo } from "./ios-generated-project.mjs";
 
 // Tauri regenerates gen/apple; keep the Firebase iOS OAuth URL scheme and
 // Sign in with Apple entitlement in the Xcode project for every local build.
@@ -33,7 +33,7 @@ function addAfter(marker, addition) {
 const versionLine = project.match(/^        CFBundleVersion: [^\n]+\n/m)?.[0];
 if (!versionLine) throw new Error("The generated iOS project has no bundle version.");
 addAfter(versionLine, `        GIDClientID: "${clientId}"\n`);
-project = patchIosCallInfo(project);
+project = patchIosFilesInfo(patchIosCallInfo(project));
 if (!project.includes("        CFBundleURLTypes:")) {
   addAfter(versionLine,
     "        CFBundleURLTypes:\n"
