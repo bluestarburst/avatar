@@ -88,6 +88,7 @@ variable can skip every test and still report `OK`, so that is not evidence.
 | Conversation schemas, ACKs, cursors, outbox | `pnpm test:conversation:fast` | Add `test:conversation:sqlite` for persistence/transaction changes |
 | Local STT/TTS engine, model manifest, or capture bridge | `pnpm test:speech:fast` | Use one native microphone/playback smoke only after Web Audio, OS audio-session, native plugin, or model-runtime changes |
 | Desktop/mobile conversation UI | Exact component test file | Add the app package suite for shared state/controller changes; no native E2E for presentation-only changes |
+| File search: rules, index, matching, hostile names | `cargo test --manifest-path crates/file-finder/Cargo.toml` | Run `node scripts/file-search-e2e.mjs` on Windows after changing the path from the tool through Fabric to the result card |
 | SQLite migrations, retention, recovery | `pnpm test:conversation:sqlite` | Native restart E2E only for a shipping migration or process-boundary change |
 | OpenRTC protected carriage or Tauri IPC | Owning OpenRTC tests, then `test:workspace:openrtc-native-contracts` | Run only the matching native scenario after the owning contract lane is green |
 | Tauri config, capabilities, bundle resources | Targeted Rust check plus the relevant native-build target | Native app E2E only if runtime behavior, not packaging alone, changed |

@@ -31,6 +31,7 @@ import { parseSettingsForm } from "./parseSettingsForm.js";
 import { parseApprovalPrompt } from "./parseApprovalPrompt.js";
 import { BeautifulFineTune } from "./BeautifulFineTune.js";
 import { BeautifulSettingsForm } from "./BeautifulSettingsForm.js";
+import { FileResults } from "./FileResults.js";
 import { BeautifulApprovalSummary } from "./BeautifulApprovalPrompt.js";
 
 export interface BeautifulMessageMetrics {
@@ -355,6 +356,7 @@ export function BeautifulMessage({ message, pending, speaking, speechPreparing =
         {conversational && activeTools.length > 0 ? <p role="status" className="text-sm text-ink-2">{activeTools.some(tool => tool.toolStatus === "approval_required") ? "Your approval is needed." : "Working on your request…"}</p> : null}
         {segments.map((segment) => {
           if (segment.kind === "settings") return <div key={segment.key} className="w-full"><BeautifulSettingsForm data={segment.data} touchFriendly={touchFriendly} /></div>;
+          if (segment.kind === "files") return <FileResults key={segment.key} data={segment.data} touchFriendly={touchFriendly} />;
           if (segment.kind === "agents") return <AgentMessageMarker key={segment.key} calls={segment.tools} touchFriendly={touchFriendly} />;
           if (segment.kind === "tools") return <div key={segment.key} className="flex w-full flex-col gap-2">
             <ToolActivity tools={segment.tools} streaming={message.status === "streaming"} hideTitles={conversational} touchFriendly={touchFriendly} />

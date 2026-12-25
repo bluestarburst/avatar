@@ -73,6 +73,7 @@ SETTINGS_MOTION_TOOL = 'avatar_motion'
 SETTINGS_MIND_TOOL = 'avatar_mind_read'
 SETTINGS_HISTORY_READ_TOOL = 'avatar_history_read'
 SETTINGS_HISTORY_REMOVE_TOOL = 'avatar_history_remove'
+SETTINGS_FILES_FIND_TOOL = 'avatar_files_find'
 # A Hermes profile plugin registered through the public PluginContext: one
 # read-only tool so a small model answers "what is my config" with one call, not
 # a skill lookup plus a shell command. It runs the published `avatar
@@ -427,6 +428,28 @@ def history_remove_handler(args=None, **kwargs):
     return 'Deleted %d message%s from this chat. Reply in one short sentence.' % (len(ids), '' if len(ids) == 1 else 's')
 
 
+FILES_FIND_TOOL = 'avatar_files_find'
+FILES_FIND_DESCRIPTION = (
+    "Find the person's own files, documents and photos by name, kind, date, folder or the words inside them. Call it "
+    "whenever they want a file found, shown or opened. Pass their request in their own words and keep every "
+    "detail, such as when they saved it. The app shows the files it finds, and the person opens them there."
+)
+FILES_FIND_SCHEMA = {'name': FILES_FIND_TOOL, 'description': FILES_FIND_DESCRIPTION, 'parameters': {'type': 'object', 'properties': {
+    'request': {'type': 'string', 'description': 'What to find, in their words, such as: the lease I saved in March.'}},
+    'required': ['request']}}
+
+
+def files_find_handler(args=None, **kwargs):
+    request = (args if isinstance(args, dict) else {}).get('request')
+    if not isinstance(request, str) or not request.strip():
+        return json.dumps({'error': 'Pass what to find, in the words of the person.'})
+    try:
+        found = _ctl('files', 'find', ' '.join(request.split())[:500], timeout=45)
+    except Exception as error:
+        return json.dumps({'error': _text(error, 300), 'next': 'Tell the person this in one short sentence. Name no file.'})
+    return found['text']
+
+
 def pre_llm_call(session_id='', **kwargs):
     """The companion's current state from background reflection, as data for this turn."""
     owed = _unsaved.pop(session_id, None)
@@ -720,15 +743,17 @@ def register(ctx):
                       description=HISTORY_READ_DESCRIPTION)
     ctx.register_tool(name=HISTORY_REMOVE_TOOL, toolset=TOOLSET, schema=HISTORY_REMOVE_SCHEMA, handler=history_remove_handler,
                       description=HISTORY_REMOVE_DESCRIPTION)
+    ctx.register_tool(name=FILES_FIND_TOOL, toolset=TOOLSET, schema=FILES_FIND_SCHEMA, handler=files_find_handler,
+                      description=FILES_FIND_DESCRIPTION)
     ctx.register_hook('pre_llm_call', pre_llm_call)
     ctx.register_hook('pre_tool_call', pre_tool_call)
     ctx.register_hook('post_tool_call', post_tool_call)
     ctx.register_hook('post_llm_call', post_llm_call)
 '''
-SETTINGS_PLUGIN_MANIFEST = {'name': SETTINGS_PLUGIN, 'version': '1.6.0',
-    'description': "Avatar's read-only settings tool, avatar motions, background state and chat history cleanup for the conversation profile",
+SETTINGS_PLUGIN_MANIFEST = {'name': SETTINGS_PLUGIN, 'version': '1.7.0',
+    'description': "Avatar's read-only settings tool, avatar motions, background state, chat history cleanup and file search for the conversation profile",
     'provides_tools': [SETTINGS_TOOL, SETTINGS_MOTION_TOOL, SETTINGS_MIND_TOOL,
-                       SETTINGS_HISTORY_READ_TOOL, SETTINGS_HISTORY_REMOVE_TOOL],
+                       SETTINGS_HISTORY_READ_TOOL, SETTINGS_HISTORY_REMOVE_TOOL, SETTINGS_FILES_FIND_TOOL],
     'provides_hooks': ['pre_llm_call', 'pre_tool_call', 'post_tool_call', 'post_llm_call']}
 
 # Live cross-profile busy/progress. Every profile home gets this; it is not the
@@ -1571,6 +1596,8 @@ Keep the tone natural, like talking or texting a friend.
    about: call it, then answer in your own voice in 1–3 sentences, with a link only if they want one.
    Asked to delete or clean up messages in this chat: call avatar_history_read, then
    avatar_history_remove with the exact messageIds they meant; ask first if it is unclear which.
+   Asked for a file, document, photo or folder item of theirs ("find the lease I saved", "that picture
+   of the boat"): call avatar_files_find with their words, then reply in 1–2 short sentences. The app shows the files.
    Anything else on this computer, or a name you do not recognise (an app, tool, project, service,
    "what is running in X"): you cannot see it yourself, and it is not about your team. Never answer
    about Avatar instead, guess, or say you cannot check. message_agent @builder for this computer,

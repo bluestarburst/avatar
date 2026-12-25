@@ -75,6 +75,7 @@ Static references include optional flags, test fixtures, SDK constants and names
 | `ASSISTANT_FABRIC_CALLER_PUBLIC_KEY` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `ASSISTANT_FABRIC_MCP_SERVERS` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `ASSISTANT_FABRIC_PATH` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
+| `ASSISTANT_FILE_SEARCH_IDLE_SECONDS` | local review | apps/desktop/src-tauri/src/file_search.rs |
 | `ASSISTANT_GOAL_BOOKMARK_CONTRACT` | local review | experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/guidance_goal.rs |
 | `ASSISTANT_HARNESS_CHANNEL_DESCRIPTOR` | local review | packages/core/src/browser.ts |
 | `ASSISTANT_HARNESS_CHANNEL_ID` | local review | packages/core/src/browser.ts |

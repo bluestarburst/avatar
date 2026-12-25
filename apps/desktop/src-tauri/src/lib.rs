@@ -18,6 +18,8 @@ mod window_chrome;
 mod native_product_identity;
 pub use native_product_identity::NativeProductIdentity;
 mod fabric_admin;
+mod fabric_tools;
+mod file_search;
 mod hermes_backend;
 mod call_speech_stream;
 mod hermes_session_home_rebind;
@@ -1218,6 +1220,7 @@ pub fn run_with_native_composition(
                     }
                 });
             }
+            file_search::start(app.handle().clone());
             assistant_setup::launch(app.handle().clone());
             Ok(())
         })
@@ -1225,6 +1228,10 @@ pub fn run_with_native_composition(
             assistant_desktop_health,
             hermes_backend::assistant_desktop_background_profiles_apply,
             avatar_activity::assistant_desktop_activity_mark,
+            file_search::assistant_desktop_files,
+            file_search::assistant_desktop_files_choose,
+            file_search::assistant_desktop_files_preview,
+            file_search::assistant_desktop_files_open,
             avatar_mind::assistant_desktop_mind_read,
             avatar_mind::assistant_desktop_mind_style,
             avatar_mind::assistant_desktop_mind_change,

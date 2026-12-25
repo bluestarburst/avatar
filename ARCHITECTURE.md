@@ -1029,6 +1029,30 @@ To retire or rename a profile:
   written and saved by a teammate with a shell. `avatar_history_read` and `avatar_history_remove` run `avatar history
   list|remove assistant-companion` when the person asks Avatar to delete chat
   messages; the removal waits for the owner's approval card.
+- **File search on one computer.** Off until the person turns it on for a
+  computer and chooses its folders in Settings, This computer.
+  `crates/file-finder` owns the rules, the index and the search: names, kinds,
+  dates, folders and the words inside text, PDF, Office, OpenDocument and EPUB
+  files. Password stores, keys, app data and hidden folders stay out even inside a
+  chosen folder, and every rule is checked again before a result is shown or
+  opened. Files that exist only in the cloud are found by name and never
+  downloaded. The index is `file-search/` in the app's local data; turning the
+  feature off deletes it. It is built while the computer, every profile and the
+  voice are idle (`avatar_activity::quiet`), and stops when any of them is needed.
+  Each document and picture is opened by `avatar files read|picture`, a separate
+  process with a time and memory limit.
+  A request goes from the companion's `avatar_files_find` tool, in the
+  `assistant-settings` plugin (Hermes' public `PluginContext.register_tool`), to
+  `avatar files find`, then through Fabric (`fabric_tools.rs`) to the provider that
+  the same command runs as (`avatar files provider`, `--upstream-config`), which
+  asks the app. Fabric discovers, routes and records the call; Avatar has no second
+  way to run a file tool. The request is read by rules, without a model.
+  The conversation's model gets names, folders and dates, cleaned and quoted, and
+  never the text inside a file; with an online model those names go to its
+  provider. Fabric's local database keeps each request and its result, names
+  included, for its own retention time. The app shows the files from the tool's own
+  result (`filesCard.ts`), never from a reply. Previews load on screen only, and a
+  program or script is shown in its folder instead of being started.
 - **Cross-profile status.** Every Hermes profile home enables the
   `assistant-status` plugin and its `assistant_status` toolset. The
   `avatar_profiles_status` tool runs `avatar profiles status`, which composes
@@ -1225,7 +1249,7 @@ To retire or rename a profile:
 | --- | --- | --- |
 | Hermes (on each computer) | Agent loop, profiles, sessions, memory, skills, cron, wake word, voice, computer use, built-in tools, model providers | Integrates through its public edges; does not rebuild any of these. Each Hermes gateway stays on the computer that owns it. |
 | OpenRTC | Transport between devices, device discovery, authenticated carriage, connection lifecycle, retry and reconnection, including coordination-gateway grant minting and WebSocket handshake classification (HTTP 429 admission waits, non-retryable 402) | Names the target device and sends conversation and management commands over OpenRTC. Calls `devices.start` once per mesh host generation and remeshes only on an explicit user Retry. Same-principal auth refresh updates assertions in place and must not tear down the mesh owner. Adds no retry timers, connection state or route selection. Rate-limit Retry UI presents OpenRTC's wait; it does not schedule remesh. |
-| Fabric | Extra and remote MCP tools, routing, leases, policy, audit | Connects Hermes to Fabric. Fabric uses its own `fabric.capability.v1` channel, and Assistant does not advertise Fabric tools in presence. |
+| Fabric | Extra and remote MCP tools, routing, leases, policy, audit | Connects Hermes to Fabric and offers this computer's file search as a Fabric provider. Fabric uses its own `fabric.capability.v1` channel, and Assistant does not advertise Fabric tools in presence. |
 | Assistant | Same-account device enrollment, the `assistant.conversation.v1` protocol with ACKs and idempotency, replicated history, approval UX, transcript projection, UI, and its own llama.cpp engine (Avatar llama.cpp) | This is the product layer. Avatar llama.cpp reaches Hermes only as a custom endpoint. |
 
 The desktop host's streaming cadence is traceable with `ASSISTANT_DISPATCH_TRACE=1`: `stream.publish` (host sends a `stream_delta` to subscribed devices), `stream.receive` (a peer's delta arrives) and `stream.render` (the delta is applied to the conversation store the UI renders from), each as one `[assistant-dispatch]` stderr line with `conv`, `seq`, `chars` and wall-clock `at` in ms, written through `assistant_desktop_dispatch_trace`. Unset, the WebView stops calling native after the first reply. Each device has its own ordered queue of `stream_delta`s, and a turn never waits for one, nor for commit announcements: a device that is asleep only loses its own live pieces, and replication brings it the saved reply.

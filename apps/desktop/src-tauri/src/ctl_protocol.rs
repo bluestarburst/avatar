@@ -27,6 +27,15 @@ pub enum ControlRequest {
     ProfilesRemove {
         template_id: String,
     },
+    /// Finds the person's files for a request in their own words.
+    FilesFind {
+        request: String,
+    },
+    /// A file tool call that Fabric routed to this computer.
+    FilesProvide {
+        tool: String,
+        input: Value,
+    },
     /// The newest recorded messages of one conversation, oldest first.
     HistoryList {
         conversation_id: String,

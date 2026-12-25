@@ -260,6 +260,7 @@ import type { ConversationHostService, ConversationStreamProjection } from "./co
 import type { ConversationWorkspaceHostProtocol } from "./conversationWorkspaceHostProtocol.js";
 import { localVoiceError, VoiceCallFailure, voiceCallFailureFromNative } from "./voiceCallFailure.js";
 import { NativeExecutorStore } from "./nativeExecutorStore.js";
+import { DesktopFileActions } from "./fileActions.js";
 import { loadNativeToolResultImage, loadNativeReport, openNativeReport, isTauriEnvironment } from "./tauriBridge.js";
 import { primaryProviderRecovery, providerRecoveryMessage } from "./providerRecovery.js";
 import type { DesktopConversationWorkspaceController } from "./desktopConversationWorkspaceController.js";
@@ -4970,6 +4971,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           <motion.div key={primaryView} className="flex min-h-0 flex-1 flex-col" initial={reducedMotion ? false : { x: 8 }} animate={{ x: 0 }} transition={{ duration: reducedMotion ? 0 : 0.19, ease: "easeOut" }}>
         {primaryView !== "chat" ? <ApprovalCenter approvals={[...workspaceApprovals, ...approvals, ...selfConfigApprovals]} onDecision={decideApproval} onApprovalSettings={openApprovalSettings} /> : null}
         {primaryView === "chat" ? (
+          <DesktopFileActions deviceId={localDeviceId}>
           <WorkerStage conversationId={visibleConversationId} workers={workers} replication={historyReplication}
             profileTemplates={profileTemplates}
             showDiagnostics={showChatDiagnostics}
@@ -5105,6 +5107,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
             )}
           </IceCreamHarness>
           </WorkerStage>
+          </DesktopFileActions>
         ) : (
           <DesktopSettingsPage
             communications={isTauriEnvironment() ? <DiscordSettings gateway={communicationsManagement?.discord} /> : undefined}

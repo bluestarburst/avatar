@@ -252,6 +252,23 @@ fn look() {
     with(|activity| activity.computer = computer);
 }
 
+/// Whether the person, every profile and the voice are idle. For small background work
+/// on this computer that takes no claim and stops by itself when [`interrupted`].
+pub async fn quiet(app: &tauri::AppHandle, idle_seconds: u64) -> bool {
+    look();
+    let idle = |window: Option<&WindowSnapshot>| with(|activity| activity.refusals("", idle_seconds, window, crate::avatar_mind::now_ms()).is_empty());
+    // Cheap checks first, so a busy desktop never even asks the window.
+    idle(None) && window_snapshot(app).await.is_ok_and(|window| idle(Some(&window)))
+}
+
+/// Whether the person came back or other background work began after `since`.
+pub fn interrupted(since: u64) -> bool {
+    look();
+    let now = crate::avatar_mind::now_ms();
+    with(|activity| activity.computer.full_screen || activity.last_interaction_ms > since || activity.computer.last_input_ms > since
+        || activity.priority_until_ms > now || activity.live_claim(now).is_some())
+}
+
 /// Stops a run as soon as the person touches the computer, in any app.
 fn watch(app: &tauri::AppHandle, run_id: String, since: u64) {
     let app = app.clone();
