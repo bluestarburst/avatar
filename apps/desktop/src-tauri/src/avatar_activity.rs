@@ -269,6 +269,10 @@ pub fn interrupted(since: u64) -> bool {
         || activity.priority_until_ms > now || activity.live_claim(now).is_some())
 }
 
+pub async fn until_interrupted(since: u64) {
+    while !interrupted(since) { tokio::time::sleep(std::time::Duration::from_millis(250)).await; }
+}
+
 /// Stops a run as soon as the person touches the computer, in any app.
 fn watch(app: &tauri::AppHandle, run_id: String, since: u64) {
     let app = app.clone();

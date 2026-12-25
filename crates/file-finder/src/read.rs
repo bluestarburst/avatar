@@ -192,3 +192,10 @@ pub fn picture(path: &Path, side: u32) -> Result<Vec<u8>, String> {
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 80).encode_image(&image.to_rgb8()).map_err(|e| e.to_string())?;
     Ok(bytes)
 }
+
+/// A picture of one colour, to check that a model can see.
+pub fn plain_picture(colour: [u8; 3]) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut bytes).encode_image(&image::RgbImage::from_pixel(128, 128, image::Rgb(colour))).map_err(|e| e.to_string())?;
+    Ok(bytes)
+}

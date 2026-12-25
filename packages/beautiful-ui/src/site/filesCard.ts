@@ -18,7 +18,7 @@ export interface FoundFile {
 
 export interface FilesCard {
   request: string;
-  computers: { deviceId: string; computer: string; files: FoundFile[]; stillReading: boolean }[];
+  computers: { deviceId: string; computer: string; files: FoundFile[]; stillReading: boolean; undescribed: number; noVision: boolean }[];
   notSearched: { computer: string; reason: string }[];
 }
 
@@ -37,7 +37,8 @@ export function filesFromTool(part: Pick<ConversationToolPart, "resultText" | "t
         const one = object(value);
         const progress = object(one.progress);
         return { deviceId: text(one.deviceId), computer: text(one.computer), files: list(one.files, 20).map(file),
-          stillReading: progress.listed !== true || whole(progress.unread) > 0 };
+          stillReading: progress.listed !== true || whole(progress.unread) > 0,
+          undescribed: whole(one.undescribed), noVision: one.noVision === true };
       }),
       notSearched: list(card.notSearched, 16).map((value) => {
         const one = object(value);

@@ -14,6 +14,7 @@ pub(crate) use tools::FIND_TOOL;
 
 const DEFAULT_IDLE_SECONDS: u64 = 60;
 const LIST_AGAIN: Duration = Duration::from_secs(15 * 60);
+const LOOK_AGAIN: Duration = Duration::from_secs(10 * 60);
 /// How long the index may be held at a time, so a search never waits for it.
 const TURN: Duration = Duration::from_millis(150);
 const READ_LIMIT: Duration = Duration::from_secs(20);
@@ -58,6 +59,8 @@ pub struct State {
     suggestions: Vec<Folder>,
     #[serde(skip_serializing_if = "Option::is_none")]
     progress: Option<assistant_file_finder::Progress>,
+    /// No model on the person's own computers can look at pictures.
+    no_vision: bool,
 }
 
 #[derive(Deserialize)]
@@ -75,7 +78,7 @@ pub async fn assistant_desktop_files(app: tauri::AppHandle, change: Option<Chang
             .filter_map(|path| finder.check_folder(&path).ok()).map(|path| folder(&path)).collect();
         let settings = finder.settings();
         Ok(State { enabled: settings.enabled, folders: settings.folders.iter().map(|path| folder(path)).collect(), suggestions,
-            progress: if settings.enabled { Some(finder.progress()?) } else { None } })
+            progress: if settings.enabled { Some(finder.progress()?) } else { None }, no_vision: no_vision() })
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -139,8 +142,10 @@ pub async fn assistant_desktop_files_open(app: tauri::AppHandle, id: String, in_
     else { app.opener().open_path(shown, None::<&str>).map_err(|_| "This file could not be opened.".into()) }
 }
 
+fn no_vision() -> bool { crate::file_vision::available() == Some(false) }
+
 fn this_computer(app: &tauri::AppHandle, answer: assistant_file_finder::Answer) -> Result<ComputerAnswer, String> {
-    Ok(ComputerAnswer { device_id: crate::device_identity::load_or_create(app)?, computer: crate::computer_name::load().unwrap_or_else(|| "this computer".into()), answer })
+    Ok(ComputerAnswer { device_id: crate::device_identity::load_or_create(app)?, computer: crate::computer_name::load().unwrap_or_else(|| "this computer".into()), no_vision: no_vision(), answer })
 }
 
 /// Avatar's request, in the person's words. It goes through Fabric like any other tool.
@@ -219,6 +224,7 @@ fn idle_seconds() -> u64 {
 pub fn start(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut listed: Option<Instant> = None;
+        let mut seer = Looking::default();
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
             let on = finder(&app).is_ok_and(|finder| finder.settings().enabled);
@@ -231,13 +237,65 @@ pub fn start(app: tauri::AppHandle) {
                 match tauri::async_runtime::spawn_blocking(move || turn(&work, fresh, since)).await {
                     Ok(Ok(Turn::Listed)) => listed = Some(Instant::now()),
                     Ok(Ok(Turn::More)) => {}
-                    Ok(Ok(Turn::Done)) => break,
+                    Ok(Ok(Turn::Done)) => {
+                        // Words come first; pictures take longer and wait for a model.
+                        match describe_one(&app, &mut seer, since).await {
+                            Ok(true) => {}
+                            Ok(false) => break,
+                            Err(error) => { eprintln!("[file-search] {error}"); break; }
+                        }
+                    }
                     Ok(Err(error)) => { eprintln!("[file-search] {error}"); break; }
                     Err(error) => { eprintln!("[file-search] {error}"); break; }
                 }
             }
         }
     });
+}
+
+/// The model that describes pictures, looked for again now and then while there is none.
+#[derive(Default)]
+struct Looking { seer: Option<crate::file_vision::Seer>, tried: Option<Instant>, failures: u32 }
+
+impl Looking {
+    async fn look(&mut self, app: &tauri::AppHandle, since: u64) {
+        *self = tokio::select! {
+            seer = crate::file_vision::find(app) => Self { seer, tried: Some(Instant::now()), failures: 0 },
+            () = crate::avatar_activity::until_interrupted(since) => Self::default(),
+        };
+    }
+}
+
+/// Describes one picture. `false` when there is nothing to do now.
+async fn describe_one(app: &tauri::AppHandle, looking: &mut Looking, since: u64) -> Result<bool, String> {
+    let (work, stop) = (app.clone(), move || !crate::avatar_activity::interrupted(since));
+    let Some(picture) = finder(app)?.next_undescribed()? else { return Ok(false); };
+    if looking.seer.is_none() {
+        if looking.tried.is_some_and(|at| at.elapsed() < LOOK_AGAIN) { return Ok(false); }
+        looking.look(app, since).await;
+    }
+    let Some(seer) = looking.seer.clone() else { return Ok(false); };
+    let path = picture.path.to_string_lossy().into_owned();
+    let small = tauri::async_runtime::spawn_blocking(move || apart(&["picture", &path, "640"], &stop)).await.map_err(|e| e.to_string())?;
+    // Stopped half way: it stays first in line.
+    let Ok(small) = small else { return Ok(false); };
+    let Some(small) = small else { finder(&work)?.keep_description(&picture, None)?; return Ok(true); };
+    let shown = tokio::select! {
+        shown = crate::file_vision::describe(app, &seer, &small) => shown,
+        // Dropping the request also stops the model.
+        () = crate::avatar_activity::until_interrupted(since) => return Ok(false),
+    };
+    match shown {
+        Ok(shown) => { looking.failures = 0; finder(app)?.keep_description(&picture, Some(&shown))?; Ok(true) }
+        Err(_) if looking.failures < 2 => { looking.failures += 1; Ok(false) }
+        Err(error) => {
+            looking.look(app, since).await;
+            // The model still sees, so it is this picture it cannot describe.
+            if looking.seer.is_none() { return Err(error); }
+            finder(app)?.keep_description(&picture, None)?;
+            Ok(true)
+        }
+    }
 }
 
 enum Turn { Listed, More, Done }

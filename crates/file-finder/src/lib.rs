@@ -11,7 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::{Path, PathBuf}, time::UNIX_EPOCH};
 
-pub use read::{document as read_document, extension, picture as small_picture};
+pub use read::{document as read_document, extension, picture as small_picture, plain_picture};
 
 const INDEX: &str = "index.db";
 const SETTINGS: &str = "settings.json";
@@ -92,6 +92,10 @@ struct Listing {
 /// slow file never keeps a search waiting.
 #[derive(Clone, Debug)]
 pub struct Unread { row: i64, modified: i64, pub path: PathBuf, picture: bool }
+
+/// A picture nobody has described yet.
+#[derive(Clone, Debug)]
+pub struct Undescribed { row: i64, modified: i64, pub path: PathBuf }
 
 pub struct Contents { words: Option<String>, taken: Option<i64> }
 
@@ -353,6 +357,34 @@ impl Finder {
             transaction.execute("UPDATE words SET body = ?2 WHERE rowid = ?1", params![file.row, words]).map_err(text)?;
         }
         transaction.execute("UPDATE files SET read_state = ?2, taken = ?3 WHERE row = ?1", params![file.row, if contents.words.is_some() { 1 } else { 2 }, contents.taken]).map_err(text)?;
+        transaction.commit().map_err(text)
+    }
+
+    /// The next picture without a description, newest first.
+    pub fn next_undescribed(&self) -> Result<Option<Undescribed>, String> {
+        let index = self.index()?;
+        loop {
+            let next: Option<(i64, String, i64)> = index
+                .query_row("SELECT row, id, modified FROM files WHERE kind = 'picture' AND described = 0 AND read_state <> 3 ORDER BY modified DESC LIMIT 1", [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .optional().map_err(text)?;
+            let Some((row, id, modified)) = next else { return Ok(None); };
+            if let Ok(file) = self.check(&id) {
+                // A picture that is only in the cloud is not downloaded for this.
+                if std::fs::metadata(&file.path).is_ok_and(|metadata| !rules::cloud_only(&metadata)) { return Ok(Some(Undescribed { row, modified, path: file.path })); }
+            }
+            index.execute("UPDATE files SET described = 2 WHERE row = ?1", [row]).map_err(text)?;
+        }
+    }
+
+    /// Keeps what a picture shows. `None` marks one that cannot be opened or described.
+    pub fn keep_description(&self, picture: &Undescribed, shown: Option<&str>) -> Result<(), String> {
+        let index = self.index()?;
+        let current: bool = index.query_row("SELECT EXISTS (SELECT 1 FROM files WHERE row = ?1 AND modified = ?2 AND described = 0)", [picture.row, picture.modified], |row| row.get(0)).map_err(text)?;
+        if !current { return Ok(()); }
+        let shown = shown.map(|shown| shown.chars().take(2_000).collect::<String>()).filter(|shown| !shown.trim().is_empty());
+        let transaction = index.unchecked_transaction().map_err(text)?;
+        if let Some(shown) = &shown { transaction.execute("UPDATE words SET description = ?2 WHERE rowid = ?1", params![picture.row, shown]).map_err(text)?; }
+        transaction.execute("UPDATE files SET described = ?2 WHERE row = ?1", params![picture.row, if shown.is_some() { 1 } else { 2 }]).map_err(text)?;
         transaction.commit().map_err(text)
     }
 

@@ -79,6 +79,9 @@ pub struct ProxyRequest {
     pub path: String,
     #[serde(default)]
     pub body: Option<String>,
+    /// Work nobody is waiting for. It is declined unless this computer is idle.
+    #[serde(default)]
+    pub background: bool,
 }
 
 #[derive(Serialize)]
@@ -100,9 +103,16 @@ pub async fn proxy(
     if !read(app)?.enabled {
         return Err("Inference hosting is disabled on this computer.".into());
     }
-    gateway
-        .proxy_enrolled_inference(request.method, request.path, request.body, crate::strata_engine::managed_inference_target().await)
-        .await
+    let since = crate::avatar_mind::now_ms();
+    let background = request.background && request.body.is_some();
+    if background && !crate::avatar_activity::quiet(app, 60).await { return Err("This computer is in use.".into()); }
+    let serve = gateway.proxy_enrolled_inference(request.method, request.path, request.body, crate::strata_engine::managed_inference_target().await);
+    if !background { return serve.await; }
+    // Dropping the request also stops the model, so a reply here never waits for it.
+    tokio::select! {
+        reply = serve => reply,
+        () = crate::avatar_activity::until_interrupted(since) => Err("This computer is in use.".into()),
+    }
 }
 
 #[cfg(test)]

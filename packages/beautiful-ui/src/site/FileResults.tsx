@@ -86,6 +86,7 @@ export function FileResults({ data, touchFriendly }: { data: FilesCard; touchFri
     ...data.notSearched.map((one) => `${one.computer} was not searched: ${one.reason}.`),
     ...data.computers.filter((one) => one.stillReading)
       .map((one) => `${one.computer} is still reading its files, so something may be missing.`),
+    ...data.computers.filter((one) => one.undescribed > 0).map((one) => `${one.undescribed.toLocaleString()} ${one.undescribed === 1 ? "picture" : "pictures"} on ${one.computer} can only be found by name, date and folder${one.noVision ? ", because no model on your computers can look at pictures" : " so far"}.`),
   ];
   return <section aria-label="Files found" className="w-full overflow-hidden rounded-card border border-line bg-surface">
     {found.length

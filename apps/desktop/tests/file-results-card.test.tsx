@@ -9,7 +9,7 @@ import { FileActionsContext, type FileActions } from "@assistant/beautiful-ui/si
 const FILE = { id: "f1", name: "Lease 2026.pdf", folder: "Documents", kind: "pdf", size: 20_480, modified: 1_767_000_000_000 };
 const CARD = {
   version: 1, request: "the lease", notSearched: [{ computer: "MACBOOK", reason: "offline" }],
-  computers: [{ deviceId: "pc", computer: "DESK", files: [FILE], ignored: [], undescribed: 0, progress: { listed: true, files: 1, unread: 0, pictures: 0, undescribed: 0 } }],
+  computers: [{ deviceId: "pc", computer: "DESK", files: [FILE], ignored: [], undescribed: 7, noVision: true, progress: { listed: true, files: 1, unread: 0, pictures: 0, undescribed: 0 } }],
 };
 
 beforeEach(() => {
@@ -30,6 +30,7 @@ describe("files found", () => {
     expect(screen.getByText("Lease 2026.pdf")).toBeTruthy();
     expect(screen.getByText(/Documents · DESK · .*2025 · 20 KB/)).toBeTruthy();
     expect(screen.getByText("MACBOOK was not searched: offline.")).toBeTruthy();
+    expect(screen.getByText("7 pictures on DESK can only be found by name, date and folder, because no model on your computers can look at pictures.")).toBeTruthy();
     expect(await screen.findByText("the lease ends in May")).toBeTruthy();
     expect(actions.preview).toHaveBeenCalledWith({ deviceId: "pc", id: "f1" }, "the lease");
     fireEvent.click(screen.getByRole("button", { name: "Open Lease 2026.pdf" }));
