@@ -89,6 +89,7 @@ import type { AssistantOpenRtcSession } from "@assistant/core/auth";
 import { hostedAccountPlatform, setAccountDeviceProfile } from "@assistant/core/auth";
 import { visibleConversationMessages, type MessageSpeechVoiceStatus } from "@assistant/core/conversation";
 import { emitE2eEvent, isE2eEnabled } from "./e2e.js";
+import { MobileFileActions } from "./fileActions.js";
 import { createMobileBrowserMeshChatFromEnv, type MobileBrowserMeshChat } from "./browserMeshChat.js";
 import { deviceDebugErrorCode, emitDeviceDebugEvent } from "./deviceDebug.js";
 import { initialMobileUiState, projectMobileUiFromMesh, type MobileUiState } from "./uiState.js";
@@ -1073,6 +1074,7 @@ export function MobileApp({
                 />
               )}
             >
+              <MobileFileActions files={meshChat?.files} computers={(meshView.conversationHosts ?? []).map(computer => computer.deviceId).join("\n")}>
               <MobileConversation
                 onOpenAgentThread={openAgentThread}
                 messages={workspaceMessages}
@@ -1108,6 +1110,7 @@ export function MobileApp({
                     );
                   } : undefined}
               />
+              </MobileFileActions>
             </AssistantChatStage>
           )}
         </IceCreamHarness>

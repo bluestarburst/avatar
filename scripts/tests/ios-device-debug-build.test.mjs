@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { IOS_MICROPHONE_USAGE, patchIosCallInfo, patchIosMainSource, patchIosSceneManifest, patchIosProjectSpec } from "../ios-generated-project.mjs";
+import { IOS_MICROPHONE_USAGE, patchIosCallInfo, patchIosFilesInfo, patchIosMainSource, patchIosSceneManifest, patchIosProjectSpec } from "../ios-generated-project.mjs";
 
 const assistantRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const options = {
@@ -128,8 +128,14 @@ test("generated iOS Info.plist declares the microphone purpose and CallKit's VoI
 test("both iOS prepare scripts apply the call Info.plist keys to the spec xcodegen builds from", async () => {
   for (const script of ["prepare-ios-native-auth.mjs", "prepare-avatar-ios.mjs"]) {
     const source = await readFile(resolve(assistantRoot, "scripts", script), "utf8");
-    assert.match(source, /patchIosCallInfo\(project\)/u, script);
+    assert.match(source, /patchIosFilesInfo\(patchIosCallInfo\(project\)\)/u, script);
   }
+});
+
+test("generated iOS Info.plist shows the app's folder in the Files app exactly once", () => {
+  const once = patchIosFilesInfo(freshSpec);
+  assert.equal(patchIosFilesInfo(once), once);
+  assert.match(once, /        UIFileSharingEnabled: true\n        LSSupportsOpeningDocumentsInPlace: true\n/u);
 });
 
 test("generated iOS main.mm receives the committed tao scene workaround exactly once", async () => {

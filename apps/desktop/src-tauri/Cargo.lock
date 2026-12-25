@@ -269,6 +269,7 @@ dependencies = [
  "assistant-conversation-store",
  "assistant-developer-api",
  "assistant-file-finder",
+ "assistant-file-receiver",
  "assistant-harness-fleet-store",
  "assistant-local-speech",
  "assistant-native-transport-trust",
@@ -353,6 +354,14 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "zip 9.10.1",
+]
+
+[[package]]
+name = "assistant-file-receiver"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "sha2 0.10.9",
 ]
 
 [[package]]

@@ -7,12 +7,18 @@ export interface FilePreview { picture?: string; excerpt?: string }
 
 /** What this device can do with a found file. Without it the card only lists them. */
 export interface FileActions {
-  /** Whether the file is on a computer this device can reach. */
-  available(deviceId: string): boolean;
+  /** Whether the file is on this device, on a computer it can reach, or out of reach. */
+  where(deviceId: string): "here" | "away" | undefined;
   preview(file: { deviceId: string; id: string }, request: string): Promise<FilePreview>;
-  open(file: { deviceId: string; id: string }): Promise<void>;
+  /** For a file on this device. */
+  open?(file: { deviceId: string; id: string }): Promise<void>;
   showInFolder?(file: { deviceId: string; id: string }): Promise<void>;
+  /** Brings a file here from another computer. Asking again after an interruption goes on where it stopped. */
+  bring?(file: { deviceId: string; id: string }, progress: (received: number, size: number) => void): Promise<BroughtFile>;
 }
+
+/** The copy that arrived on this device. */
+export interface BroughtFile { folder: string; open?(): Promise<void>; showInFolder?(): Promise<void> }
 
 export const FileActionsContext = createContext<FileActions | null>(null);
 
@@ -34,11 +40,14 @@ function FileRow({ file, deviceId, computer, request, touchFriendly }: {
   file: FoundFile; deviceId: string; computer: string; request: string; touchFriendly: boolean;
 }) {
   const actions = useContext(FileActionsContext);
-  const reachable = actions?.available(deviceId) ?? false;
+  const where = actions?.where(deviceId);
+  const reachable = where !== undefined;
   const row = useRef<HTMLLIElement>(null);
   const [preview, setPreview] = useState<FilePreview>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [arrived, setArrived] = useState<number>();
+  const [brought, setBrought] = useState<BroughtFile>();
   useEffect(() => {
     if (!actions || !reachable || !row.current) return;
     let active = true;
@@ -52,13 +61,21 @@ function FileRow({ file, deviceId, computer, request, touchFriendly }: {
     return () => { active = false; seen.disconnect(); };
   }, [actions, reachable, deviceId, file.id, request]);
 
-  async function act(action: FileActions["open"]) {
+  async function act(action: () => Promise<unknown>) {
     setBusy(true);
     setError("");
-    try { await action({ deviceId, id: file.id }); }
+    try { await action(); }
     catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
     finally { setBusy(false); }
   }
+  const bring = () => act(async () => {
+    try { setBrought(await actions!.bring!({ deviceId, id: file.id }, (received, size) => setArrived(size ? Math.floor(received / size * 100) : 100))); }
+    finally { setArrived(undefined); }
+  });
+  const target = { deviceId, id: file.id };
+  const open = where === "here" ? actions?.open && (() => actions.open!(target)) : brought?.open;
+  const showInFolder = where === "here" ? actions?.showInFolder && (() => actions.showInFolder!(target)) : brought?.showInFolder;
+  const canBring = where === "away" && actions?.bring && !brought;
   const Icon = ICONS[file.kind];
   const size = touchFriendly ? "md" : "sm";
   return <li ref={row} className="flex min-w-0 gap-3 px-3 py-2.5">
@@ -69,19 +86,22 @@ function FileRow({ file, deviceId, computer, request, touchFriendly }: {
       <p dir="auto" className="break-words text-sm font-medium text-ink">{file.name}</p>
       <p className="break-words text-[12px] text-ink-2">{[file.folder, computer, day(file.taken ?? file.modified), fileSize(file.size)].filter(Boolean).join(" · ")}</p>
       {preview.excerpt ? <p dir="auto" className="mt-1 line-clamp-2 break-words text-[12px] text-ink-2">{preview.excerpt}</p> : null}
+      {brought ? <p role="status" className="mt-1 text-[12px] text-ink-2">Saved in {brought.folder}</p> : null}
       {error ? <p role="alert" className="mt-1 text-[12px] text-red">{error}</p> : null}
     </div>
-    {actions && reachable ? <div className="flex shrink-0 items-start gap-1">
-      <Button type="button" variant="secondary" size={size} disabled={busy} aria-label={`Open ${file.name}`} onClick={() => void act(actions.open)}>Open</Button>
-      {actions.showInFolder ? <Button type="button" variant="quiet" size={size} disabled={busy} aria-label={`Show ${file.name} in its folder`} title="Show in folder"
-        onClick={() => void act(actions.showInFolder!)}><FolderOpen size={16} aria-hidden="true" /></Button> : null}
+    {canBring || open || showInFolder ? <div className="flex shrink-0 items-start gap-1">
+      {canBring ? <Button type="button" variant="secondary" size={size} disabled={busy} aria-label={`Save ${file.name} on this device`}
+        onClick={() => void bring()}>{busy ? arrived === undefined ? "Saving" : `${arrived}%` : error ? "Try again" : "Save"}</Button> : null}
+      {open ? <Button type="button" variant="secondary" size={size} disabled={busy} aria-label={`Open ${file.name}`} onClick={() => void act(open)}>Open</Button> : null}
+      {showInFolder ? <Button type="button" variant="quiet" size={size} disabled={busy} aria-label={`Show ${file.name} in its folder`} title="Show in folder"
+        onClick={() => void act(showInFolder)}><FolderOpen size={16} aria-hidden="true" /></Button> : null}
     </div> : null}
   </li>;
 }
 
 /** The files a search found, best first, and the computers it could not search. */
 export function FileResults({ data, touchFriendly }: { data: FilesCard; touchFriendly: boolean }) {
-  const found = data.computers.flatMap((one) => one.files.map((file) => ({ file, deviceId: one.deviceId, computer: one.computer })));
+  const found = data.order.map(([at, place]) => ({ file: data.computers[at]!.files[place]!, deviceId: data.computers[at]!.deviceId, computer: data.computers[at]!.computer }));
   const notes = [
     ...data.notSearched.map((one) => `${one.computer} was not searched: ${one.reason}.`),
     ...data.computers.filter((one) => one.stillReading)

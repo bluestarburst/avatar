@@ -9,6 +9,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
 assistant-conversation-store = { path = "../../../crates/conversation-store" }
+assistant-file-receiver = { path = "../../../crates/file-receiver" }
 assistant-result-media-store = { path = "../../../crates/result-media-store" }
 assistant-harness-fleet-store = { path = "../../../crates/harness-fleet-store" }
 assistant-local-speech = { path = "../../../crates/local-speech" }

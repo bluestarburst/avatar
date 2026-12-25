@@ -127,7 +127,9 @@ class SettingsToolTest(unittest.TestCase):
         plugin = load_plugin()
         ctl = plugin["_ctl"] = Mock(return_value={"text": 'Found 1 file.\n\n```assistant-files\n{}\n```'})
         self.assertEqual(plugin["files_find_handler"]({"request": " the lease\nfrom March "}), ctl.return_value["text"])
-        ctl.assert_called_once_with("files", "find", "the lease from March", timeout=45)
+        ctl.assert_called_once_with("files", "find", "the lease from March", timeout=60)
+        plugin["files_find_handler"]({"request": "the lease", "computer": " my\nlaptop"})
+        self.assertEqual(ctl.call_args.args, ("files", "find", "the lease", "--on", "my laptop"))
         ctl.side_effect = RuntimeError("File search is off on this computer.")
         self.assertIn("is off", json.loads(plugin["files_find_handler"]({"request": "x"}))["error"])
         ctl.reset_mock()
@@ -148,9 +150,11 @@ class SettingsToolTest(unittest.TestCase):
         self.assertEqual(sent(), {"action": "rename", "file": "a.pdf", "name": "b.pdf"})
         change({"action": "delete", "files": ["a.pdf"], "folder": "x"})
         self.assertEqual(sent(), {"action": "delete", "files": ["a.pdf"]})
+        change({"action": "send", "files": ["a.pdf"], "to": "the PC", "computer": "my laptop"})
+        self.assertEqual(sent(), {"action": "send", "files": ["a.pdf"], "to": "the PC", "computer": "my laptop"})
         ctl.reset_mock()
         for bad in (None, {}, {"action": "delete", "files": []}, {"action": "delete", "files": "a.pdf"}, {"action": "move", "files": ["a"]},
-                    {"action": "rename", "files": ["a", "b"], "name": "c"}, {"action": "erase", "files": ["a"]}):
+                    {"action": "rename", "files": ["a", "b"], "name": "c"}, {"action": "erase", "files": ["a"]}, {"action": "send", "files": ["a"]}):
             self.assertIn("error", json.loads(change(bad)))
         ctl.assert_not_called()
         ctl.side_effect = RuntimeError("The person said no, so nothing was changed.")

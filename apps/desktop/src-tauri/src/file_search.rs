@@ -1,6 +1,7 @@
 //! File search on this computer: the person's choices, the index kept up to date
 //! while the computer is idle, and the answers. The search itself is the
 //! `assistant-file-finder` crate; requests from Avatar arrive through Fabric.
+use crate::file_devices::{self as devices, Device};
 use assistant_file_finder::{report::{self, ComputerAnswer}, rules, Finder};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,8 @@ pub(crate) use tools::{ACTIONS, FIND_TOOL, TOOLS};
 const DEFAULT_IDLE_SECONDS: u64 = 60;
 const LIST_AGAIN: Duration = Duration::from_secs(15 * 60);
 const LOOK_AGAIN: Duration = Duration::from_secs(10 * 60);
+/// Another computer with a model was in use.
+const ASK_AGAIN: Duration = Duration::from_secs(60);
 /// How long the index may be held at a time, so a search never waits for it.
 const TURN: Duration = Duration::from_millis(150);
 const READ_LIMIT: Duration = Duration::from_secs(20);
@@ -135,10 +138,15 @@ fn runs(path: &Path) -> bool {
 /// Opens a result in its usual app, or shows it in its folder.
 #[tauri::command]
 pub async fn assistant_desktop_files_open(app: tauri::AppHandle, id: String, in_folder: bool) -> Result<(), String> {
-    use tauri_plugin_opener::OpenerExt;
     let path = finder(&app)?.check(&id)?.path;
-    let shown = plain(&path);
-    if in_folder || runs(&path) { app.opener().reveal_item_in_dir(shown).map_err(|_| "This folder could not be opened.".into()) }
+    show(&app, &path, in_folder)
+}
+
+/// A file that would run is only shown in its folder.
+pub(crate) fn show(app: &tauri::AppHandle, path: &Path, in_folder: bool) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let shown = plain(path);
+    if in_folder || runs(path) { app.opener().reveal_item_in_dir(shown).map_err(|_| "This folder could not be opened.".into()) }
     else { app.opener().open_path(shown, None::<&str>).map_err(|_| "This file could not be opened.".into()) }
 }
 
@@ -148,11 +156,42 @@ fn this_computer(app: &tauri::AppHandle, answer: assistant_file_finder::Answer) 
     Ok(ComputerAnswer { device_id: crate::device_identity::load_or_create(app)?, computer: crate::computer_name::load().unwrap_or_else(|| "this computer".into()), no_vision: no_vision(), answer })
 }
 
-/// Avatar's request, in the person's words. It goes through Fabric like any other tool.
-pub(crate) async fn find(app: &tauri::AppHandle, request: &str) -> Result<Value, String> {
-    let found = crate::fabric_tools::call(app, FIND_TOOL, json!({ "request": request, "limit": RESULTS }), Duration::from_secs(30)).await?;
-    let one: ComputerAnswer = serde_json::from_value(found).map_err(|_| "File search returned an unreadable answer.".to_string())?;
-    Ok(json!({ "text": report::describe(request, &[one], &[]) }))
+/// Avatar's request, in the person's words, on every computer or the one they named. Each
+/// computer searches through its own Fabric; one that cannot is named with the reason.
+pub(crate) async fn find(app: &tauri::AppHandle, request: &str, computer: Option<&str>) -> Result<Value, String> {
+    let mut computers: Vec<Device> = devices::all(app).await?.into_iter().filter(|device| !device.phone).collect();
+    let mut unknown = None;
+    if let Some(name) = computer.filter(|name| !name.trim().is_empty()) {
+        let found = devices::named(name, &computers);
+        // A name nobody has must not hide a file, so every computer is searched and the reply says so.
+        if found.is_empty() { unknown = Some(format!("No computer is called \"{}\", so all of them were asked. Say so.", report::plain_name(name))); } else { computers = found; }
+    }
+    let input = json!({ "request": request, "limit": RESULTS });
+    let answers = futures_util::future::join_all(computers.iter().map(|computer| async {
+        let found = if computer.here { crate::fabric_tools::call(app, FIND_TOOL, input.clone(), Duration::from_secs(30)).await }
+            else { let mut asked = input.clone(); asked["do"] = json!("find"); devices::ask(app, computer, asked, Duration::from_secs(32)).await };
+        let mut one: ComputerAnswer = serde_json::from_value(found?).map_err(|_| "it gave an unreadable answer".to_string())?;
+        // The roster names and addresses a computer, not its own answer.
+        if !computer.here { one.device_id = computer.device_id.clone(); one.computer = computer.name.clone(); }
+        Ok::<_, String>(one)
+    })).await;
+    let (mut found, mut missed) = (Vec::new(), Vec::new());
+    for (computer, answer) in computers.iter().zip(answers) {
+        match answer { Ok(one) => found.push(one), Err(error) => missed.push((computer, error)) }
+    }
+    if let (true, [(computer, error)]) = (found.is_empty(), missed.as_slice()) { if computer.here { return Err(error.clone()); } }
+    let missed: Vec<(String, String)> = missed.into_iter().map(|(computer, error)| (computer.name.clone(), reason(computer, &error))).collect();
+    let text = report::describe(request, &found, &missed);
+    Ok(json!({ "text": match unknown { Some(note) => format!("{note}\n{text}"), None => text } }))
+}
+
+/// Why a computer was not searched, in a few words.
+fn reason(computer: &Device, error: &str) -> String {
+    if !computer.connected { return "it is offline".into(); }
+    if error == assistant_file_finder::OFF { return "file search is off there".into(); }
+    if error == devices::SLOW { return "it did not answer in time".into(); }
+    let mut letters = error.trim_end_matches('.').chars();
+    letters.next().map(|first| first.to_lowercase().chain(letters).collect()).unwrap_or_default()
 }
 
 /// A call Fabric routed to this computer's provider.
@@ -256,12 +295,15 @@ pub fn start(app: tauri::AppHandle) {
 
 /// The model that describes pictures, looked for again now and then while there is none.
 #[derive(Default)]
-struct Looking { seer: Option<crate::file_vision::Seer>, tried: Option<Instant>, failures: u32 }
+struct Looking { seer: Option<crate::file_vision::Seer>, not_before: Option<Instant>, failures: u32 }
 
 impl Looking {
     async fn look(&mut self, app: &tauri::AppHandle, since: u64) {
         *self = tokio::select! {
-            seer = crate::file_vision::find(app) => Self { seer, tried: Some(Instant::now()), failures: 0 },
+            found = crate::file_vision::find(app) => {
+                let pause = match &found { Ok(Some(_)) => None, Ok(None) => Some(LOOK_AGAIN), Err(_) => Some(ASK_AGAIN) };
+                Self { seer: found.ok().flatten(), not_before: pause.map(|pause| Instant::now() + pause), failures: 0 }
+            }
             () = crate::avatar_activity::until_interrupted(since) => Self::default(),
         };
     }
@@ -271,10 +313,8 @@ impl Looking {
 async fn describe_one(app: &tauri::AppHandle, looking: &mut Looking, since: u64) -> Result<bool, String> {
     let (work, stop) = (app.clone(), move || !crate::avatar_activity::interrupted(since));
     let Some(picture) = finder(app)?.next_undescribed()? else { return Ok(false); };
-    if looking.seer.is_none() {
-        if looking.tried.is_some_and(|at| at.elapsed() < LOOK_AGAIN) { return Ok(false); }
-        looking.look(app, since).await;
-    }
+    if looking.not_before.is_some_and(|at| Instant::now() < at) { return Ok(false); }
+    if looking.seer.is_none() { looking.look(app, since).await; }
     let Some(seer) = looking.seer.clone() else { return Ok(false); };
     let path = picture.path.to_string_lossy().into_owned();
     let small = tauri::async_runtime::spawn_blocking(move || apart(&["picture", &path, "640"], &stop)).await.map_err(|e| e.to_string())?;
@@ -288,11 +328,12 @@ async fn describe_one(app: &tauri::AppHandle, looking: &mut Looking, since: u64)
     };
     match shown {
         Ok(shown) => { looking.failures = 0; finder(app)?.keep_description(&picture, Some(&shown))?; Ok(true) }
+        Err(crate::file_vision::Failure::InUse) => { looking.not_before = Some(Instant::now() + ASK_AGAIN); Ok(false) }
         Err(_) if looking.failures < 2 => { looking.failures += 1; Ok(false) }
-        Err(error) => {
+        Err(_) => {
             looking.look(app, since).await;
             // The model still sees, so it is this picture it cannot describe.
-            if looking.seer.is_none() { return Err(error); }
+            if looking.seer.is_none() { return Ok(false); }
             finder(app)?.keep_description(&picture, None)?;
             Ok(true)
         }
@@ -333,6 +374,10 @@ mod tests {
     #[test]
     fn a_program_is_shown_in_its_folder_instead_of_started() {
         for name in ["invoice.pdf.exe", "photo.scr", "notes.LNK", "setup.command", "report.docm"] { assert!(runs(Path::new(name)), "{name}"); }
+        let there = |connected| { let mut device = Device::default(); device.connected = connected; device };
+        assert_eq!(reason(&there(false), "x"), "it is offline");
+        assert_eq!(reason(&there(true), assistant_file_finder::OFF), "file search is off there");
+        assert_eq!(reason(&there(true), "Avatar's tools are still starting."), "avatar's tools are still starting");
         assert_eq!(plain(Path::new(r"\\?\C:\a")), r"C:\a");
         assert_eq!(plain(Path::new(r"\\?\UNC\host\a")), r"\\host\a");
         for name in ["invoice.pdf", "photo.jpg", "notes.txt", "sheet.xlsx"] { assert!(!runs(Path::new(name)), "{name}"); }

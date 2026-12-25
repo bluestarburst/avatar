@@ -14,41 +14,18 @@
 //
 // Build first, without a `.env`, as described in `avatar-settings-read-e2e.mjs`.
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
-import { copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { connectWebview } from "./lib/webview-cdp.mjs";
-import { messageText, SCRIPTED_MODEL, startScriptedModelServer } from "./lib/scripted-model-server.mjs";
+import { composer, startIsolatedAvatar, wait } from "./lib/isolated-avatar.mjs";
+import { messageText, startScriptedModelServer } from "./lib/scripted-model-server.mjs";
 
-assert.equal(process.platform, "win32", "This check drives Windows WebView2.");
-const root = fileURLToPath(new URL("../", import.meta.url));
-const runId = randomBytes(6).toString("hex");
-const identifier = `app.openrtc.avatar.researchers-${runId}`;
 const at = process.argv.indexOf("--shots");
-const shots = at > 0 ? process.argv[at + 1] : join(tmpdir(), identifier);
+const shots = at > 0 ? process.argv[at + 1] : mkdtempSync(join(tmpdir(), "avatar-files-e2e-"));
 const picturesAt = process.argv.indexOf("--pictures");
 const pictures = picturesAt > 0 ? process.argv[picturesAt + 1] : null;
 mkdirSync(shots, { recursive: true });
-const log = createWriteStream(join(shots, "app.log"));
-const pipe = `\\\\.\\pipe\\avatar-files-e2e-${runId}`;
-const binaryDir = join(root, "apps", "desktop", "src-tauri", "target", "debug");
-const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-  !/^(ASSISTANT|VITE|OPENRTC|HERMES|OPENAI|ANTHROPIC|OPENROUTER|OLLAMA|FABRIC)_/i.test(name)));
-const composer = 'textarea[aria-label="Message to Avatar"]';
 const card = '[aria-label="Files found"]';
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function freePort() {
-  const server = createServer();
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
 
 // App data and hidden folders are refused, so the test folder is directly in the home folder.
 const folder = mkdtempSync(join(homedir(), "avatar-file-test-"));
@@ -86,44 +63,11 @@ const model = await startScriptedModelServer({
   },
 });
 
-// Hermes is the installed, qualified one, read-only: this identity only points at it.
-const installed = join(process.env.APPDATA, "app.openrtc.avatar.desktop", "hermes");
-const release = JSON.parse(readFileSync(join(installed, "home", "managed-release.json"), "utf8"));
-const hermes = join(installed, "releases", release.install_id, `hermes-agent-${release.version}`, "venv", "Scripts", "hermes.exe");
-assert.ok(existsSync(hermes), "Install managed Hermes before running this check.");
-const appData = join(process.env.APPDATA, identifier);
-const localData = join(process.env.LOCALAPPDATA, identifier);
-const home = join(appData, "hermes", "home");
-const workspace = join(tmpdir(), `${identifier}-workspace`);
-for (const directory of [join(appData, "runtime-installations"), home, workspace]) mkdirSync(directory, { recursive: true });
-writeFileSync(join(appData, "runtime-installations", "hermes.json"), JSON.stringify({ version: 1, selection: { ownership: "existing", executable: hermes } }));
-writeFileSync(join(appData, "assistant-device-id"), randomUUID());
-writeFileSync(join(home, "config.yaml"), `model:\n  default: ${SCRIPTED_MODEL}\n  provider: custom\n  base_url: ${model.baseUrl}\n  context_length: 131072\n`);
-
-const executable = join(binaryDir, `temporary_researchers_host-${runId}.exe`);
-copyFileSync(join(binaryDir, "examples", "temporary_researchers_host.exe"), executable);
-writeFileSync(`${executable}.manifest`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency>
-<dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
-processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly>
-</dependency></assembly>`);
-utimesSync(executable, new Date(), new Date());
-
-let app;
-let gateway;
+let host;
 let page;
-
-function avatar(...args) {
-  const child = spawn(join(binaryDir, "avatar.exe"), args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...baseEnv, ASSISTANT_CTL_SOCKET: pipe } });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", (chunk) => (stdout += chunk));
-  child.stderr.on("data", (chunk) => (stderr += chunk));
-  return new Promise((resolve) => child.on("exit", (code) => resolve({ code, stdout, stderr })));
-}
-
-/** Calls the app the way its settings page and result card do. */
-const invoke = (command, args) => page.evaluate((name, input) => window.__TAURI_INTERNALS__.invoke(name, input), command, args);
+const avatar = (...args) => host.avatar(...args);
+const invoke = (command, args) => host.invoke(command, args);
+const settled = (...args) => host.settled(...args);
 
 async function ask(request) {
   const before = seen.length;
@@ -165,14 +109,6 @@ async function changeFiles() {
 
 async function shoot(name) { writeFileSync(join(shots, `${name}.png`), await page.screenshot()); }
 
-async function settled(what, done, limit = 120_000) {
-  for (const started = Date.now(); ; await wait(500)) {
-    const state = await invoke("assistant_desktop_files", {});
-    if (done(state)) return state;
-    assert.ok(Date.now() - started < limit, `${what} never finished: ${JSON.stringify(state.progress)}. Leave the computer alone while this runs.`);
-  }
-}
-
 /** Describes every picture, then asks for them the way an agent does. */
 async function searchPictures() {
   const started = Date.now();
@@ -196,43 +132,8 @@ async function searchPictures() {
 }
 
 async function main() {
-  const debugPort = await freePort();
-  app = spawn(executable, [], { cwd: workspace, stdio: ["ignore", "pipe", "pipe"], env: {
-    ...baseEnv, AVATAR_RESEARCHERS_TEST_RUN: runId, OPENRTC_API_KEY: `pk_test_${"0".repeat(40)}`,
-    AVATAR_RESEARCHERS_FABRIC_HTTP_PORT: String(await freePort()), AVATAR_RESEARCHERS_FABRIC_PROXY_PORT: String(await freePort()),
-    ASSISTANT_HERMES_WORKSPACE_DIR: workspace, ASSISTANT_CTL_SOCKET: pipe, ASSISTANT_FILE_SEARCH_IDLE_SECONDS: "1",
-    ...(pictures ? {} : { OLLAMA_HOST: `http://127.0.0.1:${await freePort()}` }),
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}`,
-  } });
-  for (const stream of [app.stdout, app.stderr]) stream.pipe(log, { end: false });
-  const adapter = join(home, "plugins", "assistant-native-conversation", "dashboard", "api.py");
-  for (let left = 480; !existsSync(adapter); left -= 1) { assert.ok(left > 0, "the app never installed its Hermes adapter"); await wait(500); }
-  gateway = spawn(hermes, ["--profile", "default", "gateway", "run", "--quiet"], { cwd: workspace, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
-    env: { ...baseEnv, PATH: `${binaryDir};${baseEnv.PATH ?? baseEnv.Path ?? ""}`, ASSISTANT_CTL_SOCKET: pipe, ASSISTANT_CTL_CALLER: "agent",
-      HERMES_HOME: home, ASSISTANT_HERMES_ROOT: home, HERMES_DESKTOP: "1", ASSISTANT_HERMES_NATIVE_CONVERSATION_VERSION: "1",
-      ASSISTANT_HERMES_NATIVE_HANDOFF_VERSION: "1", ASSISTANT_HERMES_NATIVE_GOALS_VERSION: "1" } });
-  for (const stream of [gateway.stdout, gateway.stderr]) stream.pipe(log, { end: false });
-  page = await connectWebview(debugPort, { onConsole: (line) => log.write(`${line}\n`), timeoutMs: 180_000 });
-  // First-run setup is covered elsewhere, so close its walkthrough as Finish does.
-  await page.waitFor("the app page", () => {
-    if (!document.querySelector("main#app")?.childElementCount) return false;
-    const key = "assistant.desktop.onboarding.v1";
-    const value = JSON.stringify({ version: 1, completed: true, completedSteps: ["install", "models", "defaults", "account", "voice", "developerApi"] });
-    if (localStorage.getItem(key) !== value) {
-      localStorage.setItem(key, value);
-      window.dispatchEvent(new StorageEvent("storage", { key, newValue: value }));
-    }
-    return true;
-  }, [], 90_000);
-  await page.waitFor("the Chat composer", (selector) => {
-    const input = document.querySelector(selector);
-    return Boolean(input && !input.disabled && input.placeholder.startsWith("Message "));
-  }, [composer], 420_000);
-  const profile = join(home, "profiles", "assistant-companion", "config.yaml");
-  for (let left = 480; !(existsSync(profile) && /assistant_settings/.test(readFileSync(profile, "utf8"))); left -= 1) {
-    assert.ok(left > 0, "the conversation profile was never set up");
-    await wait(500);
-  }
+  host = await startIsolatedAvatar({ modelUrl: model.baseUrl, logFile: join(shots, "app.log"), ollama: pictures ? "own" : undefined });
+  page = host.page;
 
   // Off by default, for the app and for an agent.
   assert.equal((await invoke("assistant_desktop_files", {})).enabled, false);
@@ -265,7 +166,7 @@ async function main() {
   }
 
   await invoke("assistant_desktop_files", { change: { enabled: false, folders: [folder] } });
-  const index = join(localData, "file-search");
+  const index = join(host.localData, "file-search");
   assert.deepEqual(readdirSync(index).filter((name) => !/settings/.test(name)), [], "turning it off deletes the index");
   assert.notEqual((await avatar("files", "find", "the lease")).code, 0);
   assert.deepEqual(Object.keys(files).map((name) => readFileSync(join(folder, name), "utf8")), Object.values(files), "no other file changed");
@@ -279,14 +180,7 @@ try {
   if (page) await shoot("failure").catch(() => undefined);
   throw error;
 } finally {
-  page?.close();
-  const recorded = ["spawn-ledger.json", "gateway.pid"].flatMap((name) => {
-    try { return [JSON.parse(readFileSync(join(home, name), "utf8"))].flat().map((entry) => entry.pid); } catch { return []; }
-  }).filter(Number.isSafeInteger);
-  for (const pid of [gateway?.pid, app?.pid, ...recorded]) if (pid) spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
-  await wait(2000);
-  // Everything here was made by this run.
-  for (const path of [appData, localData, workspace, folder, executable, `${executable}.manifest`]) rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  await host?.close();
+  rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   model.close?.();
-  log.end();
 }

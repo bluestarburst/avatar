@@ -1021,7 +1021,7 @@ To retire or rename a profile:
   written and saved by a teammate with a shell. `avatar_history_read` and `avatar_history_remove` run `avatar history
   list|remove assistant-companion` when the person asks Avatar to delete chat
   messages; the removal waits for the owner's approval card.
-- **File search on one computer.** Off until the person turns it on for a
+- **File search on a computer.** Off until the person turns it on for a
   computer and chooses its folders in Settings, This computer.
   `crates/file-finder` owns the rules, the index and the search: names, kinds,
   dates, folders and the words inside text, PDF, Office, OpenDocument and EPUB
@@ -1049,14 +1049,14 @@ To retire or rename a profile:
   see. Windows and Linux use the loaded local model or the smallest installed Ollama
   vision model; a Mac runs none and asks an enrolled host over
   `assistant.inference.v1`, marked as background work, which a host that is in use
-  declines or stops. Models that run in the cloud are never asked. Only a picture of
+  declines or stops; it is then asked again a minute later. Models that run in the cloud are never asked. Only a picture of
   at most 640 pixels is sent, and descriptions stay in the index of the computer that
   holds the picture. Without a vision model Avatar says so and searches pictures by
   name, date and folder.
   The app shows the files from the tool's own
   result (`filesCard.ts`), never from a reply. Previews load on screen only, and a
   program or script is shown in its folder instead of being started.
-- **Changing files on one computer.** `avatar_files_change` copies, moves, renames
+- **Changing files.** `avatar_files_change` copies, moves, renames
   or deletes files that search covers, through `avatar files change` and the Fabric
   tools `avatar.files.copy|move|rename|delete`. `Finder::plan` first names every
   exact file and destination. A move, a rename and a deletion then wait for the same
@@ -1067,7 +1067,33 @@ To retire or rename a profile:
   Just before its turn each file is checked again, and one that changed is left
   alone. No file is ever replaced: the system refuses the rename, and a copy gets a
   free name. Deleting uses the system trash and is refused on a drive without one.
-  The card appears on the computer that holds the files.
+- **Files on the person's other computers.** A search asks this computer and every
+  other enrolled one at once, or the one the person names, and a computer that is
+  offline, has file search off or does not answer is named as not searched
+  (`file_devices.rs`). Questions and answers use the application channel
+  `assistant_files` on Avatar's existing OpenRTC connection
+  (`packages/core/src/files`). Each question is signed with the asking device's
+  enrollment key, for one device and one use. The computer that has the files checks
+  the signature against the key it saved at enrollment, and Rust checks again before
+  every answer and every piece of a file that the device is still enrolled and file
+  search is on. It then runs the file tool through its own Fabric. Its index,
+  descriptions and file contents stay there; names, folders and dates go to the
+  device that asked, and so to the model of that conversation.
+  A file is brought by the device that wants it, when the person presses Save, with
+  the published `openrtc-file-transfer` on the channel `assistant_file_bytes`. Only a
+  transfer this device asked that computer for is accepted. Both ends work piece by
+  piece, `crates/file-receiver` keeps an unfinished file for seven days, and pressing
+  Save again goes on where it stopped. The file gets a free name only once its
+  SHA-256 is right: in Downloads on a computer, in Avatar's folder in the Files app
+  on an iPhone. Avatar has no retry timer for this. The fifth file tool,
+  `avatar.files.send`, asks another computer to bring a file in the same way. A phone
+  has no files to search and is never sent one; the person presses Save there.
+  To change files on another computer, that computer plans the change and names the
+  exact files, the person approves them where they are asking, and the plan runs once
+  there if it still names the same files. The desktop shows its own approvals and
+  also records file approvals with the running reply
+  (`ConversationHostService.shareOwnerApprovals`), so the person can answer on the
+  phone. The first answer counts.
 - **Cross-profile status.** Every Hermes profile home enables the
   `assistant-status` plugin and its `assistant_status` toolset. The
   `avatar_profiles_status` tool runs `avatar profiles status`, which composes

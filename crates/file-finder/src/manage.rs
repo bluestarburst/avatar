@@ -73,6 +73,12 @@ impl Finder {
         Ok(Plan { change, steps })
     }
 
+    /// The files a person chose by name, to send them elsewhere.
+    pub fn chosen(&self, files: &[String]) -> Result<Vec<crate::Found>, String> {
+        if files.is_empty() || files.len() > MAX_CHANGES { return Err(format!("Choose 1 to {MAX_CHANGES} files.")); }
+        files.iter().map(|file| Ok(self.check(&self.named(file)?)?.found)).collect()
+    }
+
     /// The one file with this id, this name, or this folder and name, as search shows them.
     fn named(&self, wanted: &str) -> Result<String, String> {
         let shown = crate::report::plain_name(wanted);

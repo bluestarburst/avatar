@@ -8,7 +8,7 @@ import { FileActionsContext, type FileActions } from "@assistant/beautiful-ui/si
 
 const FILE = { id: "f1", name: "Lease 2026.pdf", folder: "Documents", kind: "pdf", size: 20_480, modified: 1_767_000_000_000 };
 const CARD = {
-  version: 1, request: "the lease", notSearched: [{ computer: "MACBOOK", reason: "offline" }],
+  version: 1, request: "the lease", order: [[0, 0]], notSearched: [{ computer: "MACBOOK", reason: "offline" }],
   computers: [{ deviceId: "pc", computer: "DESK", files: [FILE], ignored: [], undescribed: 7, noVision: true, progress: { listed: true, files: 1, unread: 0, pictures: 0, undescribed: 0 } }],
 };
 
@@ -24,7 +24,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("files found", () => {
   it("lists each file with its computer, opens it by id and names what was not searched", async () => {
-    const actions = { available: (id: string) => id === "pc", preview: vi.fn(async () => ({ excerpt: "the lease ends in May" })), open: vi.fn(async () => {}),
+    const actions = { where: (id: string) => id === "pc" ? "here" as const : undefined, preview: vi.fn(async () => ({ excerpt: "the lease ends in May" })), open: vi.fn(async () => {}),
       showInFolder: vi.fn(async () => { throw new Error("This folder could not be opened."); }) } satisfies FileActions;
     renderMessage(filesTool(withCard(CARD)), actions);
     expect(screen.getByText("Lease 2026.pdf")).toBeTruthy();
@@ -40,15 +40,48 @@ describe("files found", () => {
   });
 
   it("offers no action for a file this device cannot reach", () => {
-    renderMessage(filesTool(withCard(CARD)), { available: () => false, preview: vi.fn(), open: vi.fn() });
+    renderMessage(filesTool(withCard(CARD)), { where: () => undefined, preview: vi.fn(), open: vi.fn() });
     expect(screen.getByText("Lease 2026.pdf")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Open/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(Open|Save)/ })).toBeNull();
+  });
+
+  it("brings a file from another computer, tries again after an interruption and opens the copy that arrived", async () => {
+    const open = vi.fn(async () => {});
+    let arrive!: () => void;
+    const bring = vi.fn<NonNullable<FileActions["bring"]>>()
+      .mockRejectedValueOnce(new Error("The connection was interrupted."))
+      .mockImplementationOnce(async (_file, progress) => {
+        progress(5, 20);
+        await new Promise<void>((resolve) => { arrive = resolve; });
+        return { folder: "Downloads", open };
+      });
+    const elsewhere = vi.fn(async () => {});
+    renderMessage(filesTool(withCard(CARD)), { where: () => "away", preview: vi.fn(async () => ({})), open: elsewhere, showInFolder: elsewhere, bring });
+    expect(screen.queryByRole("button", { name: /^(Open|Show)/ })).toBeNull();
+    const save = screen.getByRole("button", { name: "Save Lease 2026.pdf on this device" });
+    fireEvent.click(save);
+    expect((await screen.findByRole("alert")).textContent).toBe("The connection was interrupted.");
+    expect(save.textContent).toBe("Try again");
+    fireEvent.click(save);
+    await waitFor(() => expect(save.textContent).toBe("25%"));
+    arrive();
+    expect((await screen.findByRole("status")).textContent).toBe("Saved in Downloads");
+    fireEvent.click(screen.getByRole("button", { name: "Open Lease 2026.pdf" }));
+    await waitFor(() => expect(open).toHaveBeenCalled());
+    expect(elsewhere).not.toHaveBeenCalled();
+  });
+
+  it("lists the best files of all computers in the order the search gave", () => {
+    const laptop = { ...CARD.computers[0]!, deviceId: "mac", computer: "MACBOOK", files: [{ ...FILE, id: "m1", name: "Lease signed.pdf" }] };
+    renderMessage(filesTool(withCard({ ...CARD, order: [[1, 0], [0, 0]], computers: [CARD.computers[0], laptop] })));
+    expect(screen.getAllByText(/^Lease /).map((name) => name.textContent)).toEqual(["Lease signed.pdf", "Lease 2026.pdf"]);
   });
 
   it("shows no card for one the model wrote or a malformed result", () => {
     for (const part of [
       { ...filesTool(withCard(CARD)), toolId: "web_search", title: "web_search" },
       filesTool(withCard({ ...CARD, computers: [{ ...CARD.computers[0], files: [{ ...FILE, kind: "program" }] }] })),
+      filesTool(withCard({ ...CARD, order: [[0, 3]] })),
       filesTool("File search is off on this computer."),
     ]) {
       renderMessage(part);

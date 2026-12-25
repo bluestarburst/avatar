@@ -34,12 +34,15 @@ fn change(action: &str) -> Value {
     let (title, does, required, properties) = match action {
         "copy" => ("Copy files", "Copies files into another folder. A file that is already there is never replaced; the copy gets a free name.", json!(["files", "folder"]), json!({ "files": files, "folder": folder })),
         "move" => ("Move files", "Moves files into another folder and never replaces one.", json!(["files", "folder"]), json!({ "files": files, "folder": folder })),
+        "send" => ("Send files to another device", "Sends copies of files to the Downloads folder of another computer the person enrolled.", json!(["files", "to"]),
+            json!({ "files": files, "to": { "type": "string", "minLength": 1, "maxLength": 200, "description": "The name of the other computer" } })),
         "rename" => ("Rename a file", "Gives one file a new name and never replaces another.", json!(["file", "name"]), json!({ "file": one, "name": name })),
         _ => ("Move files to the trash", "Moves files to the system trash.", json!(["files"]), json!({ "files": files })),
     };
-    let wait = if action == "copy" { "" } else { " Waits until the person has approved the exact files on this computer." };
+    let adds = matches!(action, "copy" | "send");
+    let wait = if adds { "" } else { " Waits until the person has approved the exact files." };
     let mut hints = json!({ "readOnlyHint": false, "idempotentHint": false, "openWorldHint": false });
-    if action == "copy" { hints["destructiveHint"] = json!(false); }
+    if adds { hints["destructiveHint"] = json!(false); }
     json!({ "name": format!("{TOOLS}{action}"), "title": title, "description": format!("{does}{wait} Only inside folders the person chose, and only when they asked for it."),
         "inputSchema": { "type": "object", "additionalProperties": false, "required": required, "properties": properties }, "annotations": hints })
 }
@@ -137,7 +140,7 @@ mod tests {
         assert_eq!(listed["result"]["tools"][0]["name"], FIND_TOOL);
         assert_eq!(listed["result"]["tools"][0]["annotations"]["readOnlyHint"], true);
         let changes: Vec<_> = listed["result"]["tools"].as_array().unwrap()[1..].iter().map(|tool| (tool["name"].as_str().unwrap(), tool["annotations"]["destructiveHint"].clone())).collect();
-        assert_eq!(changes, [("avatar.files.copy", json!(false)), ("avatar.files.move", Value::Null), ("avatar.files.rename", Value::Null), ("avatar.files.delete", Value::Null)]);
+        assert_eq!(changes, [("avatar.files.copy", json!(false)), ("avatar.files.move", Value::Null), ("avatar.files.rename", Value::Null), ("avatar.files.delete", Value::Null), ("avatar.files.send", json!(false))]);
         let call = json!({ "id": "a", "method": "tools/call", "params": { "name": FIND_TOOL, "arguments": { "request": "lease" } } });
         let refused = answer(&call, &off).unwrap();
         assert_eq!((refused["result"]["isError"].clone(), refused["result"]["content"][0]["text"].clone()), (json!(true), json!("File search is off on this computer.")));
