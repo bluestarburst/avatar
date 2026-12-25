@@ -228,7 +228,8 @@ and updater registration. Official release builds require the production identit
   window, reply speed) first ranks that computer's installed curated models
   (`CURATED_MODEL_FAMILIES` order). It keeps the best one that fits and meets
   the floors, else the best that fits. Then it shrinks further. The granted
-  window comes from Hermes' `placement`, speeds from finished replies.
+  window comes from Hermes' `placement`, speeds from finished replies. The first-token time of the first
+  reply after 10 idle minutes is not counted, because it may include loading the model.
   `project_model_config` in `replica_store.rs` accepts those optional
   `dynamic` floors and local `whenShort` values on `model_config_put`.
   Switching down when memory runs out is immediate. Switching up needs the
@@ -559,7 +560,11 @@ To retire or rename a profile:
   passes the window, slots and MTP draft, and sets the memory reserve, served
   name and sampling in the run config at launch. It also asks for Strata's
   conversation cache (4 GB of RAM), which Strata otherwise turns off when RAM is
-  short at start, making several clients reread their history. Model files Avatar llama.cpp
+  short at start, making several clients reread their history. While “Keep the
+  model ready” is off, the run config has Strata unload the model after 30 minutes
+  without a request (`idle_unload_s`). Its server stays up and lists the model, and
+  the next request loads it again; changing the setting restarts Strata between
+  requests. Model files Avatar llama.cpp
   already has are hard-linked and Strata checks their hashes. When a new
   Avatar pins another Control, the next load runs the installer again for that
   model: it keeps the downloaded files, fetches the matching engine and rewrites
@@ -677,7 +682,10 @@ To retire or rename a profile:
   shared memory, so free memory stops falling near 800 MiB. After two
   samples under pressure it relaunches: fit moves experts to the CPU first,
   then the window ladder. With 2 GiB more free than the settled level for
-  3 minutes, it relaunches larger. If the server exits it restarts it, giving up after three exits
+  3 minutes, it relaunches larger. While “Keep the model ready” is off the server
+  unloads its model after 30 idle minutes (`--sleep-idle-seconds`) and loads it for the
+  next request; the governor leaves a sleeping server alone, and relaunches it when
+  the setting changes. If the server exits it restarts it, giving up after three exits
   in ten minutes. The last request is kept in `serve.json` and served again
   when the app starts. `avatar llama status|install|download|serve|stop|remove`
   and the `assistant_desktop_fast_llama` command drive it; every change needs

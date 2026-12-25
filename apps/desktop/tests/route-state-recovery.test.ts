@@ -19,6 +19,17 @@ describe("routeState recovery measurements", () => {
     });
   });
 
+  it("never judges a model by the reply that had to load it again after an idle spell", () => {
+    const hour = 60 * 60_000;
+    const cold = { tokensPerSecond: 90, durationMs: 21_000, decodeDurationMs: 1_000 };
+    recordRoute("assistant-companion", { kind: "local", deviceId: "pc", engine: "strata", model: "qwen4" }, 0);
+    observeTurn("assistant-companion", cold, hour);
+    observeTurn("assistant-companion", cold, 2 * hour);
+    expect(observedPerformance("strata", "qwen4")).toEqual({ tokensPerSecond: 90 });
+    observeTurn("assistant-companion", { tokensPerSecond: 80, durationMs: 1_300, decodeDurationMs: 1_000 }, 2 * hour + 60_000);
+    expect(observedPerformance("strata", "qwen4").firstTokenMs).toBe(300);
+  });
+
   it("records a model's GPU footprint from a lone load, then treats need as zero while loaded", () => {
     observeMemory({
       freeBytes: 18 * 1024 ** 3,
