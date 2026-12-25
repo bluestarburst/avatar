@@ -4,6 +4,7 @@ import ToolChips from "../primitives/ToolChips.js";
 import { toolStatusTone, toolStepsForParts } from "./toolPresentation.js";
 import { MESSAGE_AGENT_TOOL } from "./AgentMessageMarker.js";
 import { SETTINGS_READ_TOOL, settingsCardFromTool } from "./settingsReadCard.js";
+import { FILES_FIND_TOOL, filesFromTool, type FilesCard } from "./filesCard.js";
 import type { SettingsFormData } from "./parseSettingsForm.js";
 
 // The grouping rules are adapted from pingdotgg/t3code (MIT, Copyright (c)
@@ -16,7 +17,8 @@ export type TimelineSegment =
   | { kind: "part"; key: string; part: Exclude<ConversationPart, ConversationToolPart> }
   | { kind: "tools"; key: string; tools: ConversationToolPart[] }
   | { kind: "agents"; key: string; tools: ConversationToolPart[] }
-  | { kind: "settings"; key: string; tool: ConversationToolPart; data: SettingsFormData };
+  | { kind: "settings"; key: string; tool: ConversationToolPart; data: SettingsFormData }
+  | { kind: "files"; key: string; data: FilesCard };
 
 /** Takes parts already in transcript order and never reorders them. */
 export function timelineSegments(parts: readonly ConversationPart[]): TimelineSegment[] {
@@ -30,6 +32,11 @@ export function timelineSegments(parts: readonly ConversationPart[]): TimelineSe
     const card = part.toolId === SETTINGS_READ_TOOL ? settingsCardFromTool(part) : undefined;
     if (card) {
       segments.push({ kind: "settings", key: `settings-${part.toolCallId}`, tool: part, data: card });
+      continue;
+    }
+    const files = part.toolId === FILES_FIND_TOOL ? filesFromTool(part) : undefined;
+    if (files) {
+      segments.push({ kind: "files", key: `files-${part.toolCallId}`, data: files });
       continue;
     }
     // Messages to other agents read as one line of their own, never as tool output.

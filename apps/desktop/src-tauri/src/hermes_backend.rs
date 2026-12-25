@@ -6376,14 +6376,18 @@ fn ensure_fabric_daemon(
         (Some(_), Some(handler)) => Some(prepare_presentation_provider(paths, handler)?),
         _ => None,
     };
-    if let Some(provider) = &presentation {
-        // Preserve an explicit operator-configured provider while adding the
-        // native one. Fabric still owns discovery/leases/policy for both.
+    // Fabric still owns discovery, leases and policy for every provider. Naming
+    // one here hides an operator's own, so that one is passed along.
+    let files = paths.fabric_database.parent().ok_or_else(|| "Fabric has no data directory.".to_string())
+        .and_then(crate::file_search::provider_config)
+        .map_err(|error| eprintln!("[assistant-fabric] {error}")).ok();
+    let providers: Vec<PathBuf> = files.into_iter().chain(presentation.as_ref().map(|provider| provider.config_path())).collect();
+    if !providers.is_empty() {
         if let Some(existing) = env::var_os("FABRIC_UPSTREAM_CONFIG").filter(|value| !value.is_empty()) {
             command.arg("--upstream-config").arg(existing);
         }
-        command.arg("--upstream-config").arg(provider.config_path());
     }
+    for provider in providers { command.arg("--upstream-config").arg(provider); }
     let mut child = command
         .env("FABRIC_SIGNING_KEY_REF", product_identity().fabric_signing_key_ref.as_str())
         .env("FABRIC_DAEMON_TOKEN_SERVICE", product_identity().fabric_token_service.as_str())

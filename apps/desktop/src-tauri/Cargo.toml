@@ -25,6 +25,7 @@ subtle = "=2.6.1"
 assistant-developer-api = { path = "../../../crates/developer-api" }
 assistant-conversation-store = { path = "../../../crates/conversation-store" }
 assistant-result-media-store = { path = "../../../crates/result-media-store" }
+assistant-file-finder = { path = "../../../crates/file-finder" }
 assistant-harness-fleet-store = { path = "../../../crates/harness-fleet-store" }
 assistant-local-speech = { path = "../../../crates/local-speech" }
 assistant-native-transport-trust = { path = "../../../crates/native-transport-trust" }

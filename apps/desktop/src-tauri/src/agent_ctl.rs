@@ -9,7 +9,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 /// Hermes sets this in every process it launches, so `avatar` run by an
 /// agent identifies itself. The owner's own terminal does not carry it.
-pub(crate) use protocol::{CALLER_AGENT, CALLER_ENV};
+pub(crate) use protocol::{endpoint, CALLER_AGENT, CALLER_ENV};
 
 const COMMAND_DISPLAY_LIMIT: usize = 600;
 
@@ -347,6 +347,7 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
                 "profiles list",
                 "profiles put",
                 "profiles remove",
+                "files find <request>",
                 "history list <conversation> [--limit N]",
                 "history remove <conversation> <message-id>...",
                 "model-configs list",
@@ -400,6 +401,8 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
         ControlRequest::ConfigRead { hosts_only } => {
             crate::self_config::config_read(&app, hosts_only).await
         }
+        ControlRequest::FilesFind { request } => crate::file_search::find(&app, &request).await,
+        ControlRequest::FilesProvide { tool, input } => crate::file_search::provide(&app, &tool, input).await,
         ControlRequest::ModelConfigsList => crate::self_config::model_configs_list(&app).await,
         ControlRequest::SkillsStatus => crate::hermes_backend::skills_status(&app),
         ControlRequest::SkillsReset { name } => crate::hermes_backend::skills_reset(&app, name.as_deref()),
@@ -871,6 +874,7 @@ mod tests {
         r#"{"command":"skills_status"}"#,
         r#"{"command":"ui_actions"}"#,
         r#"{"command":"history_list","conversation_id":"assistant-companion","limit":20}"#,
+        r#"{"command":"files_find","request":"my lease"}"#,
     ];
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]

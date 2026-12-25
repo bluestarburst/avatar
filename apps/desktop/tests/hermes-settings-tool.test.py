@@ -86,7 +86,8 @@ class SettingsToolTest(unittest.TestCase):
         ctx = FakeContext()
         plugin['register'](ctx)
         self.assertEqual([t['name'] for t in ctx.tools], [companion.SETTINGS_TOOL, companion.SETTINGS_MOTION_TOOL, companion.SETTINGS_MIND_TOOL,
-                                                        companion.SETTINGS_HISTORY_READ_TOOL, companion.SETTINGS_HISTORY_REMOVE_TOOL])
+                                                        companion.SETTINGS_HISTORY_READ_TOOL, companion.SETTINGS_HISTORY_REMOVE_TOOL,
+                                                        companion.SETTINGS_FILES_FIND_TOOL])
         self.assertEqual(set(ctx.hooks), set(companion.SETTINGS_PLUGIN_MANIFEST['provides_hooks']))
         self.assertEqual(companion.SETTINGS_PLUGIN_MANIFEST['provides_tools'], [t['name'] for t in ctx.tools])
         motion = ctx.tools[1]
@@ -121,6 +122,18 @@ class SettingsToolTest(unittest.TestCase):
         ctl.assert_not_called()
         ctl.side_effect = RuntimeError("The owner declined.")
         self.assertIn("not deleted", json.loads(plugin["history_remove_handler"]({"messageIds": ["m1"]}))["next"])
+
+    def test_files_are_found_with_the_words_of_the_person(self):
+        plugin = load_plugin()
+        ctl = plugin["_ctl"] = Mock(return_value={"text": 'Found 1 file.\n\n```assistant-files\n{}\n```'})
+        self.assertEqual(plugin["files_find_handler"]({"request": " the lease\nfrom March "}), ctl.return_value["text"])
+        ctl.assert_called_once_with("files", "find", "the lease from March", timeout=45)
+        ctl.side_effect = RuntimeError("File search is off on this computer.")
+        self.assertIn("is off", json.loads(plugin["files_find_handler"]({"request": "x"}))["error"])
+        ctl.reset_mock()
+        for bad in (None, {}, {"request": " "}, {"request": 4}):
+            self.assertIn("error", json.loads(plugin["files_find_handler"](bad)))
+        ctl.assert_not_called()
 
     def test_reflection_is_optional_and_only_confirmed_memory_writes_are_acknowledged(self):
         plugin = load_plugin()

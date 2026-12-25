@@ -123,7 +123,7 @@ pub async fn decide(
     Ok(())
 }
 
-fn owner_token(app: &tauri::AppHandle) -> Result<String, String> {
+pub(crate) fn owner_token(app: &tauri::AppHandle) -> Result<String, String> {
     if let Some(refreshed) = REFRESHED_OWNER_TOKEN.get() {
         return refreshed.clone();
     }
@@ -234,7 +234,7 @@ fn cached_credential(
     cache.get_or_init(load).clone()
 }
 
-async fn require_daemon() -> Result<(), String> {
+pub(crate) async fn require_daemon() -> Result<(), String> {
     // The daemon starts lazily with Hermes. Checking its loopback listener
     // before reading the token avoids a pointless file read.
     match tokio::time::timeout(
