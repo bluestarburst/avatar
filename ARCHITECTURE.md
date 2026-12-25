@@ -985,15 +985,17 @@ To retire or rename a profile:
   Launch at login starts the desktop with its main window hidden.
 - **Free time.** Each free period is one Hermes cron run of the `curiosity`
   profile and one activity: explore, research, learn, play, make, test or rest.
-  Avatar offers three kinds (`avatar_free_time.rs`), weighed by mood, hour,
-  interests and what she did lately; a kind that fills three of the last nine
-  is left out. She picks one with `avatar_free_time_choose` and ends with
+  Avatar offers three kinds (`avatar_free_time.rs`), weighed by mood, hour and
+  what she did lately, with her interests listed beside them. A kind that fills
+  three of the last nine activities is left out, and a notebook entry that does
+  rests too. She picks one with `avatar_free_time_choose` and ends with
   `avatar_free_time_finish`. A notebook in the mind file holds at most five open
   things, each with its next step. An interrupted activity stays open there and
   comes back first.
   The profile has the `web` and `file` toolsets and Avatar's own two. Its
   `pre_tool_call` hook allows only the chosen kind's tools, 12 web calls, and
-  plain text or SVG files in `workspace/free-time` of that profile; everything
+  plain text or SVG files in `workspace/free-time` of that profile. Every kind
+  may read that folder; explore and research may not write to it. Everything
   else is blocked, not asked about. SVG with scripts, links or outside images
   is refused, and web calls that hold the person's name, contact details or a
   local path are not sent.

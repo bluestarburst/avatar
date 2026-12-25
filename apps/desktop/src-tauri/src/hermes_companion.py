@@ -2554,7 +2554,8 @@ PLACE = re.compile(r'[a-z]:[\\/]+users[\\/]|(?<![\w.])/(?:users|home)/', re.I)
 # What each kind of activity may use. Nothing else runs, whatever the toolsets hold.
 WEB = ('web_search', 'web_extract')
 FILES = ('read_file', 'write_file', 'patch')
-MAY = {'explore': WEB, 'research': WEB, 'learn': WEB + FILES, 'play': FILES, 'make': WEB + FILES, 'test': WEB + FILES}
+# Every kind may look at what she wrote before; only some may write.
+MAY = {'explore': WEB + FILES[:1], 'research': WEB + FILES[:1], 'learn': WEB + FILES, 'play': FILES, 'make': WEB + FILES, 'test': WEB + FILES}
 ALWAYS = ('skill_view', 'skills_list', 'tool_search', 'tool_describe', 'avatar_profiles_status')
 CHOOSE_TOOL, FINISH_TOOL = 'avatar_free_time_choose', 'avatar_free_time_finish'
 # Plain text and drawings: nothing the computer would run when the person opens it.
@@ -2767,7 +2768,7 @@ def choose_handler(args=None, session_id='', **kwargs):
         _show(run, 'again')
     if rests:
         _answer('activity', 'release', 'curiosity', str(args.get('runId')))
-    elif 'write_file' in MAY.get(str(args.get('kind')), ()):
+    else:
         _room().mkdir(parents=True, exist_ok=True)
         picked['yourFolder'] = sorted(str(f.relative_to(_room())).replace('\\', '/') for f in _room().rglob('*') if f.is_file())[:40]
         return json.dumps(picked, ensure_ascii=False)

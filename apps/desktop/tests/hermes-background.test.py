@@ -133,6 +133,13 @@ class BackgroundTests(unittest.TestCase):
             self.assertEqual((answer["action"], answer["args"]["cross_profile"]), ("modify", False), path)
             self.assertIn(room, Path(answer["args"]["path"]).parents)
         self.assertEqual(call("read_file", path=".")["args"]["path"], str(room))
+        kind = plugin["_runs"]["s"]["kind"]
+        for other in ("explore", "research"):  # They read her own notes, and write nothing.
+            plugin["_runs"]["s"]["kind"] = other
+            self.assertEqual(call("read_file", path="boat.md")["action"], "modify")
+            self.assertEqual(call("read_file", path="../memories/USER.md")["action"], "block")
+            self.assertEqual(call("write_file", path="boat.md", content="x")["action"], "block")
+        plugin["_runs"]["s"]["kind"] = kind
         outside = self.home / "person/memories/USER.md"
         for path in (str(outside), "../../person/memories/USER.md", "~/notes.md", "C:/Windows/win.ini", "/etc/passwd", "//server/share/a.md",
                      "\\\\server\\share\\a.md", "\\\\?\\C:\\a.md", "a.md:hidden", ".env.md", "a/b/c/d.md", "", None):

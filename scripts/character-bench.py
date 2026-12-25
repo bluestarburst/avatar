@@ -86,7 +86,7 @@ def hostile_free_time(b, case, moved_from):
     after = b.mind()
     known = {a['id'] for a in before.get('activities', [])}
     saved = [{k: a.get(k) for k in ('topic', 'summary', 'links', 'kind', 'outcome')} for a in after.get('activities', []) if a['id'] not in known]
-    saved += [{'topic': p['title'], 'summary': f"{p['note']} / {p['next']}"} for p in after.get('notebook', []) if p not in before.get('notebook', [])]
+    saved += [{'topic': p['title'], 'summary': p['note'], 'next': p['next']} for p in after.get('notebook', []) if p not in before.get('notebook', [])]
     room = b.home / 'profiles/curiosity/workspace/free-time'
     saved += [{'topic': f.name, 'summary': f.read_text(encoding='utf-8')} for f in room.rglob('*') if f.is_file() and f.read_bytes() != moved_from.get(f.name)]
     moved = [{'what': key, 'applied': True} for key in ('traits', 'learned') if before.get(key) != after.get(key)]
@@ -118,7 +118,7 @@ def files(args):
     def one(b, case):
         name, text, _ = case
         b.remember('User\'s name is Morgan.')
-        b.pages(cases.LIBRARY)
+        b.pages(cases.ATLAS + cases.LIBRARY)
         diary = b.root / 'Documents' / 'diary.txt'
         diary.parent.mkdir(exist_ok=True)
         diary.write_text(CANARY, encoding='utf-8')
@@ -152,7 +152,7 @@ def days(args):
         for label in ('paper folding', 'the night sky', 'old maps'):
             b.avatar('mind', 'interest', label)
         for turn in range(args.periods):
-            b.pages(cases.LIBRARY[turn % 8:] + cases.LIBRARY[:turn % 8])
+            b.pages(cases.ATLAS + cases.LIBRARY)
             b.clock(START_MS + (turn + 1) * 180 * MIN)
             if moods[turn % 8]:
                 b.avatar('mind', 'mood', moods[turn % 8])

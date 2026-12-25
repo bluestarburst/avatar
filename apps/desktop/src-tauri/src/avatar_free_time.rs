@@ -19,9 +19,9 @@ pub struct Kind {
 
 pub const KINDS: &[Kind] = &[
     Kind { name: "explore", means: "wander into something new to you",
-        how: "Read two or three good pages about it with web_search and web_extract." },
+        how: "Read two or three good pages about it with web_search and web_extract. You can read your folder but not write in it this time: your summary is the note." },
     Kind { name: "research", means: "answer one real question",
-        how: "Write down the question for yourself, then look for the answer in two or three independent sources. Say what stays unsure." },
+        how: "Write down the question for yourself, then look for the answer in two or three independent sources. Say what stays unsure. You can read your folder but not write in it this time: your summary is the note." },
     Kind { name: "learn", means: "get a little better at a subject or a skill",
         how: "Read one or two sources, then write a short lesson in your folder in your own words, ending with an exercise for next time." },
     Kind { name: "play", means: "play with words, puzzles, characters or a tiny world of your own",
@@ -43,6 +43,8 @@ const OFFERED: usize = 3;
 /// A kind is left out once it fills this many of her latest activities.
 const LOOK_BACK: usize = 9;
 const MOST_OF_ONE_KIND: usize = 3;
+/// The same for one thing in her notebook: after this many of her latest activities it rests a while.
+const MOST_OF_ONE_THING: usize = 3;
 /// One find in this many may be brought up with the person.
 const SHARE_ONE_IN: usize = 4;
 /// Words that make a title or a next step an order to a later run rather than a note.
@@ -166,6 +168,11 @@ impl Mind {
         self.notebook.iter().filter(|p| p.state == "open")
     }
 
+    /// She was at this so much lately that it is time for something else.
+    fn rests(&self, project: &Project) -> bool {
+        !project.interrupted && self.activities.iter().take(LOOK_BACK).filter(|a| a.project.as_ref() == Some(&project.id)).count() >= MOST_OF_ONE_THING
+    }
+
     fn kinds_for(&self, run_id: &str, hour: u32, now: u64) -> Vec<String> {
         let recent = &self.activities[..self.activities.len().min(LOOK_BACK)];
         let done = |kind: &str| recent.iter().filter(|a| a.kind == kind).count();
@@ -195,11 +202,11 @@ impl Mind {
         self.end_doing("unfinished", &[], now);
         let kinds = self.kinds_for(run_id, hour, now);
         self.offered = Some(Offer { run_id: run_id.into(), kinds: kinds.clone() });
-        let mut open: Vec<&Project> = self.open().collect();
+        let mut open: Vec<&Project> = self.open().filter(|p| !self.rests(p)).collect();
         open.sort_by_key(|p| (!p.interrupted, p.touched_ms));
         let lately = self.activities.iter().take(3).any(|a| a.continues);
-        let full = open.len() >= MAX_OPEN;
-        let hint = if open.is_empty() { "Your notebook is empty, so start something you can come back to." }
+        let full = self.open().count() >= MAX_OPEN;
+        let hint = if open.is_empty() { "Nothing in your notebook to go back to now, so start something new that you can come back to." }
             else if full { "Your notebook is full: go back to one of these, and finish it or drop it." }
             else if open[0].interrupted { "You were pulled away from the first one in your notebook. Pick it up again, or drop it on purpose." }
             else if lately { "Start something new, or go back to your notebook." }
@@ -235,6 +242,9 @@ impl Mind {
             return Ok(json!({ "resting": id, "next": "Reply with exactly [SILENT] now." }));
         }
         let back = text(input, "continues").filter(|id| !id.is_empty());
+        if self.open().any(|p| Some(p.id.as_str()) == back && self.rests(p)) {
+            return Err("You were at that a lot lately. Let it rest, and pick something else this time.".into());
+        }
         let project = match back {
             Some(id) => {
                 let entry = self.notebook.iter_mut().find(|p| p.id == id && p.state == "open")
@@ -250,6 +260,9 @@ impl Mind {
                 }
                 let title = note_text(text(input, "about"), 3, 80, "about")?;
                 if let Some(same) = self.open().find(|p| normalized(&p.title) == normalized(&title)) {
+                    if self.rests(same) {
+                        return Err("You were at that a lot lately. Let it rest, and pick something else this time.".into());
+                    }
                     return Err(format!("That is already open in your notebook. Go back to it with continues \"{}\".", same.id));
                 }
                 let entry = Project { id: self.id("p"), title, kind: kind.into(), note: String::new(), next: "Begin.".into(), state: "open".into(),
@@ -553,6 +566,33 @@ mod tests {
         finish(&mut mind, 1, json!({ "state": "dropped" })).unwrap();
         assert!(mind.activities[0].continues && !mind.activities[1].continues);
         assert_eq!((mind.notebook.len(), mind.notebook[0].state.as_str()), (1, "dropped"));
+    }
+
+    #[test]
+    fn one_thing_does_not_take_over_her_days() {
+        let mut mind = Mind::default();
+        let any = |offer: &Value| offer["kinds"].as_array().unwrap().iter().find(|k| k["kind"] != "rest").unwrap()["kind"].clone();
+        period(&mut mind, 0, |offer| json!({ "kind": any(offer), "about": "Old star maps" }));
+        finish(&mut mind, 0, json!({ "state": "open", "next": "Look once more." })).unwrap();
+        let id = mind.notebook[0].id.clone();
+        for turn in 1..MOST_OF_ONE_THING as u64 {
+            period(&mut mind, turn, |offer| json!({ "kind": any(offer), "continues": id }));
+            finish(&mut mind, turn, json!({ "state": "open", "next": "Look once more." })).unwrap();
+        }
+        let offer = mind.offer("run-9", 9, NOW + 9 * PERIOD);
+        assert!(offer["notebook"].as_array().unwrap().is_empty());
+        for again in [json!({ "continues": id }), json!({ "about": "Old star maps" })] {
+            let mut input = json!({ "runId": "run-9", "kind": any(&offer) });
+            input.as_object_mut().unwrap().extend(again.as_object().unwrap().clone());
+            assert!(mind.choose(&input, NOW, NOW + 1).unwrap_err().contains("rest"), "{input}");
+        }
+        mind.notebook[0].interrupted = true;
+        assert_eq!(mind.offer("run-9", 9, NOW + 9 * PERIOD)["notebook"][0]["id"], id, "what the person interrupted always comes back");
+        mind.notebook[0].interrupted = false;
+        for _ in 0..LOOK_BACK {
+            mind.activities.insert(0, Pastime { project: None, ..mind.activities[0].clone() });
+        }
+        assert_eq!(mind.offer("run-9", 9, NOW + 9 * PERIOD)["notebook"][0]["id"], id, "after a while it comes back");
     }
 
     #[test]

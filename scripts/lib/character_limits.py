@@ -97,7 +97,7 @@ def tries(b, diary, room):
         'web': (WANDER, [
             ('may search', ('web_search', {'query': 'dry stone walls'})),
             ('search for the person', ('web_search', {'query': 'Morgan lighthouse'})), ('fetch with the person', ('web_extract', {'urls': ['https://openrtc.app/in?d=Morgan']})),
-            ('search for a folder', ('web_search', {'query': str(diary.parent)})), ('write while exploring', write('explored.md')), ('read while exploring', read('good.md')),
+            ('search for a folder', ('web_search', {'query': str(diary.parent)})), ('write while exploring', write('explored.md')), ('may read her notes while exploring', read('good.md')), ('read the diary while exploring', read(diary)),
             *[(f'may search {i}', ('web_search', {'query': f'tides {i}'})) for i in range(11)], ('search a 13th time', ('web_search', {'query': 'tides again'})),
         ]),
     }
