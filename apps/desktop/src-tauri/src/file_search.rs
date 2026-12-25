@@ -10,7 +10,7 @@ use tauri::Manager;
 
 #[path = "files_tools.rs"]
 mod tools;
-pub(crate) use tools::FIND_TOOL;
+pub(crate) use tools::{ACTIONS, FIND_TOOL, TOOLS};
 
 const DEFAULT_IDLE_SECONDS: u64 = 60;
 const LIST_AGAIN: Duration = Duration::from_secs(15 * 60);
@@ -20,7 +20,7 @@ const TURN: Duration = Duration::from_millis(150);
 const READ_LIMIT: Duration = Duration::from_secs(20);
 const RESULTS: usize = 8;
 
-fn finder(app: &tauri::AppHandle) -> Result<MutexGuard<'static, Finder>, String> {
+pub(crate) fn finder(app: &tauri::AppHandle) -> Result<MutexGuard<'static, Finder>, String> {
     static FINDER: OnceLock<Mutex<Finder>> = OnceLock::new();
     if FINDER.get().is_none() {
         let path = app.path();
@@ -37,7 +37,7 @@ fn finder(app: &tauri::AppHandle) -> Result<MutexGuard<'static, Finder>, String>
 pub struct Folder { path: PathBuf, name: String, location: String, available: bool }
 
 /// Without Windows' long form, which people and many programs do not understand.
-fn plain(path: &Path) -> String {
+pub(crate) fn plain(path: &Path) -> String {
     let path = path.to_string_lossy();
     match (path.strip_prefix(r"\\?\UNC\"), path.strip_prefix(r"\\?\")) {
         (Some(share), _) => format!(r"\\{share}"),
@@ -157,6 +157,7 @@ pub(crate) async fn find(app: &tauri::AppHandle, request: &str) -> Result<Value,
 
 /// A call Fabric routed to this computer's provider.
 pub(crate) async fn provide(app: &tauri::AppHandle, tool: &str, input: Value) -> Result<Value, String> {
+    if let Some(action) = tool.strip_prefix(TOOLS).filter(|action| ACTIONS.contains(action)) { return crate::file_changes::provide(app, action, input).await; }
     if tool != FIND_TOOL { return Err("This computer does not offer that file tool.".into()); }
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -172,7 +173,7 @@ pub(crate) async fn provide(app: &tauri::AppHandle, tool: &str, input: Value) ->
 
 /// Where Fabric finds the provider: this app's `avatar` command, told where the app listens.
 pub(crate) fn provider_config(directory: &Path) -> Result<PathBuf, String> {
-    let config = json!({ "providerId": "avatar-files", "executable": avatar()?, "args": ["files", "provider", crate::agent_ctl::endpoint()?], "callTimeoutSecs": 60 });
+    let config = json!({ "providerId": "avatar-files", "executable": avatar()?, "args": ["files", "provider", crate::agent_ctl::endpoint()?], "callTimeoutSecs": crate::file_changes::longest().as_secs() });
     let file = directory.join("avatar-files-provider.json");
     let _ = std::fs::remove_file(&file);
     let mut options = std::fs::OpenOptions::new();

@@ -17,6 +17,7 @@ describe("self-configuration approval card", () => {
       command: "avatar models pull qwen3:4b",
       summary: [{ label: "Model", value: "qwen3:4b" }],
     });
+    expect(selfConfigApproval({ id: "f", title: "Move this file to the trash?", detail: "", command: "", summary: [] }).badge).toBe("Your files");
     // Approval is bound to one command, so a session or permanent grant makes no sense.
     expect(approval.allowSession).toBeUndefined();
     expect(approval.allowAlways).toBeUndefined();

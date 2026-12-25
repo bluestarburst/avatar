@@ -1056,6 +1056,18 @@ To retire or rename a profile:
   The app shows the files from the tool's own
   result (`filesCard.ts`), never from a reply. Previews load on screen only, and a
   program or script is shown in its folder instead of being started.
+- **Changing files on one computer.** `avatar_files_change` copies, moves, renames
+  or deletes files that search covers, through `avatar files change` and the Fabric
+  tools `avatar.files.copy|move|rename|delete`. `Finder::plan` first names every
+  exact file and destination. A move, a rename and a deletion then wait for the same
+  approval card as other changes by an agent (`self_config_approval.rs`), which lists
+  the full paths; the answer counts for that plan only. `file_changes.rs` asks where
+  Fabric's call arrives, so a call from any other agent waits too. Those three tools
+  give Fabric no destructive hint, because its own approval could not name the files.
+  Just before its turn each file is checked again, and one that changed is left
+  alone. No file is ever replaced: the system refuses the rename, and a copy gets a
+  free name. Deleting uses the system trash and is refused on a drive without one.
+  The card appears on the computer that holds the files.
 - **Cross-profile status.** Every Hermes profile home enables the
   `assistant-status` plugin and its `assistant_status` toolset. The
   `avatar_profiles_status` tool runs `avatar profiles status`, which composes
@@ -1252,7 +1264,7 @@ To retire or rename a profile:
 | --- | --- | --- |
 | Hermes (on each computer) | Agent loop, profiles, sessions, memory, skills, cron, wake word, voice, computer use, built-in tools, model providers | Integrates through its public edges; does not rebuild any of these. Each Hermes gateway stays on the computer that owns it. |
 | OpenRTC | Transport between devices, device discovery, authenticated carriage, connection lifecycle, retry and reconnection, including coordination-gateway grant minting and WebSocket handshake classification (HTTP 429 admission waits, non-retryable 402) | Names the target device and sends conversation and management commands over OpenRTC. Calls `devices.start` once per mesh host generation and remeshes only on an explicit user Retry. Same-principal auth refresh updates assertions in place and must not tear down the mesh owner. Adds no retry timers, connection state or route selection. Rate-limit Retry UI presents OpenRTC's wait; it does not schedule remesh. |
-| Fabric | Extra and remote MCP tools, routing, leases, policy, audit | Connects Hermes to Fabric and offers this computer's file search as a Fabric provider. Fabric uses its own `fabric.capability.v1` channel, and Assistant does not advertise Fabric tools in presence. |
+| Fabric | Extra and remote MCP tools, routing, leases, policy, audit | Connects Hermes to Fabric and offers this computer's file tools as a Fabric provider. Fabric uses its own `fabric.capability.v1` channel, and Assistant does not advertise Fabric tools in presence. |
 | Assistant | Same-account device enrollment, the `assistant.conversation.v1` protocol with ACKs and idempotency, replicated history, approval UX, transcript projection, UI, and its own llama.cpp engine (Avatar llama.cpp) | This is the product layer. Avatar llama.cpp reaches Hermes only as a custom endpoint. |
 
 The desktop host's streaming cadence is traceable with `ASSISTANT_DISPATCH_TRACE=1`: `stream.publish` (host sends a `stream_delta` to subscribed devices), `stream.receive` (a peer's delta arrives) and `stream.render` (the delta is applied to the conversation store the UI renders from), each as one `[assistant-dispatch]` stderr line with `conv`, `seq`, `chars` and wall-clock `at` in ms, written through `assistant_desktop_dispatch_trace`. Unset, the WebView stops calling native after the first reply. Each device has its own ordered queue of `stream_delta`s, and a turn never waits for one, nor for commit announcements: a device that is asleep only loses its own live pieces, and replication brings it the saved reply.

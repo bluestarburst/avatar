@@ -1,5 +1,6 @@
 //! Finds files on this computer inside folders the person chose. The index, the
 //! descriptions and the files stay here; nothing in this crate uses a network.
+pub mod manage;
 mod read;
 pub mod report;
 pub mod request;

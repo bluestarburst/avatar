@@ -20,6 +20,7 @@ pub use native_product_identity::NativeProductIdentity;
 mod fabric_admin;
 mod fabric_tools;
 mod file_search;
+mod file_changes;
 mod file_vision;
 mod hermes_backend;
 mod call_speech_stream;

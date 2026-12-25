@@ -348,6 +348,7 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
                 "profiles put",
                 "profiles remove",
                 "files find <request>",
+                "files change <json|->",
                 "history list <conversation> [--limit N]",
                 "history remove <conversation> <message-id>...",
                 "model-configs list",
@@ -402,6 +403,8 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
             crate::self_config::config_read(&app, hosts_only).await
         }
         ControlRequest::FilesFind { request } => crate::file_search::find(&app, &request).await,
+        // Asks for approval itself, once it knows every exact file.
+        ControlRequest::FilesChange { change } => crate::file_changes::change(&app, change).await,
         ControlRequest::FilesProvide { tool, input } => crate::file_search::provide(&app, &tool, input).await,
         ControlRequest::ModelConfigsList => crate::self_config::model_configs_list(&app).await,
         ControlRequest::SkillsStatus => crate::hermes_backend::skills_status(&app),
