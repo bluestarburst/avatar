@@ -4,7 +4,7 @@ import { callVoiceModel, createMobileVoiceCall } from "./mobileVoiceCall.js";
 import { createCallAudio } from "./callAudio.js";
 import { ResponseSpeech, type SpeechSentence } from "@assistant/core/browser";
 import { CallSpeechQueue } from "@assistant/core/conversation";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode, type UIEvent } from "react";
 import { ChevronDown, ChevronLeft, Search, Settings2, ShieldCheck, X } from "lucide-react";
 import IceCreamHarness from "@assistant/beautiful-ui/site/IceCreamHarness";
 import type { ToolResultImageLoader } from "@assistant/beautiful-ui/primitives/useToolResultImages";
@@ -84,17 +84,20 @@ import type {
   MemoryRecordSummary,
   ApprovalChoice,
 } from "@assistant/core/conversation";
-import { DEFAULT_AGENT_ID, mainThreadId, transcriptMessages, withLiveReplies } from "@assistant/core/conversation";
+import { DEFAULT_AGENT_ID, mainThreadId, transcriptMessages, withLiveReplies, type ReplicatedTranscript } from "@assistant/core/conversation";
 import type { AssistantOpenRtcSession } from "@assistant/core/auth";
 import { hostedAccountPlatform, setAccountDeviceProfile } from "@assistant/core/auth";
 import { visibleConversationMessages, type MessageSpeechVoiceStatus } from "@assistant/core/conversation";
 import { emitE2eEvent, isE2eEnabled } from "./e2e.js";
 import { MobileFileActions } from "./fileActions.js";
+import { ConnectionProgress, connectionProgress, useSteadyProgress } from "./connectionProgress.js";
+import { ARRIVED_AFTER_MS, glideFrom, MESSAGE_ENTER_CLASS, useMessageEntrances, visibleMessageIds } from "./messageMotion.js";
 import { createMobileBrowserMeshChatFromEnv, type MobileBrowserMeshChat } from "./browserMeshChat.js";
 import { deviceDebugErrorCode, emitDeviceDebugEvent } from "./deviceDebug.js";
 import { initialMobileUiState, projectMobileUiFromMesh, type MobileUiState } from "./uiState.js";
 import { checkPocketResources, clientVoiceReference, preparePlaybackOutput, saveClientVoiceReference } from "./clientTts.js";
 import { MobileLocalSpeechEngine } from "./localSpeechEngine.js";
+import { WARM_HISTORY_MAX_TURNS } from "./warmHistory.js";
 import { readCachedTranscript, writeCachedTranscript } from "./transcriptCache.js";
 import { useMobileKeyboardViewport } from "./useMobileKeyboardViewport.js";
 import type { HarnessDescriptor } from "@assistant/core/harness-fleet";
@@ -468,6 +471,7 @@ export function MobileApp({
     ? workspace?.drafts[activeConversationId] ?? ""
     : unsentDraft;
   const syncState = conversationSyncState(meshView.workspaceStatus, activeOutbox);
+  const progress = useSteadyProgress(connectionProgress(meshView));
   const workspaceNotice = conversationWorkspaceNotice(
     workspace,
     meshView.workspaceStatus,
@@ -973,7 +977,9 @@ export function MobileApp({
       data-controller-ready={controllerSnapshot.chatReady ? "true" : "false"}
       data-controller-enrollment={controllerSnapshot.enrollmentStatus}
     >
-      <ConversationHeader className="mobile-beautiful-header" title={activeConversation ? activeConversationTitle : "Avatar"} syncState={syncState}
+      <ConversationHeader className="mobile-beautiful-header" title={activeConversation ? activeConversationTitle : "Avatar"}
+        // The chat itself says so while the phone is still reconnecting.
+        syncState={progress ? undefined : syncState}
         leading={threadReturnId && threadReturnId !== activeConversationId
           ? <Button variant="ghost" size="icon" aria-label="Back to conversation" onClick={closeAgentThread}><ChevronLeft className="size-5" aria-hidden="true" /></Button>
           : undefined}
@@ -1067,7 +1073,7 @@ export function MobileApp({
               onOpenTimeline={() => setDeviceSettingsOpen(true)}
               timelineLabel="Open Avatar settings →"
               notice={chatStageMode === "history" ? undefined : chatNotice}
-              empty={(
+              empty={progress ? <div className="grid min-h-0 flex-1 place-items-center"><ConnectionProgress label={progress} /></div> : (
                 <ConversationEmptyState
                   title="Your Avatar"
                   description="Send a message to start your conversation."
@@ -1087,6 +1093,7 @@ export function MobileApp({
                 loadToolResultImage={meshChat?.loadToolResultImage}
                 onOpenReport={meshChat?.openReport}
                 notice={chatNotice}
+                progress={progress}
                 busy={activeRunBusy}
                 hasActiveConversation={activeConversation?.conversationMode === "assistant" || agentThreadOpen || Boolean(shownTranscript)}
                 speakingMessageId={speakingMessageId}
@@ -1365,6 +1372,7 @@ export function MobileConversation({
   projections,
   screenFrame,
   notice,
+  progress,
   busy,
   hasActiveConversation,
   showThinking,
@@ -1388,6 +1396,8 @@ export function MobileConversation({
   messages: MobileConversationMessage[];
   screenFrame?: AgentScreenFrame;
   notice?: ReactNode;
+  /** What the phone is doing to get up to date, shown after the last message. */
+  progress?: string;
   busy: boolean;
   hasActiveConversation: boolean;
   showThinking?: boolean;
@@ -1423,7 +1433,22 @@ export function MobileConversation({
   // threshold does not depend on which branch is selected.
   const messageCount = transcript ? transcriptMessageCount(transcript.items) : messages.length;
   const virtualized = messageCount > MOBILE_VIRTUALIZATION_THRESHOLD;
-  const transcriptMode = virtualized ? "virtualized" : "regular";
+  // A long history opens on its newest rows, drawn plainly. The virtual list measures itself behind
+  // them and takes their place once its own newest row rests at the same spot, so nothing blinks.
+  const [fullList, setFullList] = useState<"off" | "measuring" | "shown">("off");
+  if (!virtualized && fullList !== "off") setFullList("off");
+  const virtualShown = virtualized && fullList === "shown";
+  const items = (transcript?.items ?? messages) as readonly (MobileConversationMessage | TranscriptItem<ReplicatedMessageLike>)[];
+  const itemKey = (item: (typeof items)[number]) => "kind" in item ? item.key : item.id;
+  /** The first row drawn plainly. It stays the first while rows arrive, or a chat grows long, so nothing above moves. */
+  const plainFrom = useRef<string | undefined>(undefined);
+  let plainStart = 0;
+  if (virtualized && !virtualShown) {
+    plainStart = items.findIndex((item) => itemKey(item) === plainFrom.current);
+    if (plainStart < 0) plainStart = Math.max(0, items.length - WARM_HISTORY_MAX_TURNS);
+  }
+  plainFrom.current = items[plainStart] && itemKey(items[plainStart]!);
+  const transcriptMode = virtualShown ? "virtualized" : "regular";
   const { selection, dismiss } = useTranscriptSelection(
     transcriptMode === "virtualized" ? virtualContainerRef : scrollRef,
     Boolean(onRecommendationDraft) && hasActiveConversation,
@@ -1439,18 +1464,103 @@ export function MobileConversation({
       touchFriendly
     />
   ) : null;
-  const contentSignature = `${messageCount}:${transcript?.items.at(-1)?.key ?? ""}:${lastMessage?.id ?? ""}:${lastMessage?.text.length ?? 0}:${lastMessage?.parts?.map((part) => `${part.partId}:${part.status}:${"text" in part ? part.text.length : ""}`).join(",") ?? ""}:${busy}:${screenFrame?.captureId ?? ""}`;
+  const messageIds = useMemo(() => transcript ? visibleMessageIds(transcript.items as ReplicatedTranscript["items"])
+    : messages.filter((message) => message.role !== "assistant" || message.text || message.parts?.length).map((message) => message.id),
+  [transcript?.items, transcript ? undefined : allMessages]);
+  const entrances = useMessageEntrances(messageIds);
+  /** Who spoke before each message, for the space between turns. Rows of a virtual list are not siblings, so CSS cannot see it. */
+  const spokeBefore = useMemo(() => {
+    const rows = transcript ? transcriptMessages(transcript.items as ReplicatedTranscript["items"]).map((message) => ({ id: message.messageId, role: message.role })) : messages;
+    return new Map(rows.map((message, index) => [message.id, rows[index - 1]?.role]));
+  }, [transcript?.items, transcript ? undefined : allMessages]);
+  const thinking = busy && lastMessage?.role === "user";
+  /** Changes when a row comes or goes, not when a reply grows. */
+  const rowsSignature = `${entrances.arrivals}:${thinking}:${progress ?? ""}`;
+  const contentSignature = `${rowsSignature}:${messageCount}:${transcript?.items.at(-1)?.key ?? ""}:${lastMessage?.id ?? ""}:${lastMessage?.text.length ?? 0}:${lastMessage?.parts?.map((part) => `${part.partId}:${part.status}:${"text" in part ? part.text.length : ""}`).join(",") ?? ""}:${busy}:${screenFrame?.captureId ?? ""}`;
 
   const previousCount = useRef(messageCount);
+  const virtualScrollerRef = useRef<HTMLElement | null>(null);
+  /** Where the last row rested, and until when a change of its place is a row coming or going. */
+  const rested = useRef<{ rows: string; until: number; row?: Element; top: number }>({ rows: rowsSignature, until: 0, top: 0 });
+  /** Keeps the end in view while pinned, and lets the rows glide there when one came or went. */
+  const rest = () => {
+    const virtual = virtualScrollerRef.current;
+    const scroller = scrollRef.current ?? virtual;
+    if (!scroller) return;
+    if (pinnedRef.current) scroller.scrollTop = scroller.scrollHeight;
+    const offset = (row: Element) => row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    const { until, row, top } = rested.current;
+    if (pinnedRef.current && !reducedMotion && row?.isConnected && performance.now() < until) glideFrom(scroller, top - offset(row));
+    const last = [...scroller.querySelectorAll("[data-role]")].at(-1);
+    rested.current = { ...rested.current, row: last, top: last ? offset(last) : 0 };
+    if (virtual && scroller !== virtual) takeOver(scroller, virtual);
+  };
+  /** Puts the measured list in place of the plain rows once the row being read rests at the same spot in both. */
+  const takeOver = (plain: HTMLElement, virtual: HTMLElement) => {
+    const pinned = pinnedRef.current;
+    // While following the end, wait for a still moment. A reader further up needs it only near the first plain row.
+    if (pinned ? performance.now() < rested.current.until : plain.scrollTop > plain.clientHeight / 2) return;
+    const edge = plain.getBoundingClientRect().top;
+    const rows = [...plain.querySelectorAll("[data-message-id]")];
+    const read = pinned ? rows.at(-1) : rows.find((row) => row.getBoundingClientRect().bottom > edge);
+    if (!read) return;
+    const id = read.getAttribute("data-message-id");
+    if (pinned) virtual.scrollTop = virtual.scrollHeight;
+    const same = [...virtual.querySelectorAll("[data-message-id]")].find((row) => row.getAttribute("data-message-id") === id);
+    if (!same) {
+      const index = items.findIndex((item) => "kind" in item ? transcriptMessageIds(item).includes(id!) : item.id === id);
+      if (!pinned && index >= 0) virtualRef.current?.scrollToIndex({ index, align: "start" });
+      return;
+    }
+    const shift = same.getBoundingClientRect().top - read.getBoundingClientRect().top;
+    if (Math.abs(shift) >= ROUNDING_PX) {
+      if (!pinned) virtual.scrollTop += shift;
+      return;
+    }
+    rested.current = { ...rested.current, row: undefined };
+    setFullList("shown");
+  };
+  const restRef = useRef(rest);
+  restRef.current = rest;
   useLayoutEffect(() => {
-    const scroll = scrollRef.current;
     const firstPopulation = previousCount.current === 0 && messageCount > 0;
     previousCount.current = messageCount;
-    if (firstPopulation || pinnedRef.current) {
-      if (scroll) scroll.scrollTop = scroll.scrollHeight;
-      else if (virtualized) virtualRef.current?.scrollToIndex({ index: "LAST", align: "end" });
+    if (firstPopulation) pinnedRef.current = true;
+    if (rested.current.rows !== rowsSignature) rested.current = { ...rested.current, rows: rowsSignature, until: performance.now() + ARRIVED_AFTER_MS };
+    restRef.current();
+  }, [contentSignature, rowsSignature, virtualShown, messageCount, transcript?.items]);
+  useEffect(() => {
+    if (!virtualized || fullList === "shown") return;
+    if (fullList === "measuring") {
+      const timer = setInterval(() => restRef.current(), 50);
+      return () => clearInterval(timer);
     }
-  }, [contentSignature, virtualized, messageCount, transcript?.items]);
+    const timer = setTimeout(() => setFullList("measuring"), ARRIVED_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [virtualized, fullList, entrances.arrivals]);
+  // A virtual list measures its rows as they show, which moves the end without the reader scrolling.
+  const grewAt = useRef(performance.now() + 1_000);
+  const readerMoved = useRef(false);
+  const markReader = () => { readerMoved.current = true; };
+  const onVirtualHeight = () => { grewAt.current = Math.max(grewAt.current, performance.now()); restRef.current(); };
+  /** The reader's own scroll decides at once; the list reports its end only after measuring again. */
+  const onVirtualScroll = (event: UIEvent<HTMLElement>) => {
+    const node = event.currentTarget;
+    if (!virtualShown || node !== event.target || !readerMoved.current) return;
+    if (node.scrollHeight - node.scrollTop - node.clientHeight <= MOBILE_TRANSCRIPT_END_TOLERANCE) return;
+    pinnedRef.current = false;
+    setAwayFromEnd(true);
+  };
+  const onVirtualEnd = (atEnd: boolean) => {
+    if (!virtualShown) return;
+    if (!atEnd && pinnedRef.current && !readerMoved.current && performance.now() - grewAt.current < ROWS_SETTLE_MS) {
+      restRef.current();
+      return;
+    }
+    if (atEnd) readerMoved.current = false;
+    pinnedRef.current = atEnd;
+    setAwayFromEnd(!atEnd);
+  };
   useEffect(() => {
     const scroll = scrollRef.current;
     const virtualContainer = virtualContainerRef.current;
@@ -1485,10 +1595,11 @@ export function MobileConversation({
       contentObserver.disconnect();
       document.removeEventListener("focusin", onFocus);
     };
-  }, [virtualized, hasActiveConversation]);
+  }, [virtualShown, hasActiveConversation]);
 
   const scrollToEnd = () => {
     pinnedRef.current = true;
+    readerMoved.current = false;
     setAwayFromEnd(false);
     const behavior = reducedMotion ? "auto" : "smooth";
     const scroll = scrollRef.current;
@@ -1501,7 +1612,7 @@ export function MobileConversation({
     </button>
   ) : null;
 
-  const renderMessage = (message: MobileConversationMessage) => <div key={message.id} data-role={message.role}>
+  const renderMessage = (message: MobileConversationMessage) => <div key={message.id} data-role={message.role} data-after={spokeBefore.get(message.id)} data-message-id={message.id} {...entrances.of(message.id)}>
     <AgentDirectory.Provider value={agentDirectory}><BeautifulMessage
       conversational
       foldLongUserText
@@ -1528,52 +1639,66 @@ export function MobileConversation({
     renderMessage={(message) => renderMessage(toBeautifulMessage(message))}
     onAskAgain={onAskAgain}
   />;
-  const pendingAssistant = busy && lastMessage?.role === "user"
-    ? <div className="mx-auto w-full max-w-[720px] px-4 py-3 sm:px-6"><ThinkingState live={{ text: "", status: "pending" }} /></div>
-    : null;
+  const footer = <>
+    {progress ? <ConnectionProgress label={progress} /> : null}
+    {thinking ? <div className={`${MESSAGE_ENTER_CLASS} mx-auto w-full max-w-[720px] px-4 py-3 sm:px-6`}><ThinkingState live={{ text: "", status: "pending" }} /></div> : null}
+  </>;
 
-  if (virtualized) {
-    return <div ref={virtualContainerRef} className="relative flex min-h-0 flex-1 flex-col" role="region" aria-label="Messages" data-transcript-mode="virtualized" data-transcript-total={messageCount}>
-      <Virtuoso
-        ref={virtualRef}
-        className="min-h-0 flex-1 overscroll-contain overflow-x-hidden!"
-        data={(transcript?.items ?? messages) as readonly (MobileConversationMessage | TranscriptItem<ReplicatedMessageLike>)[]}
-        computeItemKey={(_index, item) => "kind" in item ? item.key : item.id}
-        initialItemCount={12}
-        initialTopMostItemIndex={(transcript?.items.length ?? messages.length) - 1}
-        alignToBottom
-        increaseViewportBy={MOBILE_TRANSCRIPT_OVERSCAN}
-        atBottomThreshold={MOBILE_TRANSCRIPT_END_TOLERANCE}
-        followOutput="auto"
-        atBottomStateChange={(atBottom) => { pinnedRef.current = atBottom; setAwayFromEnd(!atBottom); }}
-        itemContent={(_index, item) => "kind" in item ? renderItem(item) : renderMessage(item)}
-        components={{
-          Header: () => <><div className="mobile-chat-top-spacer" aria-hidden="true" />{notice}</>,
-          Footer: () => <>{pendingAssistant}<div aria-hidden="true" style={{ height: "calc(var(--assistant-composer-height, 0px) + 1rem)" }} /></>,
-        }}
-      />
-      {selectionActions}
-      {scrollToEndButton}
-      {screenFrame ? <FloatingAgentScreen anchor={virtualContainerRef} {...screenFrame} /> : null}
-    </div>;
-  }
-  return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain" aria-label="Messages" role="region" aria-live="polite" onScroll={(event) => {
+  const renderRow = (item: (typeof items)[number]) => "kind" in item ? renderItem(item) : renderMessage(item);
+  const plain = virtualShown ? null : (
+    <div key="plain" ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain" aria-live="polite"
+      {...(virtualized ? {} : { role: "region", "aria-label": "Messages" })} onScroll={(event) => {
         const node = event.currentTarget;
         const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight <= MOBILE_TRANSCRIPT_END_TOLERANCE;
         pinnedRef.current = atEnd;
         setAwayFromEnd(!atEnd);
+        // The reader is about to run out of plain rows, so the rest of the history has to be there.
+        if (virtualized && fullList === "off" && !atEnd && node.scrollTop < node.clientHeight / 2) setFullList("measuring");
       }}>
-        {/* A short history rests on the composer, as a chat does, rather than under the header. */}
-        <div className="mobile-chat-transcript-content flex min-h-full flex-col justify-end" style={{ paddingBottom: "calc(var(--assistant-composer-height, 0px) + 1rem)" }}>
-          {notice}
-          {transcript ? transcript.items.map(renderItem) : messages.map(renderMessage)}
-          {pendingAssistant}
-        </div>
-        {selectionActions}
-        {screenFrame ? <FloatingAgentScreen anchor={scrollRef} {...screenFrame} /> : null}
+      {/* A short history rests on the composer, as a chat does, rather than under the header. */}
+      <div className="mobile-chat-transcript-content flex min-h-full flex-col justify-end" style={{ paddingBottom: "calc(var(--assistant-composer-height, 0px) + 1rem)" }}>
+        {notice}
+        {items.slice(plainStart).map(renderRow)}
+        {footer}
       </div>
+      {selectionActions}
+      {screenFrame ? <FloatingAgentScreen anchor={scrollRef} {...screenFrame} /> : null}
+    </div>
+  );
+  if (virtualized) {
+    return <div ref={virtualContainerRef} className="relative flex min-h-0 flex-1 flex-col" role="region" aria-label="Messages" data-transcript-mode="virtualized" data-transcript-total={messageCount}>
+      {plain}
+      {fullList === "off" ? null : <div key="full" className={virtualShown ? "flex min-h-0 flex-1 flex-col" : "invisible absolute inset-0 flex flex-col"}>
+        <Virtuoso
+          ref={virtualRef}
+          scrollerRef={(element) => { virtualScrollerRef.current = element instanceof HTMLElement ? element : null; }}
+          totalListHeightChanged={onVirtualHeight}
+          onScroll={onVirtualScroll}
+          onTouchMove={markReader}
+          onWheel={markReader}
+          onKeyDown={markReader}
+          className="min-h-0 flex-1 overscroll-contain overflow-x-hidden!"
+          data={items}
+          computeItemKey={(_index, item) => itemKey(item)}
+          initialItemCount={12}
+          initialTopMostItemIndex={items.length - 1}
+          alignToBottom
+          increaseViewportBy={MOBILE_TRANSCRIPT_OVERSCAN}
+          atBottomThreshold={MOBILE_TRANSCRIPT_END_TOLERANCE}
+          atBottomStateChange={onVirtualEnd}
+          itemContent={(_index, item) => renderRow(item)}
+          context={{ notice, footer }}
+          components={VIRTUAL_EDGES}
+        />
+      </div>}
+      {virtualShown ? selectionActions : null}
+      {scrollToEndButton}
+      {virtualShown && screenFrame ? <FloatingAgentScreen anchor={virtualContainerRef} {...screenFrame} /> : null}
+    </div>;
+  }
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      {plain}
       {scrollToEndButton}
     </div>
   );
@@ -1602,7 +1727,17 @@ function messagedAgent(
   };
 }
 
+/** Kept outside the component: a new component each render would mount the edges again and restart their motion. */
+const VIRTUAL_EDGES = {
+  Header: ({ context }: { context?: { notice?: ReactNode } }) => <><div className="mobile-chat-top-spacer" aria-hidden="true" />{context?.notice}</>,
+  Footer: ({ context }: { context?: { footer?: ReactNode } }) => <>{context?.footer}<div aria-hidden="true" style={{ height: "calc(var(--assistant-composer-height, 0px) + 1rem)" }} /></>,
+};
+
 export const MOBILE_VIRTUALIZATION_THRESHOLD = 200;
+/** Rows with fractional heights round their scroll position by up to a pixel in each list. */
+const ROUNDING_PX = 2;
+/** How long after a virtual list last changed height it may still be moving its own end. */
+const ROWS_SETTLE_MS = 300;
 /** How close to the end still counts as at the end. Following resumes only there. */
 const MOBILE_TRANSCRIPT_END_TOLERANCE = 8;
 /** Rows rendered beyond each edge of the viewport, so a fling does not show blank space. */
@@ -1618,6 +1753,11 @@ function usePrefersReducedMotion(): boolean {
     () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false,
     () => false,
   );
+}
+
+function transcriptMessageIds(item: TranscriptItem<ReplicatedMessageLike>): string[] {
+  return item.kind === "message" ? [item.message.messageId]
+    : item.divergence.branches.flatMap((branch) => branch.items.flatMap(transcriptMessageIds));
 }
 
 /** Messages in a replicated transcript, including every branch of every divergence. */

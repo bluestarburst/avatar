@@ -466,17 +466,25 @@ To retire or rename a profile:
   Mobile/web `ClientSettings` uses the same section ids with controller content
   (client voice, remote host updates).
 - **Controller cold start.** A signed-in phone or web controller never shows
-  the sign-in card or a loading state. `FirebaseAssistantAuthController`
+  the sign-in card or a loading screen. `FirebaseAssistantAuthController`
   remembers the signed-in account in `assistant.auth.account.v1:<projectId>`
   and starts `ready` from it. Its OpenRTC session waits for Firebase to restore
   the same user before it mints an assertion. A restore with no user forgets the
   account and signs out. `AccountGate` remounts its children when one principal
   replaces another. `MobileApp` paints the last main-thread transcript from
   `assistant.mobile.transcript.v1:<accountId>` (`transcriptCache.ts`, newest
-  120 items) before the replica opens. The live replicated transcript replaces
+  40 turns) before the replica opens. The live replicated transcript replaces
   it as soon as it is available. In SDK-identity mode `MobileBrowserMeshChat`
   loads the saved device identity before `devices.start`, so replicated history
   opens without waiting for OpenRTC.
+- **Phone chat motion.** While the phone reconnects or syncs, one line with a
+  spinner follows the last message (`connectionProgress.tsx`). It only words
+  OpenRTC's own mesh status and roster, so it stops when the computer is off or
+  OpenRTC parks. Messages fade in and rise on launch, when sent and when synced
+  (`messageMotion.ts`), and the chat glides up to make room. Older history and
+  rows scrolled back to never play again. A history above 200 messages opens on
+  its newest rows, and the virtual list takes their place once its rows rest at
+  the same spot. `mobile-preview.html?scenario=reconnect` (`&long`) plays it all.
 - **Controller onboarding.** Phone/web first-run is a short checklist (enrolled
   host, voice prefs) stored in `assistant.mobile.onboarding.v1`. It never runs
   Hermes install, local model auto-setup, Character, or Developer API — those stay

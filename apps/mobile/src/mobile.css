@@ -228,11 +228,11 @@
   padding-block: 4px;
 }
 
-.mobile-app-document [data-role="assistant"] + [data-role="user"] .beautiful-message {
+.mobile-app-document [data-role="user"][data-after="assistant"] .beautiful-message {
   padding-top: 16px;
 }
 
-.mobile-app-document [data-role="user"] + [data-role="assistant"] .beautiful-message {
+.mobile-app-document [data-role="assistant"][data-after="user"] .beautiful-message {
   padding-top: 10px;
 }
 
@@ -271,8 +271,56 @@
   from { opacity: 0; translate: -50% 8px; }
 }
 
+/* -- arriving ------------------------------------------------------------
+ * A message fades in and rises into place, on launch, when it is sent and when it syncs.
+ * messageMotion.ts decides which ones; the chat above glides up to make room. */
+.mobile-message-enter {
+  animation: mobile-message-enter 380ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes mobile-message-enter {
+  from { opacity: 0; transform: translateY(16px); }
+}
+
+/* One quiet line after the last message while the phone catches up. */
+.mobile-connection-progress {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px 16px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 18px;
+  animation: mobile-connection-in 260ms ease-out backwards;
+}
+
+.mobile-connection-label {
+  animation: mobile-connection-in 260ms ease-out backwards;
+}
+
+.mobile-connection-spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1.75px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 9999px;
+  animation: mobile-connection-spin 800ms linear infinite;
+}
+
+@keyframes mobile-connection-in {
+  from { opacity: 0; }
+}
+
+@keyframes mobile-connection-spin {
+  to { rotate: 360deg; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mobile-scroll-to-end { animation: none; }
+  .mobile-message-enter { animation-name: mobile-connection-in; }
+  .mobile-connection-spinner { animation-duration: 2.4s; }
 }
 
 .mobile-app-document .beautiful-message button {
