@@ -25,7 +25,7 @@ import { createAttachedWaveRig } from './attachedWave.js';
 import { createPointingRig } from './pointingPose.js';
 import { createMotionLayer, builtinMotion, createTravel, driveMotion, lasting, looseMotion, travelMotion, tripMotion, type MotionLayer, type MotionScript } from './motionLayer.js';
 import { createDrive, createDriveMarks, driveAct, TOUCH_INSET, type DriveStep, type Errand } from './driveStage.js';
-import { AIR_FLOURISHES, FACES, activityMotion, airborne, createFlourishes, normalizeMotion } from './motionScript.mjs';
+import { AIR_FLOURISHES, FACES, OWN_MOMENTS, OWN_WORK, activityMotion, airborne, createFlourishes, normalizeMotion, type OwnMoment, type OwnWork } from './motionScript.mjs';
 import { personality, moodWeight } from "./personality.js";
 import { createTrips, feeling, inPlace, lounging, TRIPS, type TripKind, type TripPlan } from './depth.js';
 import { follow, spring } from './motionSprings.mjs';
@@ -45,7 +45,7 @@ export interface AvatarRenderer {
   playNovelClip?(clip:THREE.AnimationClip,options?:{seconds?:number}):{name:string;duration:number}|null;
   stopMotion?():void;
   /** Hermes work it is doing on its own, such as a scheduled exploration. */
-  setBackgroundWork?(kind:'explore'|'research'|null):void;
+  setBackgroundWork?(kind:OwnWork|OwnMoment|null):void;
   /** Whether her window is on screen. Hidden, she rests and draws nothing. */
   setShown?(value:boolean):void;
   setSeated?(seated:boolean):void;
@@ -211,7 +211,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   const gazeBones:Array<{node:THREE.Object3D;base:THREE.Quaternion}>=[];
   // Motion scripts: activity poses (thinking, reading, writing, typing, talking),
   // idle flourishes and on-demand motions, with props. See motionLayer.ts.
-  let motionLayer:MotionLayer|undefined,toolId:string|null=null,background:'explore'|'research'|null=null;
+  let motionLayer:MotionLayer|undefined,toolId:string|null=null,background:OwnWork|null=null;
   const asked=createMotionRequests<{motion:MotionScript;seconds:number}>();
   let requested:{motion:MotionScript;seconds:number;expires:number;own?:boolean;reply?:boolean}|null=null,ownRequest=false,nextAir=0,flourish:{name:string;until:number}|null=null;
   const life=createLife();
@@ -1093,7 +1093,11 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       motionLayer?.stop();
     },
     setShown(value){if(shown===value)return;shown=value;visibility();},
-    setBackgroundWork(kind){background=kind==='explore'||kind==='research'?kind:null;},
+    setBackgroundWork(kind){
+      // A moment ends what she was doing, except that she goes on after `again`.
+      if(kind!=='again')background=kind&&Object.hasOwn(OWN_WORK,kind)?kind as OwnWork:null;
+      if(kind&&Object.hasOwn(OWN_MOMENTS,kind)&&phase==='idle'&&!quiet&&!dragging&&!reducedMotion.matches)this.playMotion?.({name:OWN_MOMENTS[kind as OwnMoment]});
+    },
     touch(point){
       life.event('touch',elapsed);minded=elapsed;
       if(!vrm)return;

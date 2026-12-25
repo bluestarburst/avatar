@@ -44,7 +44,11 @@ export function lingerTime(motion: Motion, span: number[] | undefined, seconds: 
 export function airborne(motion: Motion): boolean;
 export function mirrorMotion(motion: Motion): Motion;
 export function toolMotion(toolId: string | null | undefined): string;
-export function activityMotion(state: { phase: string; toolId?: string | null; speaking?: boolean; spoken?: number; seated?: boolean; lying?: boolean; sleeping?: boolean; background?: 'explore' | 'research' | null }): string | null;
+export type OwnWork = 'explore' | 'research' | 'choosing' | 'searching' | 'reading' | 'writing' | 'tinkering' | 'stuck';
+export type OwnMoment = 'pleased' | 'again' | 'interrupted';
+export const OWN_WORK: Record<OwnWork, string>;
+export const OWN_MOMENTS: Record<OwnMoment, string>;
+export function activityMotion(state: { phase: string; toolId?: string | null; speaking?: boolean; spoken?: number; seated?: boolean; lying?: boolean; sleeping?: boolean; background?: OwnWork | null }): string | null;
 export const STANDING_FLOURISHES: Array<[string, number]>;
 export const SEATED_FLOURISHES: Array<[string, number]>;
 export function createFlourishes(random?: () => number): {

@@ -216,6 +216,11 @@ profiles it touches.
 Use `avatar activity` to inspect local idle time and blockers. Hermes pre-run
 scripts use `avatar activity admit <curiosity|personality> --idle <seconds>`
 and `avatar activity release <curiosity|personality> <run-id>` to reserve and release work.
+During free time the `curiosity` profile's plugin runs `avatar mind offer <run-id>`,
+`avatar mind choose <json|->` and `avatar mind finish <json|->`, and
+`avatar activity doing curiosity <run-id> <word>` to show the kind of step. The word is
+`choosing`, `searching`, `reading`, `writing`, `tinkering`, `stuck`, `pleased` or `again`;
+anything else is refused, and so is a run that no longer holds its claim.
 Use `avatar profiles status` (and the `avatar_profiles_status` Hermes tool on
 every profile) for live per-profile busy state; do not infer it from
 `config read` or the settings card.
@@ -223,7 +228,8 @@ Use `avatar mind` for the local review queue, `avatar mind context` for the
 conversation summary and `avatar mind interests` for topics. Owner operations
 include `avatar mind accept <id>`, `avatar mind reject <id>`,
 `avatar mind forget <id>` and `avatar mind reset <scope>`. Reset scopes are
-`mood`, `interests`, `discoveries`, `learned` and `all`.
+`mood`, `interests`, `free-time`, `learned` and `all`. `free-time` erases every activity,
+the notebook, the files and their Hermes sessions.
 
 Admission returns a unique `runId`. The Personality gate passes it to
 `avatar mind conversation <run-id>`. Result tools must include the same

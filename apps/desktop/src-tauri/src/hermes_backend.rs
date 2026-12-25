@@ -7003,13 +7003,50 @@ pub(crate) async fn assistant_desktop_background_profiles_apply(app: tauri::AppH
     if BACKGROUND_JOBS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() == Some(&jobs) {
         return Ok(json!({ "changed": false }));
     }
+    // Switched off means off, also for what is running.
+    for job in jobs.iter().filter(|job| !job.active) {
+        crate::avatar_activity::stop(&app, &job.profile_id);
+    }
     let paths = hermes_paths(&app);
     let applied = jobs.clone();
     let ids = tauri::async_runtime::spawn_blocking(move || apply_background_profiles_at(&paths, &applied))
         .await.map_err(|e| e.to_string())??;
     crate::avatar_activity::set_jobs(ids.clone());
+    // What the owner erased while Hermes was away goes now.
+    let _ = crate::avatar_mind::erase_sessions(&app).await;
     *BACKGROUND_JOBS.lock().unwrap_or_else(|e| e.into_inner()) = Some(jobs);
     Ok(json!({ "changed": true, "jobs": ids }))
+}
+
+/// The companion's own folder, where it plays and makes things.
+pub(crate) fn free_time_folder(app: &tauri::AppHandle) -> PathBuf {
+    crate::avatar_free_time::folder(&hermes_paths(app).hermes_home)
+}
+
+/// Deletes the Hermes session a background run left, through the management server that is already
+/// running (`GET` and `DELETE /api/sessions/{id}`). Hermes only deletes the state of a session the
+/// caller has seen, so its revision is read first.
+pub(crate) async fn delete_background_session(profile: &str, session: &str) -> Result<(), String> {
+    fn failed(error: reqwest::Error) -> String { format!("Hermes did not delete the session: {}", error.without_url()) }
+    let (base_url, token, _lease) = {
+        let slot = management_server_slot().lock().map_err(|e| e.to_string())?;
+        let server = slot.as_ref().ok_or("Hermes is not running.")?;
+        (server.base_url.clone(), server.token.clone(), ManagementLease::new(&server.active_calls))
+    };
+    let mut url = reqwest::Url::parse(&base_url).map_err(|e| e.to_string())?;
+    url.path_segments_mut().map_err(|_| "Hermes has no address.")?.extend(["api", "sessions", session]);
+    url.query_pairs_mut().append_pair("profile", profile);
+    let client = reqwest::Client::builder().timeout(StdDuration::from_secs(10)).build().map_err(failed)?;
+    let found = client.get(url.clone()).bearer_auth(&token).send().await.map_err(failed)?;
+    if found.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(());
+    }
+    let row: Value = found.error_for_status().map_err(failed)?.json().await.map_err(failed)?;
+    url.query_pairs_mut().append_pair("request_id", &uuid::Uuid::new_v4().to_string())
+        .append_pair("expected_revision", &row["runtime_revision"].to_string())
+        .append_pair("expected_generation", &row["runtime_generation"].to_string());
+    client.delete(url).bearer_auth(&token).send().await.map_err(failed)?.error_for_status().map_err(failed)?;
+    Ok(())
 }
 
 /// Stops a background profile's running cron job through Hermes' own operator cancel. The running
@@ -7871,6 +7908,7 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
         name: "assistant-curiosity",
         source: ASSISTANT_CURIOSITY_SKILL,
         releases: &[
+            ("3.0.0", "519d8b5352220203a3de5f71d8ceb64ac1c5dc65d106fc16d966e0afb8a50194"),
             ("2.1.0", "ed7832453e34cce3ba7a715d7ec5bd232f3d9dc0b47ca9de28f13cb925e4abdc"),
             ("2.0.0", "ca02ab88f04ccbd88db47d8fb350556281eeb82b8d575f208a67a418080f18bb"),
             ("1.0.0", "afd09ee462afa4cb04351ccc4a95907984ba4eb768c4c7b30877534efd94c690"),

@@ -5,6 +5,7 @@ mod hidden_process;
 mod agent_ctl;
 mod avatar_motion;
 mod avatar_mind;
+mod avatar_free_time;
 mod avatar_activity;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
@@ -1238,6 +1239,7 @@ pub fn run_with_native_composition(
             file_devices::assistant_desktop_files_open_received,
             avatar_mind::assistant_desktop_mind_read,
             avatar_mind::assistant_desktop_mind_style,
+            avatar_mind::assistant_desktop_mind_file,
             avatar_mind::assistant_desktop_mind_change,
             assistant_desktop_tts_preferences,
             assistant_desktop_tts_setup_status,

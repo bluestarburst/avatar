@@ -91,7 +91,7 @@ export const AVATAR_SETTINGS_CATALOG: readonly AvatarSettingsSectionMeta[] = [
   {
     id: "character",
     title: "Character",
-    description: "Optional desktop character, personality and curiosity",
+    description: "Optional desktop character, personality and free time",
     group: "Avatar",
     icon: PersonStanding,
     platforms: ["desktop"],

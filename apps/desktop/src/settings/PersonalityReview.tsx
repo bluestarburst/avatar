@@ -7,7 +7,6 @@ interface Mind {
   traits: Record<string, number>;
   traitGoals?: Record<string, number>;
   interests: { label: string }[];
-  discoveries: { id: string; topic: string; summary: string }[];
   suggestions: Item[];
   learned: Item[];
 }
@@ -34,7 +33,6 @@ export function PersonalityReview() {
       <p>Mood · {mood && mood.level > 0 ? mood.name : "Neutral"}</p>
       <p>Traits · {Object.entries(mind.traits).map(([k,v]) => k + " " + Math.round(v*100) + "%" + (mind.traitGoals?.[k] === undefined ? "" : " (moving to " + Math.round(mind.traitGoals[k]*100) + "%, up to 5% a week)")).join(", ") || "Default"}</p>
       <p>Interests · {mind.interests.map(i => i.label).join(", ") || "None yet"}</p>
-      {mind.discoveries.map(d => <details key={d.id}><summary>{d.topic}</summary>{d.summary}</details>)}
       {mind.suggestions.filter(s => s.status === "pending").map(s =>
         <section key={s.id}><strong>Suggested {s.kind}</strong>
           <p>{Object.values(s.value).join(" · ")}</p><p>{s.reason}</p>
@@ -44,7 +42,7 @@ export function PersonalityReview() {
       {mind.learned.map(s => <p key={s.id}>Accepted {s.kind} · {Object.values(s.value).join(" · ")}{" "}
         <button className="underline" onClick={() => void refresh({action:"forget",id:s.id})}>Forget</button></p>)}
       <button className="text-left underline" onClick={() => {
-        if (window.confirm("Reset all learned preferences, mood, suggestions and discoveries on this computer?"))
+        if (window.confirm("Reset everything Avatar learned, its mood, its suggestions and all of its free time on this computer?"))
           void refresh({action:"reset",scope:"all"});
       }}>Reset personality</button>
     </>}

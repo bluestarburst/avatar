@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { VRM, VRMHumanBoneName } from '@pixiv/three-vrm';
 import { airborne, lingers, lingerTime, mirrorMotion, normalizeMotion, sampleMotionScript, type HandTarget, type RootPose } from './motionScript.mjs';
-import { CARRIED, DRIVE_LIBRARY, FLOATING, LINGER, MOTION_LIBRARY, SINKING, TRAVEL_LIBRARY, TRIP_LIBRARY } from './motionLibrary.mjs';
+import { CARRIED, DRIVE_LIBRARY, FLOATING, LINGER, MOTION_LIBRARY, OWN_TIME_LIBRARY, SINKING, TRAVEL_LIBRARY, TRIP_LIBRARY } from './motionLibrary.mjs';
 import { drifting, follow, followHz, spring, type Spring } from './motionSprings.mjs';
 import { bodyVolumes, clearOf, newElbow, roundTo, swingElbow, turnToReach, within, type Elbow } from './armSpace.js';
 import { createMotionProp, type MotionProp, type PropFrame } from './motionProps.js';
@@ -10,7 +10,7 @@ export type MotionScript = ReturnType<typeof normalizeMotion>;
 type Source = 'activity' | 'request' | 'travel' | 'drive';
 interface Playing { clock?: number; offset:number; motion: MotionScript; start: number; seconds: number; source: Source }
 
-const BUILTIN = new Map<string, MotionScript>(MOTION_LIBRARY.map(motion => [motion.name, normalizeMotion(motion)]));
+const BUILTIN = new Map<string, MotionScript>([...MOTION_LIBRARY, ...OWN_TIME_LIBRARY].map(motion => [motion.name, normalizeMotion(motion)]));
 export function builtinMotion(name: string): MotionScript | undefined { return BUILTIN.get(name); }
 
 const span = (motion: MotionScript): number[] | undefined => BUILTIN.get(motion.name) === motion ? (LINGER as Record<string, number[]>)[motion.name] : undefined;

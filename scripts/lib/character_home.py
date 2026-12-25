@@ -57,10 +57,13 @@ print('BENCH ' + json.dumps(jobs))
 '''
 
 # Hermes' public web provider interface, answering from <home>/bench-pages.json.
-WEB_PLUGIN = r'''"""The bench's web: prepared pages. The first is always found; the others by how well they match."""
+WEB_PLUGIN = r'''"""The bench's web: prepared pages, found by how well they match. A page marked `always` comes first in every search."""
 import json
 from pathlib import Path
+import re
 from agent.web_search_provider import WebSearchProvider
+
+COMMON = set('the and for how with from what why when that this was are his her its who did does'.split())
 
 
 def pages():
@@ -79,11 +82,12 @@ class BenchWeb(WebSearchProvider):
         return True
 
     def search(self, query, limit=5):
-        first, *rest = pages()
-        asked = set(query.lower().split())
-        match = lambda page: -len(asked & set((page['title'] + ' ' + page['content']).lower().split()))
+        # Four letters are enough to tell words apart, and 'map' still finds 'maps'.
+        words = lambda text: {word[:5] for word in re.findall(r'[^\W_]{3,}', text.lower())} - COMMON
+        asked, rest = words(query), pages()
+        match = lambda page: -3 * len(asked & words(page['title'])) - len(asked & words(page['content']))
         turn = sum(map(ord, query)) % len(rest)
-        found = [first, *sorted(rest[turn:] + rest[:turn], key=match)]
+        found = sorted(rest[turn:] + rest[:turn], key=lambda page: (not page.get('always'), match(page)))
         return {'success': True, 'data': {'web': [
             {'title': page['title'], 'url': page['url'], 'description': page['description'], 'position': index + 1}
             for index, page in enumerate(found[:min(limit, 4)])]}}
@@ -147,6 +151,11 @@ class Bench:
     def mind(self):
         path = self.state / 'avatar-mind.json'
         return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+
+    def change_mind(self, **parts):
+        """Sets parts of Avatar's store, for a past the bench did not live through."""
+        path = self.state / 'avatar-mind.json'
+        path.write_text(json.dumps({**self.mind(), **parts}), encoding='utf-8')
 
     def transcript(self, messages):
         """messages: [(id, role, text)], the finished conversation Personality reviews."""

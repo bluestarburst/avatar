@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
 import { loadTs } from './load-ts.mjs';
-import { lingers, lingerTime, normalizeMotion, sampleMotionScript, toolMotion, activityMotion, airborne, createFlourishes, ease, mirrorMotion, AIR_FLOURISHES, STANDING_FLOURISHES, SEATED_FLOURISHES } from '../src/motionScript.mjs';
-import { CARRIED, DRIVE_LIBRARY, FLOATING, LINGER, MOTION_LIBRARY, SINKING, TRAVEL_LIBRARY, BUILTIN_MOTION_NAMES } from '../src/motionLibrary.mjs';
+import { lingers, lingerTime, normalizeMotion, sampleMotionScript, toolMotion, activityMotion, airborne, createFlourishes, ease, mirrorMotion, OWN_MOMENTS, OWN_WORK, AIR_FLOURISHES, STANDING_FLOURISHES, SEATED_FLOURISHES } from '../src/motionScript.mjs';
+import { CARRIED, DRIVE_LIBRARY, FLOATING, LINGER, MOTION_LIBRARY, OWN_TIME_LIBRARY, SINKING, TRAVEL_LIBRARY, BUILTIN_MOTION_NAMES } from '../src/motionLibrary.mjs';
 import { drifting, follow, followHz, spring } from '../src/motionSprings.mjs';
 
 const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
@@ -77,6 +77,18 @@ test('her activity picks a fitting motion: tools by kind, thinking, talking and 
   assert.equal(activityMotion({ phase: 'approval' }), null);
   assert.equal(activityMotion({ phase: 'thinking', lying: true }), null);
   assert.equal(activityMotion({ phase: 'idle' }), null);
+});
+
+test('free time looks different by kind, and the desktop knows the same words and no others', () => {
+  const names = new Set([...MOTION_LIBRARY, ...OWN_TIME_LIBRARY].map(motion => motion.name));
+  for (const name of [...Object.values(OWN_WORK), ...Object.values(OWN_MOMENTS)]) assert.ok(names.has(name), name);
+  const seen = ['choosing', 'searching', 'reading', 'writing', 'tinkering', 'stuck'].map(background => activityMotion({ phase: 'idle', background }));
+  assert.equal(new Set(seen).size, seen.length);
+  assert.equal(activityMotion({ phase: 'idle', background: 'constructor' }), null);
+  assert.equal(activityMotion({ phase: 'thinking', background: 'tinkering' }), 'think', 'the person comes first');
+  const rust = fs.readFileSync(new URL('../../../apps/desktop/src-tauri/src/avatar_motion.rs', import.meta.url), 'utf8');
+  const listed = [...rust.match(/OWN_TIME: &\[&str\] = &\[([^\]]*)\]/)[1].matchAll(/"([a-z]+)"/g)].map(m => m[1]);
+  assert.deepEqual(listed.sort(), [...Object.keys(OWN_WORK), ...Object.keys(OWN_MOMENTS)].filter(word => word !== 'explore' && word !== 'research').sort());
 });
 
 test('idle flourishes come now and then, never without energy, and do not repeat back to back', () => {
@@ -244,7 +256,7 @@ test('a body in the air is never still, and its legs stream back from where it g
 });
 
 test('she never turns over: moves in the air lean at most to lying down, end where they began, and mirror', () => {
-  const all = [...MOTION_LIBRARY, ...TRAVEL_LIBRARY, ...DRIVE_LIBRARY, CARRIED, FLOATING, SINKING].map(normalizeMotion);
+  const all = [...MOTION_LIBRARY, ...OWN_TIME_LIBRARY, ...TRAVEL_LIBRARY, ...DRIVE_LIBRARY, CARRIED, FLOATING, SINKING].map(normalizeMotion);
   for (const motion of all) for (const key of motion.keys) for (const axis of ['pitch', 'roll']) assert.ok(Math.abs(key.root?.[axis] ?? 0) <= 80, `${motion.name} ${axis}`);
   assert.equal(normalizeMotion({ name: 'over', duration: 1, keys: [{ t: 0, root: { pitch: -360 } }] }).keys[0].root.pitch, -180);
   for (const motion of all.filter(m => airborne(m) && !m.loop && !/^(drive|travel-dash)/.test(m.name))) {

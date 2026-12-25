@@ -192,12 +192,18 @@ pub enum ControlRequest {
         profile: String,
         idle_seconds: u64,
     },
+    /// What kind of step a running free period is at, for the body: one word from a closed list.
+    ActivityDoing {
+        run_id: String,
+        profile: String,
+        word: String,
+    },
     /// A background profile finished, or its gate found nothing to do.
     ActivityRelease {
         run_id: String,
         profile: String,
     },
-    /// The companion's background state: mood, traits, interests, discoveries, learned items, suggestions.
+    /// The companion's background state: mood, traits, interests, free time, learned items, suggestions.
     MindRead,
     /// The finished conversation messages Personality has not reviewed yet, and the state it may change.
     MindConversation { run_id: String },
@@ -205,12 +211,16 @@ pub enum ControlRequest {
     MindPropose {
         proposal: Value,
     },
-    /// Curiosity records what it found.
-    MindDiscovery {
-        discovery: Value,
+    /// The kinds of activity this free period may be, and the notebook to go on from.
+    MindOffer { run_id: String },
+    /// She picked one kind and what it is about.
+    MindChoose {
+        choice: Value,
     },
-    /// The interests Curiosity may follow, and its recent topics.
-    MindInterests,
+    /// She is done for this period: what came of it, and the next step if it stays open.
+    MindFinish {
+        result: Value,
+    },
     /// The short state block the companion receives with each turn.
     MindContext,
     /// The companion's memory tool saved (or removed) an approved memory.
@@ -224,11 +234,11 @@ pub enum ControlRequest {
         id: String,
         accept: bool,
     },
-    /// The owner removes a learned item, interest or discovery.
+    /// The owner removes a learned item, interest, activity or notebook entry.
     MindForget {
         id: String,
     },
-    /// The owner clears mood, interests, discoveries, learned items or all of it.
+    /// The owner clears mood, interests, free time, learned items or all of it.
     MindReset {
         scope: String,
     },

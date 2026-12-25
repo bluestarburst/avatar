@@ -6,7 +6,7 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 it("requires an explicit decision and refreshes after a review", async () => {
-  const mind = { style: {}, traits: {}, discoveries: [], interests: [], learned: [], suggestions: [] };
+  const mind = { style: {}, traits: {}, interests: [], learned: [], suggestions: [] };
   invoke.mockResolvedValueOnce({ ...mind, suggestions: [{ id:"one", status:"pending", kind:"trait",
     value:{ name:"warmth", value:.7 }, reason:"Requested a warmer tone" }] })
     .mockResolvedValueOnce({}).mockResolvedValueOnce(mind);

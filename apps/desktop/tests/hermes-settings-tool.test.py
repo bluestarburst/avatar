@@ -100,11 +100,11 @@ class SettingsToolTest(unittest.TestCase):
 
     def test_recall_exposes_only_requested_notes_and_uses_the_cli_read_command(self):
         plugin = load_plugin()
-        for findings in ([], [{"topic":"Stars", "summary":"Meteor showers", "links":["https://example.org"]}]):
-            ctl = plugin["_ctl"] = Mock(return_value={"discoveries": findings, "suggestions": ["private draft"]})
+        for account in ({"did": [], "stillOpen": []}, {"did": [{"kind": "make", "about": "Boats", "outcome": "interrupted"}], "stillOpen": []}):
+            ctl = plugin["_ctl"] = Mock(return_value={"account": account, "suggestions": ["private draft"]})
             answer = json.loads(plugin["mind_handler"]())
             ctl.assert_called_once_with("mind")
-            self.assertEqual(answer["explored"], findings)
+            self.assertEqual(answer["freeTime"], account)
             self.assertNotIn("private draft", json.dumps(answer))
 
     def test_history_cleanup_lists_then_removes_exact_ids_from_the_companion_chat(self):
