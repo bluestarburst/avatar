@@ -43,6 +43,9 @@ check. On failure they print bounded captured diagnostics. Set
 `ASSISTANT_TEST_JOBS=1` when debugging ordering or on a resource-constrained
 machine; the default is two independent checks at a time.
 
+Desktop and mobile Vitest use at most eight workers. Set `VITEST_MAX_WORKERS` to
+use fewer or more.
+
 ## Workspace checks and Hermes contracts
 
 In a fresh checkout, no manual package build is needed:

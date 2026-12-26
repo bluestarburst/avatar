@@ -205,13 +205,13 @@ export function LocalEngineCards({ client, runtime, chats, download, onSnapshot,
                     {client.local ? "This" : "That"} computer doesn’t have enough memory to run an AI well. Connect a service below instead.
                   </ProviderStatement>;
 
-  const keepReady = <KeepModelReady client={client} runtime={runtime} onSnapshot={onSnapshot} />;
+  const keepReady = (engine: "strata" | "avatar-llama") => <KeepModelReady client={client} runtime={runtime} onSnapshot={onSnapshot} engine={engine} />;
   return <EngineStates.Provider value={reportState}>
     {statement}
     <ProviderGrid title={client.local ? "On this computer" : "On that computer"} description="Private and free.">
-    <StrataCard client={client} keepReady={keepReady} hardware={hardware} managed={strata} onManagedChanged={reloadStrata} onChanged={onChanged}
+    <StrataCard client={client} keepReady={keepReady("strata")} hardware={hardware} managed={strata} onManagedChanged={reloadStrata} onChanged={onChanged}
       recommendation={autoPlan?.steps[0]?.engine === "strata" ? autoPlan.recommendation : undefined} />
-    <AvatarLlamaCard client={client} keepReady={keepReady} onChanged={onChanged} recommendation={recommendation}
+    <AvatarLlamaCard client={client} keepReady={keepReady("avatar-llama")} onChanged={onChanged} recommendation={recommendation}
       defaultEngine={autoPlan?.steps[0]?.engine === "avatar-llama"}
       stockRecommendation={stockRecommendation} onDefaultsChanged={() => setDefaultsRevision((n) => n + 1)} />
     <OllamaCard client={client} runtime={runtime} download={download} onSnapshot={onSnapshot} onChanged={onChanged} recommendation={recommendation} />
@@ -222,17 +222,24 @@ export function LocalEngineCards({ client, runtime, chats, download, onSnapshot,
   </EngineStates.Provider>;
 }
 
+/** What the setting changes about the memory an engine holds while idle. */
+const KEEP_READY_MEMORY = {
+  ollama: "Load Avatar’s Ollama model at launch and keep it in memory. When off, Ollama releases the model after 10 idle minutes. ",
+  strata: "Keep the model Avatar runs in Strata in memory. When off, Strata releases it after 30 idle minutes, and the next reply waits while it loads again. ",
+  "avatar-llama": "Keep the model in memory. When off, Avatar llama.cpp releases it after 30 idle minutes, and the next reply waits while it loads again. ",
+};
+
 /** One setting per computer, shown with each engine Avatar runs. */
 function KeepModelReady({ client, runtime, onSnapshot, engine }: {
   client: DeviceRuntimeClient;
   runtime: DeviceRuntimeSnapshot | null;
   onSnapshot(snapshot: DeviceRuntimeSnapshot): void;
-  engine?: "ollama";
+  engine: keyof typeof KEEP_READY_MEMORY;
 }) {
   return <ToggleField label="Keep the model ready" selected={runtime?.keepModelReady ?? false}
     disabled={!client.online || !runtime}
     onChange={value => void client.mutate({ keepModelReady: value }).then(onSnapshot).catch(() => undefined)}
-    description={`${engine === "ollama" ? "Load Avatar’s Ollama model at launch and keep it in memory. When off, Ollama releases the model after 10 idle minutes. " : ""}Replies start sooner because Avatar gets the model ready when you start typing, even if you don’t send the message.`} />;
+    description={`${KEEP_READY_MEMORY[engine]}Replies start sooner because Avatar gets the model ready when you start typing, even if you don’t send the message.`} />;
 }
 
 function OllamaCard({ client, runtime, download, onSnapshot, onChanged, recommendation }: {

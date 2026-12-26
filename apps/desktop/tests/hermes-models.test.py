@@ -642,6 +642,12 @@ class ModelContracts(unittest.TestCase):
             self.assertEqual(row['base_url'], 'http://127.0.0.1:8080/v1')
             with _config_profile_scope(profile):
                 self.assertNotEqual(load_config()['model'].get('provider'), 'strata')
+        # A model Strata unloaded while idle answers the next request; one still loading does not yet.
+        for value, state in (('unloaded', 'ready'), ('loading', 'starting')):
+            with patch.object(self.models, '_strata_health', lambda base: {**health, 'loaded': False}), \
+                 patch.object(self.models, '_http_get_json', lambda url, **kwargs:
+                              {'data': [{'id': 'inkling-2-mini', 'status': {'value': value}}]} if url.endswith('/v1/models') else None):
+                self.assertEqual(self.models.strata_status()['strata']['state'], state)
         # A server saved on another port is found there.
         from hermes_cli.config import save_config
         with _config_profile_scope('default'):

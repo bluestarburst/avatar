@@ -373,8 +373,8 @@ fn set_flag(args: &mut Vec<Value>, flag: &str, value: &str) {
     }
 }
 
-/// The run config to serve: the installer's, with this launch's window, memory reserve, name and sampling.
-fn serve_config(mut config: Value, request: &Request, window: u32, reserve_mib: u64, log: &Path) -> Result<Value, String> {
+/// The run config to serve: the installer's, with this launch's window, memory reserve, idle limit, name and sampling.
+fn serve_config(mut config: Value, request: &Request, window: u32, reserve_mib: u64, keep_ready: bool, log: &Path) -> Result<Value, String> {
     let args = config["args"].as_array_mut().ok_or("Strata's run config has no engine arguments.")?;
     set_flag(args, "--max-context", &window.to_string());
     set_flag(args, "--vram-reserve-mib", &reserve_mib.to_string());
@@ -384,6 +384,7 @@ fn serve_config(mut config: Value, request: &Request, window: u32, reserve_mib: 
     config["model_name"] = json!(request.model);
     config["log"] = json!(log.to_string_lossy());
     config["open_browser"] = json!(false);
+    config["idle_unload_s"] = json!(if keep_ready { 0 } else { fast_llama::IDLE_UNLOAD_SECONDS });
     if let Some(sampling) = &request.sampling {
         config["sampling"] = json!({"temperature": sampling.temperature, "top_p": sampling.top_p, "top_k": sampling.top_k, "min_p": sampling.min_p});
     }
@@ -396,6 +397,7 @@ struct Running {
     port: u16,
     window: u32,
     reserve_mib: u64,
+    keep_ready: bool,
     started: Instant,
     generation: u64,
 }
@@ -431,9 +433,20 @@ pub(crate) async fn resume(app: &tauri::AppHandle) {
     }
 }
 
+/// What the server says about itself. `loaded` is false while an idle model is unloaded; it still answers requests.
 async fn health(port: u16) -> Option<Value> {
     fast_llama::client().get(format!("http://127.0.0.1:{port}/health")).send().await.ok()?.json::<Value>().await.ok()
-        .filter(|health| health["service"] == "strata" && health["loaded"] == true)
+        .filter(|health| health["service"] == "strata")
+}
+
+/// Whether a request is running or waiting. A server that does not answer counts as busy, so it is left alone.
+async fn busy(port: u16) -> bool {
+    let Ok(response) = fast_llama::client().get(format!("http://127.0.0.1:{port}/status")).send().await else { return true };
+    response.json::<Value>().await.map_or(true, |status| occupied(&status))
+}
+
+fn occupied(status: &Value) -> bool {
+    status["busy"] != false || status["queued"] != 0
 }
 
 fn last_line(log: &Path) -> String {
@@ -448,12 +461,13 @@ async fn launch(app: &tauri::AppHandle, request: &Request) -> Result<Running, St
     let base = read_config(&record.config).ok_or("Strata's run config is unreadable. Remove the model and download it again.")?;
     let total = tauri::async_runtime::spawn_blocking(fast_llama::nvidia_memory).await.ok().flatten().map(|gpu| gpu.total_mib << 20);
     let reserve_mib = fast_llama::margin_mib(total, crate::vram_budget::read_percent(&crate::vram_budget::settings_path(app)?));
+    let keep_ready = fast_llama::keep_ready(app);
     let logs = root.join("logs");
     fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
     let (log, profile) = (logs.join("server.log"), root.join("home").join("avatar-serve.json"));
     let mut failure = String::new();
     for window in fast_llama::window_ladder(request.window) {
-        let config = serve_config(base.clone(), request, window, reserve_mib, &logs.join("engine.log"))?;
+        let config = serve_config(base.clone(), request, window, reserve_mib, keep_ready, &logs.join("engine.log"))?;
         fs::write(&profile, serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         let port = fast_llama::free_port(DEFAULT_PORT);
         let output = fs::File::create(&log).map_err(|e| e.to_string())?;
@@ -463,13 +477,13 @@ async fn launch(app: &tauri::AppHandle, request: &Request) -> Result<Running, St
             .spawn().map_err(|e| format!("Strata could not start: {e}"))?;
         let deadline = Instant::now() + START_TIMEOUT;
         while Instant::now() < deadline && child.try_wait().ok().flatten().is_none() {
-            if let Some(health) = health(port).await {
+            if let Some(health) = health(port).await.filter(|health| health["loaded"] == true) {
                 let window = health["max_context"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(window);
                 if window < fast_llama::MIN_WINDOW {
                     crate::local_tts::cancel_child(&mut child);
                     return Err("Strata could not fit the 64K context required by Hermes.".into());
                 }
-                return Ok(Running { child, request: request.clone(), port, window, reserve_mib, started: Instant::now(),
+                return Ok(Running { child, request: request.clone(), port, window, reserve_mib, keep_ready, started: Instant::now(),
                     generation: GENERATION.fetch_add(1, Ordering::SeqCst) + 1 });
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -574,15 +588,19 @@ pub(crate) async fn status(app: &tauri::AppHandle) -> Result<Value, String> {
 }
 
 /// Restarts a server that stops on its own, up to twice in ten minutes; ends when it is stopped or replaced.
+/// Strata reads its idle limit at start, so changing "Keep the model ready" also restarts it, between requests.
 async fn watch(app: tauri::AppHandle, mut generation: u64) {
     let mut crashes: VecDeque<Instant> = VecDeque::new();
     loop {
         tokio::time::sleep(Duration::from_secs(5)).await;
         let mut slot = RUNNING.lock().await;
         let Some(running) = slot.as_mut().filter(|r| r.generation == generation) else { return };
-        if running.child.try_wait().ok().flatten().is_none() { continue; }
-        crashes.retain(|at| at.elapsed() < Duration::from_secs(600));
-        crashes.push_back(Instant::now());
+        if running.child.try_wait().ok().flatten().is_none() {
+            if running.keep_ready == fast_llama::keep_ready(&app) || busy(running.port).await { continue; }
+        } else {
+            crashes.retain(|at| at.elapsed() < Duration::from_secs(600));
+            crashes.push_back(Instant::now());
+        }
         let request = running.request.clone();
         crate::local_tts::cancel_child(&mut running.child);
         *slot = None;
@@ -623,13 +641,25 @@ mod tests {
     #[test]
     fn serve_config_overrides_the_installers_window_reserve_name_and_sampling() {
         let base = json!({"args": ["--pack", "/p", "--max-context", "131072", "--kv-resident", "4096"], "model_name": "x", "qwen4_mtp": "/m"});
-        let config = serve_config(base, &request(), 262_144, 2456, Path::new("/log")).unwrap();
+        let config = serve_config(base, &request(), 262_144, 2456, false, Path::new("/log")).unwrap();
         assert_eq!(config["args"], json!(["--pack", "/p", "--max-context", "262144", "--kv-resident", "32768", "--vram-reserve-mib", "2456",
             "--conversation-cache-mib", "4096", "--conversation-cache-min-free-mib", "2560"]));
         assert_eq!(config["model_name"], "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS");
         assert_eq!(config["sampling"]["top_k"], 20);
         assert_eq!(config["qwen4_mtp"], "/m");
-        assert!(serve_config(json!({}), &request(), 65_536, 1, Path::new("/log")).is_err());
+        assert_eq!(config["idle_unload_s"], 1800);
+        // The installer's config may carry a limit of its own; "Keep the model ready" turns it off.
+        let kept = serve_config(json!({"args": [], "idle_unload_s": 60}), &request(), 262_144, 2456, true, Path::new("/log")).unwrap();
+        assert_eq!(kept["idle_unload_s"], 0);
+        assert!(serve_config(json!({}), &request(), 65_536, 1, false, Path::new("/log")).is_err());
+    }
+
+    #[test]
+    fn a_setting_change_never_restarts_a_server_with_work_or_an_unknown_state() {
+        assert!(!occupied(&json!({"busy": false, "queued": 0})));
+        for status in [json!({"busy": true, "queued": 0}), json!({"busy": false, "queued": 1}), json!({})] {
+            assert!(occupied(&status), "{status}");
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import { dirname, resolve } from "node:path";
 import { existsSync, realpathSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -27,10 +28,13 @@ const testExecArgv = process.allowedNodeEnvironmentFlags.has("--experimental-web
   ? ["--no-experimental-webstorage"]
   : [];
 
+// Every worker loads the whole app. One per CPU takes 5 GB or more on a large PC and starves other work.
+const testWorkers = Math.min(8, Math.max(1, availableParallelism() - 1));
+
 export default defineConfig({
   envDir: assistantRoot,
   clearScreen: false,
-  test: { execArgv: testExecArgv },
+  test: { execArgv: testExecArgv, maxWorkers: testWorkers },
   plugins: [react(), tailwindcss()],
   server: {
     host: tauriDevHost ?? "127.0.0.1",

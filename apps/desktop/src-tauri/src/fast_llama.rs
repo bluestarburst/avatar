@@ -56,6 +56,10 @@ const SETTLE_SAMPLES: u32 = 3;
 const PRESSURE_SAMPLES: u32 = 2;
 const RECOVERY_SAMPLES: u32 = 36;
 const RECOVERY_GAIN_MIB: u64 = 2048;
+/// With "Keep the model ready" off, Strata and Avatar llama.cpp give a model's RAM and GPU
+/// memory back after this long without a request. The server stays up, and the next request
+/// loads the model again.
+pub(crate) const IDLE_UNLOAD_SECONDS: u64 = 1800;
 
 struct Asset {
     name: &'static str,
@@ -373,7 +377,7 @@ impl Sampling {
 
 /// The llama-server arguments for a request on this computer.
 /// `window` None lets fit choose the window, no smaller than `FIT_MIN_WINDOW`.
-pub(crate) fn launch_args(request: &ServeRequest, models: &Path, window: Option<u32>, kv: &str, margin_mib: u64, port: u16, shares_cpu: bool) -> Vec<String> {
+pub(crate) fn launch_args(request: &ServeRequest, models: &Path, window: Option<u32>, kv: &str, margin_mib: u64, port: u16, shares_cpu: bool, keep_ready: bool) -> Vec<String> {
     let mut args: Vec<String> = vec![
         "-m".into(), models.join(&request.file).to_string_lossy().into_owned(),
         "--alias".into(), model_id(&request.file),
@@ -400,6 +404,9 @@ pub(crate) fn launch_args(request: &ServeRequest, models: &Path, window: Option<
     // power with every app. Low priority lets the app in front go first.
     if shares_cpu {
         args.extend(["--prio".into(), "-1".into()]);
+    }
+    if !keep_ready {
+        args.extend(["--sleep-idle-seconds".into(), IDLE_UNLOAD_SECONDS.to_string()]);
     }
     if request.lazy {
         args.extend(["--lazy-mode".into(), "on".into()]);
@@ -479,6 +486,7 @@ struct Running {
     margin_mib: u64,
     /// Free GPU memory when this launch began, before the model loaded.
     free_at_launch_mib: Option<u64>,
+    keep_ready: bool,
     started: Instant,
     generation: u64,
 }
@@ -555,6 +563,16 @@ async fn healthy(port: u16) -> bool {
     client().get(format!("http://127.0.0.1:{port}/health")).send().await.is_ok_and(|r| r.status().is_success())
 }
 
+pub(crate) fn keep_ready(app: &tauri::AppHandle) -> bool {
+    crate::ollama_residency::state(app).is_ok_and(|state| state.keep_model_ready)
+}
+
+/// Whether the server unloaded its idle model. Reading `/slots` would load it again; `/props` does not.
+async fn asleep(port: u16) -> bool {
+    let Ok(response) = client().get(format!("http://127.0.0.1:{port}/props")).send().await else { return false };
+    response.json::<Value>().await.is_ok_and(|props| props["is_sleeping"] == true)
+}
+
 /// The window the server holds, from its one slot.
 async fn served_window(port: u16) -> Option<u32> {
     let slots = client().get(format!("http://127.0.0.1:{port}/slots")).send().await.ok()?.json::<Value>().await.ok()?;
@@ -609,6 +627,7 @@ async fn launch(app: &tauri::AppHandle, request: &ServeRequest) -> Result<Runnin
     let draft_head = if request.spec.as_deref() == Some("mtp") { DRAFT_HEAD_MIB } else { 0 };
     let margin = margin_mib(hardware.map(|g| g.total_mib * MIB), budget) + draft_head;
     let shares_cpu = hardware.is_none();
+    let keep_ready = keep_ready(app);
     let log = log_path(&root);
     fs::create_dir_all(log.parent().unwrap()).map_err(|e| e.to_string())?;
     let mut last_error = String::new();
@@ -628,7 +647,7 @@ async fn launch(app: &tauri::AppHandle, request: &ServeRequest) -> Result<Runnin
             .map(|g| g.total_mib.saturating_sub(g.used_mib));
         let output = fs::File::create(&log).map_err(|e| e.to_string())?;
         let mut child = crate::hidden_process::command(&binary)
-            .args(launch_args(request, &models, window, &kv, margin, port, shares_cpu))
+            .args(launch_args(request, &models, window, &kv, margin, port, shares_cpu, keep_ready))
             .current_dir(binary.parent().unwrap())
             .stdin(Stdio::null()).stdout(output.try_clone().map_err(|e| e.to_string())?).stderr(output)
             .spawn().map_err(|e| format!("Avatar llama.cpp could not start: {e}"))?;
@@ -651,7 +670,7 @@ async fn launch(app: &tauri::AppHandle, request: &ServeRequest) -> Result<Runnin
                 }
                 let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
                 return Ok(Running { child, request: request.clone(), port, window: served.unwrap_or(FIT_MIN_WINDOW), kv,
-                    margin_mib: margin, free_at_launch_mib, started: Instant::now(), generation });
+                    margin_mib: margin, free_at_launch_mib, keep_ready, started: Instant::now(), generation });
             }
             if child.try_wait().ok().flatten().is_some() { exited = true; break; }
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -771,12 +790,13 @@ async fn govern(app: tauri::AppHandle, mut generation: u64) {
     let mut crashes: Vec<Instant> = Vec::new();
     loop {
         tokio::time::sleep(SAMPLE_EVERY).await;
-        let (port, request, margin, exited) = {
+        let (port, request, margin, kept_ready, exited) = {
             let mut slot = RUNNING.lock().await;
             let Some(running) = slot.as_mut().filter(|r| r.generation == generation) else { return };
             let exited = running.child.try_wait().ok().flatten().is_some();
-            (running.port, running.request.clone(), running.margin_mib, exited)
+            (running.port, running.request.clone(), running.margin_mib, running.keep_ready, exited)
         };
+        let sleeping = !exited && asleep(port).await;
         let action = if exited {
             crashes.retain(|at| at.elapsed() < Duration::from_secs(600));
             crashes.push(Instant::now());
@@ -788,6 +808,12 @@ async fn govern(app: tauri::AppHandle, mut generation: u64) {
                 return;
             }
             ("restart", "the server stopped".to_owned())
+        } else if kept_ready != keep_ready(&app) {
+            ("setting", "\"Keep the model ready\" changed".to_owned())
+        } else if sleeping {
+            // The memory an unloaded model gave back is not room for a larger launch.
+            (pressure, roomy) = (0, 0);
+            continue;
         } else {
             let Some(gpu) = tauri::async_runtime::spawn_blocking(nvidia_memory).await.ok().flatten() else { continue };
             let free = gpu.total_mib.saturating_sub(gpu.used_mib);
@@ -808,7 +834,7 @@ async fn govern(app: tauri::AppHandle, mut generation: u64) {
                 continue;
             }
         };
-        if !exited && busy(port).await { continue; }
+        if !exited && !sleeping && busy(port).await { continue; }
         note(action.0, action.1);
         pressure = 0;
         roomy = 0;
@@ -897,9 +923,11 @@ mod tests {
 
     #[test]
     fn launch_uses_two_shared_slots_fit_and_the_models_draft() {
-        let args = launch_args(&request(), Path::new("/m"), Some(262_144), "q8_0", 2456, 18480, false).join(" ");
-        assert!(!args.contains("--prio"), "{args}");
-        assert!(launch_args(&request(), Path::new("/m"), Some(65_536), "q8_0", 1536, 1, true).join(" ").contains("--prio -1"));
+        let args = launch_args(&request(), Path::new("/m"), Some(262_144), "q8_0", 2456, 18480, false, true).join(" ");
+        assert!(!args.contains("--prio") && !args.contains("--sleep-idle-seconds"), "{args}");
+        let released = launch_args(&request(), Path::new("/m"), Some(65_536), "q8_0", 1536, 1, false, false).join(" ");
+        assert!(released.contains("--sleep-idle-seconds 1800"), "{released}");
+        assert!(launch_args(&request(), Path::new("/m"), Some(65_536), "q8_0", 1536, 1, true, true).join(" ").contains("--prio -1"));
         assert!(args.contains("-c 262144 -np 2 --kv-unified --no-cache-idle-slots --n-predict 32768"), "{args}");
         assert!(args.contains("--fit on --fit-target 2456"), "{args}");
         assert!(args.contains("-b 4096 -ub 2048"), "{args}");
@@ -909,13 +937,13 @@ mod tests {
         assert!(args.contains("mmproj-Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS.gguf --no-mmproj-offload"), "{args}");
         assert!(args.contains("--temp 1 --top-p 0.95 --top-k 20 --min-p 0"), "{args}");
         let dflash = ServeRequest { spec: Some("dflash2".into()), draft: Some("d.gguf".into()), draft_max: None, lazy: false, ..request() };
-        let args = launch_args(&dflash, Path::new("/m"), Some(131_072), "q8_0", 1536, 18480, false).join(" ");
+        let args = launch_args(&dflash, Path::new("/m"), Some(131_072), "q8_0", 1536, 18480, false, true).join(" ");
         assert!(args.contains("--spec-type draft-dflash2 --spec-draft-n-max 3"), "{args}");
         assert!(!args.contains("lazy-mode"), "{args}");
         let missing_draft = ServeRequest { draft: None, ..dflash };
-        assert!(!launch_args(&missing_draft, Path::new("/m"), Some(131_072), "q8_0", 1536, 1, false).join(" ").contains("spec-type"));
+        assert!(!launch_args(&missing_draft, Path::new("/m"), Some(131_072), "q8_0", 1536, 1, false, true).join(" ").contains("spec-type"));
         // A dense model leaves the window to fit and may use a q4_0 cache.
-        let dense = launch_args(&ServeRequest { fit_window: true, ..request() }, Path::new("/m"), None, "q4_0", 2456, 1, false).join(" ");
+        let dense = launch_args(&ServeRequest { fit_window: true, ..request() }, Path::new("/m"), None, "q4_0", 2456, 1, false, true).join(" ");
         assert!(dense.contains("--fit-ctx 65536") && !dense.contains(" -c "), "{dense}");
         assert!(dense.contains("-ctk q4_0 -ctv q4_0"), "{dense}");
     }
