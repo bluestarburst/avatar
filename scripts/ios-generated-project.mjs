@@ -165,6 +165,14 @@ export function patchIosFilesInfo(source) {
   return next.replace(versionLine, `${versionLine}        UIFileSharingEnabled: true\n        LSSupportsOpeningDocumentsInPlace: true\n`);
 }
 
+/** OpenRTC's network stack uses libresolv, which Tauri's `frameworks` setting cannot name. */
+export function patchIosSystemLibraries(source) {
+  const next = source.replace(/^      - sdk: libresolv\.tbd\n/gm, "");
+  const marker = "      - sdk: Security.framework\n";
+  if (!next.includes(marker)) throw new Error("The generated iOS project no longer has the expected system framework list.");
+  return next.replace(marker, `${marker}      - sdk: libresolv.tbd\n`);
+}
+
 /** Splice the committed tao scene workaround into Tauri's generated main.mm. */
 export function patchIosMainSource(source, workaround) {
   const block = workaroundBegin + workaround.replace(/\n*$/, "\n") + workaroundEnd;

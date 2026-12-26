@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { IOS_MICROPHONE_USAGE, patchIosCallInfo, patchIosFilesInfo, patchIosMainSource, patchIosSceneManifest, patchIosProjectSpec } from "../ios-generated-project.mjs";
+import { IOS_MICROPHONE_USAGE, patchIosCallInfo, patchIosFilesInfo, patchIosMainSource, patchIosSceneManifest, patchIosProjectSpec, patchIosSystemLibraries } from "../ios-generated-project.mjs";
 
 const assistantRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const options = {
@@ -136,6 +136,18 @@ test("generated iOS Info.plist shows the app's folder in the Files app exactly o
   const once = patchIosFilesInfo(freshSpec);
   assert.equal(patchIosFilesInfo(once), once);
   assert.match(once, /        UIFileSharingEnabled: true\n        LSSupportsOpeningDocumentsInPlace: true\n/u);
+});
+
+test("both iOS build routes link libresolv exactly once", async () => {
+  // Without it the final link fails on OpenRTC's `_res_9_*` symbols.
+  const spec = "    dependencies:\n      - framework: libapp.a\n      - sdk: Security.framework\n      - sdk: UIKit.framework\n";
+  const once = patchIosSystemLibraries(spec);
+  assert.equal(patchIosSystemLibraries(once), once);
+  assert.match(once, /      - sdk: Security\.framework\n      - sdk: libresolv\.tbd\n      - sdk: UIKit\.framework\n/u);
+  assert.throws(() => patchIosSystemLibraries("    dependencies:\n"), /system framework list/u);
+  for (const script of ["prepare-mobile-llm.mjs", "prepare-avatar-ios.mjs"]) {
+    assert.match(await readFile(resolve(assistantRoot, "scripts", script), "utf8"), /= ?patchIosSystemLibraries\(/u, script);
+  }
 });
 
 test("generated iOS main.mm receives the committed tao scene workaround exactly once", async () => {

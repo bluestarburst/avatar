@@ -32,7 +32,7 @@ assistant-local-speech = { path = "../../../crates/local-speech" }
 assistant-native-transport-trust = { path = "../../../crates/native-transport-trust" }
 keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service"] }
 ollama-rs = { version = "0.3.5", default-features = false, features = ["rustls", "stream"] }
-openrtc-tauri-plugin = { version = "=3.4.0", default-features = false, features = ["transport-webrtc", "transport-lan"] }
+openrtc-tauri-plugin = { version = "=3.5.0", default-features = false, features = ["transport-webrtc", "transport-lan"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 flate2 = "1"
 fs2 = "0.4"
@@ -72,19 +72,20 @@ default = ["standalone"]
 standalone = []
 custom-protocol = ["tauri/custom-protocol"]
 
-# OpenRTC 3.1.0 transport-webrtc uses the preferred transport API from this
-# pinned Iroh revision. Keep the same standalone patch as OpenRTC's release.
+# OpenRTC 3.5.0 builds on this pinned Iroh 1.7.0 fork. Keep the same patches as
+# OpenRTC's release.
 [patch.crates-io]
-iroh = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
-iroh-base = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
-iroh-dns = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
-iroh-relay = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+iroh = { git = "https://github.com/bluestarburst/iroh.git", rev = "1bcb905a38ad99840df7185b6f96c35329675291" }
+n0-dns-resolver = { git = "https://github.com/bluestarburst/iroh.git", rev = "1bcb905a38ad99840df7185b6f96c35329675291" }
+iroh-base = { git = "https://github.com/bluestarburst/iroh.git", rev = "1bcb905a38ad99840df7185b6f96c35329675291" }
+iroh-dns = { git = "https://github.com/bluestarburst/iroh.git", rev = "1bcb905a38ad99840df7185b6f96c35329675291" }
+iroh-relay = { git = "https://github.com/bluestarburst/iroh.git", rev = "1bcb905a38ad99840df7185b6f96c35329675291" }
 
-# Complete the immutable OpenRTC 3.1 native dependency cohort.
-noq = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
-noq-proto = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
-hyper-util = { git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
-reqwest013 = { package = "reqwest", git = "https://github.com/bluestarburst/iroh.git", rev = "241c9521a28fb04da632ba02f2ff177d02b5cb96" }
+# Complete the immutable OpenRTC 3.5 native dependency cohort.
+noq = { git = "https://github.com/bluestarburst/iroh.git", rev = "1bcb905a38ad99840df7185b6f96c35329675291" }
+noq-proto = { git = "https://github.com/bluestarburst/iroh.git", rev = "1bcb905a38ad99840df7185b6f96c35329675291" }
+hyper-util = { git = "https://github.com/bluestarburst/iroh.git", rev = "1bcb905a38ad99840df7185b6f96c35329675291" }
+reqwest013 = { package = "reqwest", git = "https://github.com/bluestarburst/iroh.git", rev = "1bcb905a38ad99840df7185b6f96c35329675291" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell"] }

@@ -7,6 +7,8 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
+import { patchIosSystemLibraries } from "./ios-generated-project.mjs";
+
 const root = fileURLToPath(new URL("../", import.meta.url));
 const name = "llama-b10000-xcframework.zip";
 const artifact = {
@@ -72,7 +74,7 @@ if (process.argv.includes("--xcode") || (await exists(spec))) {
     "        weak: true",
     "        codeSign: true",
   ].join("\n");
-  let source = await readFile(spec, "utf8");
+  let source = patchIosSystemLibraries(await readFile(spec, "utf8"));
   // Drop any earlier llama.xcframework entry before adding the current one.
   source = source.replace(/      - framework: [^\n]*llama\.xcframework\n(?:        [^\n]*\n)*/g, "");
   const anchor = "      - framework: libapp.a";

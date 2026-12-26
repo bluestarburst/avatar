@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  openrtc: 3.4.0
+  openrtc: 3.5.0
 
 packageExtensionsChecksum: sha256-cJaACgkhhUtJz1d1bVdP3GFpauNSNvrt67th3f7Zj/g=
 
@@ -59,8 +59,8 @@ importers:
         specifier: ^1.23.0
         version: 1.31.0(react@19.2.3)
       openrtc:
-        specifier: 3.4.0
-        version: 3.4.0(@types/react@19.2.18)(react@19.2.3)(zod@4.4.3)
+        specifier: 3.5.0
+        version: 3.5.0(@types/react@19.2.18)(react@19.2.3)(zod@4.4.3)
       react:
         specifier: 19.2.3
         version: 19.2.3
@@ -480,14 +480,14 @@ importers:
         specifier: 1.27.0
         version: 1.27.0
       openrtc:
-        specifier: 3.4.0
-        version: 3.4.0(@types/react@19.2.18)(react@19.2.3)(zod@4.4.3)
+        specifier: 3.5.0
+        version: 3.5.0(@types/react@19.2.18)(react@19.2.3)(zod@4.4.3)
       openrtc-file-transfer:
-        specifier: 3.4.0
-        version: 3.4.0(openrtc@3.4.0(zod@4.4.3))
+        specifier: 3.5.0
+        version: 3.5.0(openrtc@3.5.0(zod@4.4.3))
       openrtc-tauri:
-        specifier: 3.4.0
-        version: 3.4.0(@tauri-apps/api@2.11.1)(zod@4.4.3)
+        specifier: 3.5.0
+        version: 3.5.0(@tauri-apps/api@2.11.1)(zod@4.4.3)
       phonemizer:
         specifier: 1.2.1
         version: 1.2.1
@@ -3070,18 +3070,18 @@ packages:
   onnxruntime-web@1.29.0:
     resolution: {integrity: sha512-LuQlpX6MFLJZu756erwUeb1mNfoJGbs1kzDwJGNlf5RvfYMdqhcY3vNpDPK40CUV2HoWTkIj+uS0o36GFHjeYw==}
 
-  openrtc-file-transfer@3.4.0:
-    resolution: {integrity: sha512-OZxeD4FaguZtKMENgw2jxB/WUybtR2cIofDWYcmN5OcJiLjAhIm7MW+s99KCQEJPEtRicdb5/GqiU5Gkwvqk3g==}
+  openrtc-file-transfer@3.5.0:
+    resolution: {integrity: sha512-92fPK8DVMp/+ikoAKtXlatFWmWGQvkkbfiUjmYCkIhkPfvP5U09PNBKW99jl94pP21bx92aiLz+0n2jijN+2nw==}
     peerDependencies:
-      openrtc: 3.4.0
+      openrtc: 3.5.0
 
-  openrtc-tauri@3.4.0:
-    resolution: {integrity: sha512-OrEMUJOPunHS94sHCgw3WPTzo/qIxq3SqLEvO+pd/RkS9zPeZzdgZKtzH4tE/Bk4FORVGiVukWo4+/bNX5Nz9g==}
+  openrtc-tauri@3.5.0:
+    resolution: {integrity: sha512-oaZC/07/F7nxvh+i/z4Ri1g/3PQzolFrosaY/KXVJTeZyAW48NVXnRdUuWIBjjqK4px+hwTHKfe3Ix07LDDSNQ==}
     peerDependencies:
       '@tauri-apps/api': ^2.0.0
 
-  openrtc@3.4.0:
-    resolution: {integrity: sha512-Nw2X9OFlsHqSf0LjriD9kkuabS3HET8dD8hii4Q+mnT5iUqYqvlDFqm2nGGz5v+xrMITimLOf/kMVN+xdgs/zw==}
+  openrtc@3.5.0:
+    resolution: {integrity: sha512-hNd3yfYHcUuLaCEwl6M/sXOuX1kC4odDhYoYruPJ73BdjbjupsbGOzm2bPFKPUjYW3Hnl+b8a/JE4ebQNUz5rg==}
 
   parse-entities@4.0.2:
     resolution: {integrity: sha512-GG2AQYWoLgL877gQIKeRPGO1xF9+eG1ujIb5soS5gPvLQ1y2o8FL90w2QWNdf9I361Mpp7726c+lj3U0qK1uGw==}
@@ -6089,22 +6089,22 @@ snapshots:
       platform: 1.3.6
       protobufjs: 7.6.5
 
-  openrtc-file-transfer@3.4.0(openrtc@3.4.0(zod@4.4.3)):
+  openrtc-file-transfer@3.5.0(openrtc@3.5.0(zod@4.4.3)):
     dependencies:
       '@noble/hashes': 1.8.0
-      openrtc: 3.4.0(@types/react@19.2.18)(react@19.2.3)(zod@4.4.3)
+      openrtc: 3.5.0(@types/react@19.2.18)(react@19.2.3)(zod@4.4.3)
 
-  openrtc-tauri@3.4.0(@tauri-apps/api@2.11.1)(zod@4.4.3):
+  openrtc-tauri@3.5.0(@tauri-apps/api@2.11.1)(zod@4.4.3):
     dependencies:
       '@tauri-apps/api': 2.11.1
-      openrtc: 3.4.0(@types/react@19.2.18)(react@19.2.3)(zod@4.4.3)
+      openrtc: 3.5.0(@types/react@19.2.18)(react@19.2.3)(zod@4.4.3)
     transitivePeerDependencies:
       - '@types/react'
       - react
       - solid-js
       - zod
 
-  openrtc@3.4.0(@types/react@19.2.18)(react@19.2.3)(zod@4.4.3):
+  openrtc@3.5.0(@types/react@19.2.18)(react@19.2.3)(zod@4.4.3):
     dependencies:
       '@moq/net': 0.1.9(@types/react@19.2.18)(react@19.2.3)(zod@4.4.3)
       '@noble/ciphers': 2.3.0
