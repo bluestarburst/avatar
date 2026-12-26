@@ -5,6 +5,7 @@ import type { HarnessAdapter, HarnessEvent } from "@assistant/adapters";
 import {
   ConversationWorkspaceController,
   conversationWorkspaceValueDigest,
+  DEVICE_ACCESS_REVOKED,
   createDeviceEnrollmentResult,
   createPairingIdentity,
   signConversationWorkspaceEnvelope,
@@ -1314,6 +1315,39 @@ describe("mobile app shell", () => {
     const plane = controlPlaneHarness.instances.at(-1)!;
     await vi.waitFor(() => expect(plane.enrollmentRequests.some((request) => request.targetDeviceId === "desktop")).toBe(true));
     expect(mobile.view().enrollmentStatus).toBe("enrolled");
+    await mobile.stop();
+  });
+
+  it.each([
+    { refusal: "a revoked phone", message: DEVICE_ACCESS_REVOKED, status: "error" },
+    { refusal: "a host that is still starting", message: "Conversation storage is still starting.", status: "current" },
+  ])("syncs beside the refresh, and ends as $status when $refusal is refused mid-sync", async ({ message, status }) => {
+    const host = await createPairingIdentity("desktop");
+    const saved = pairedPersistence();
+    let finishSync!: () => void;
+    const renew = vi.spyOn(ConversationWorkspaceController.prototype, "renewActiveConversationSubscription")
+      .mockReturnValue(new Promise(resolve => { finishSync = resolve; }));
+    const mobile = new MobileBrowserMeshChat({
+      apiKey: "pk", auth, principalId, deviceId: "phone", displayName: "Phone",
+      deviceEnrollmentPersistence: { ...saved, loadHost: () => ({ ...saved.loadHost(), hostSigningPublicKey: host.publicKey as never }) },
+    });
+    const started = mobile.start();
+    const plane = controlPlaneHarness.instances.at(-1)!;
+    // Sync is under way while the host has not answered the refresh.
+    await vi.waitFor(() => expect(renew).toHaveBeenCalled());
+    await vi.waitFor(() => expect(plane.enrollmentRequests).toHaveLength(1));
+    expect(mobile.view().workspaceStatus).toBe("syncing");
+    const refresh = await verifyDeviceEnrollmentRequest(plane.enrollmentRequests[0]!.request, {
+      expectedSenderDeviceId: "phone", expectedTargetDeviceId: "desktop",
+    });
+    await plane.emitConversation({ type: "device_enrollment_result", payload: {
+      senderDeviceId: "desktop", targetDeviceId: "phone",
+      result: await createDeviceEnrollmentResult(host, { requestId: refresh.requestId, targetDeviceId: "phone", accepted: false, message }),
+    } });
+    finishSync();
+    await started;
+    expect(mobile.view()).toMatchObject({ workspaceStatus: status, connectionMessage: message,
+      enrollmentStatus: status === "current" ? "enrolled" : "error" });
     await mobile.stop();
   });
 

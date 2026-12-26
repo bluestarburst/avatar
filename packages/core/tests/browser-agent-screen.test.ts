@@ -56,7 +56,7 @@ describe("Agent Screen protected peer stream", () => {
     expect(plane.getSnapshot().applicationRouteRevision).toBe(1);
   });
 
-  it("requires both a settled peer and a public capability connection for native commands", async () => {
+  it("requires a routable device and a public capability connection for native commands", async () => {
     const plane = createAssistantBrowserOpenRtcControlPlane({
       apiKey: "pk_test_assistant",
       principalId: "same-account",
@@ -65,22 +65,30 @@ describe("Agent Screen protected peer stream", () => {
       displayName: "Test",
       deviceId: "mobile",
     }) as any;
-    plane.roster.set("runtime-desktop", runtimeDevice("runtime-desktop", "desktop"));
-    plane.client = {
-      peers: { waitConnected: vi.fn().mockResolvedValue({ peerId: "device-id-desktop", settledReady: true }) },
-    };
+    const status = (settledReady: boolean) => ({ ...runtimeDevice("runtime-desktop", "desktop"),
+      presenceStatus: "online", connectionStatus: "connected", settledReady });
+    plane.nativeConversationChannel = {};
+    plane.client = {};
+    vi.useFakeTimers();
+    try {
+      const unavailable = async () => {
+        const result = expect(plane.nativePeerIdForAssistantDevice("desktop")).rejects.toThrow("no public connection");
+        await vi.advanceTimersByTimeAsync(30_000);
+        await result;
+      };
+      await expect(plane.nativePeerIdForAssistantDevice("desktop")).rejects.toThrow("No OpenRTC route");
+      plane.roster.set("runtime-desktop", status(true));
+      await unavailable();
 
-    await expect(plane.nativePeerIdForAssistantDevice("desktop")).rejects.toThrow("no public connection");
-    expect(plane.client.peers.waitConnected).toHaveBeenCalledWith("runtime-desktop", expect.any(Number));
+      plane.screenConnections.set("peer-desktop", { peerId: "peer-desktop" });
+      plane.publicConnectionRuntimeDeviceIds.set("peer-desktop", "runtime-desktop");
+      await expect(plane.nativePeerIdForAssistantDevice("desktop")).resolves.toBe("peer-desktop");
 
-    plane.screenConnections.set("peer-desktop", { peerId: "peer-desktop" });
-    plane.publicConnectionRuntimeDeviceIds.set("peer-desktop", "runtime-desktop");
-    await expect(plane.nativePeerIdForAssistantDevice("desktop")).resolves.toBe("peer-desktop");
-
-    plane.client.peers.waitConnected.mockResolvedValue({ peerId: "peer-desktop", settledReady: false });
-    await expect(plane.nativePeerIdForAssistantDevice("desktop")).rejects.toThrow("no public connection");
-    plane.client.peers.waitConnected.mockResolvedValue(null);
-    await expect(plane.nativePeerIdForAssistantDevice("desktop")).rejects.toThrow("no public connection");
+      plane.roster.set("runtime-desktop", status(false));
+      await unavailable();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sends captures through the protected screen channel for the resolved device", async () => {
@@ -90,7 +98,7 @@ describe("Agent Screen protected peer stream", () => {
       displayName: "Host", deviceId: "desktop",
     }) as any;
     plane.started = true;
-    plane.client = { peers: { waitConnected: vi.fn().mockResolvedValue({ peerId: "peer-mobile", settledReady: true }) } };
+    plane.client = {};
     plane.roster.set("runtime-mobile", runtimeDevice("runtime-mobile", "mobile"));
     plane.screenConnections.set("peer-mobile", { peerId: "peer-mobile" });
     plane.publicConnectionRuntimeDeviceIds.set("peer-mobile", "runtime-mobile");

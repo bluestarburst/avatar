@@ -39,6 +39,7 @@ import {
   type ConversationWireMessage,
   type MarkdownReport,
   type ToolResultImage,
+  DEVICE_ACCESS_REVOKED,
   verifyDeviceEnrollmentResult,
 } from "@assistant/core/conversation";
 import {
@@ -232,6 +233,8 @@ export class MobileBrowserMeshChat {
   private screenFrame?: AgentScreenFrame;
   private workspaceUnsubscribe?: () => void;
   private workspaceStatus: MobileMeshView["workspaceStatus"] = "offline";
+  /** The computer answered that the user revoked this phone, and has not accepted it since. */
+  private hostAccessRevoked = false;
   private workspaceHostWasOnline = false;
   private workspaceRouteRevision = -1;
   private workspaceIntentToHydrate?: MobileConversationWorkspaceIntent;
@@ -1809,6 +1812,7 @@ export class MobileBrowserMeshChat {
         if (!result.accepted) {
           // Say why, even when a background refresh of a saved enrollment is refused.
           this.connectionMessage = result.message;
+          if (pending.quiet && result.message === DEVICE_ACCESS_REVOKED) this.stopRevokedWorkspace();
           throw new Error(result.message);
         }
         if (
@@ -1839,12 +1843,15 @@ export class MobileBrowserMeshChat {
           enrolledAt: result.decidedAt,
         };
         await this.deviceEnrollmentPersistence.storeHost(this.enrolledHost);
+        const wasRevoked = this.hostAccessRevoked;
+        this.hostAccessRevoked = false;
         if (sameEnrollment) {
           // A refresh of the same pairing only renews the authority epoch; keep
           // the live workspace, which is already synchronizing.
           this.enrollmentStatus = "enrolled";
           this.connectionMessage = result.message;
           pending.resolve();
+          if (wasRevoked) void this.synchronizeWorkspace();
           if (previous?.harnessAuthorityEpoch !== result.harnessAuthorityEpoch) {
             void this.refreshHarnessFleet().catch(() => undefined);
           }
@@ -2005,9 +2012,10 @@ export class MobileBrowserMeshChat {
     }
     if (workspaceHostIsOnline) {
       if (routeChanged || !this.workspaceHostWasOnline) {
-        // Re-confirm the enrollment whenever the host comes online. It keeps
-        // the pinned host key, picks up the host's current authority epoch
-        // and pairing, then synchronizes. No user action is needed.
+        // Synchronize at once and re-confirm the enrollment beside it. The host
+        // checks its own pairing on every request, so sync never waits for the
+        // answer. The refresh keeps the pinned host key and picks up the host's
+        // current authority epoch and pairing. No user action is needed.
         if (!this.workspaceController && this.enrolledHost && !supportsWorkspaceEnrollment(this.enrolledHost)) {
           // A saved enrollment describes the protocol negotiated at that time.
           void this.enrollWithHost(this.enrolledHost.hostDeviceId).catch(() => undefined);
@@ -2247,6 +2255,7 @@ export class MobileBrowserMeshChat {
             phase: "dispatch",
           });
           try {
+            if (this.hostAccessRevoked) throw new Error(DEVICE_ACCESS_REVOKED);
             await this.plane.sendConversationWorkspaceEnvelope(envelope);
           } catch (error) {
             emitDeviceDebugEvent("conversation-trace", {
@@ -2305,8 +2314,20 @@ export class MobileBrowserMeshChat {
     return true;
   }
 
+  /**
+   * The computer refused this phone after sync had already started beside the
+   * enrollment refresh. What the phone saved stays; nothing more is asked for
+   * until the computer accepts it again.
+   */
+  private stopRevokedWorkspace(): void {
+    this.hostAccessRevoked = true;
+    this.enrollmentStatus = "error";
+    this.workspaceStatus = "error";
+    this.workspaceController?.cancelPendingResultRequests();
+  }
+
   private synchronizeWorkspace(): Promise<void> {
-    if (!this.workspaceController) return Promise.resolve();
+    if (!this.workspaceController || this.hostAccessRevoked) return Promise.resolve();
     if (this.workspaceSyncPromise) return this.workspaceSyncPromise;
     const sync = this.performWorkspaceSync().finally(() => {
       if (this.workspaceSyncPromise === sync) {
@@ -2332,10 +2353,12 @@ export class MobileBrowserMeshChat {
       await this.syncWarmHistory(controller);
       await controller.flushOutbox();
       await controller.renewActiveConversationSubscription();
+      if (this.hostAccessRevoked) return;
       this.workspaceStatus = "current";
       emitDeviceDebugEvent("conversation-trace", { traceKind: "mobile-workspace-current" });
       this.notify();
     } catch (error) {
+      if (this.hostAccessRevoked) return;
       const routeUnavailable = isConversationRouteUnavailable(error);
       this.workspaceStatus = routeUnavailable ? "offline" : "error";
       this.connectionMessage = routeUnavailable

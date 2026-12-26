@@ -100,6 +100,8 @@ export interface Computer {
   history: DesktopHistoryReplication;
   assembly: AssistantConversationAssembly;
   shared: ComputerFiles;
+  /** Set to answer enrollment requests only once it resolves. Everything else is still handled. */
+  holdEnrollment?: Promise<void>;
 }
 
 export async function createAccount(computerNames: readonly string[]) {
@@ -225,7 +227,11 @@ export async function createAccount(computerNames: readonly string[]) {
       const message = wire.conversation;
       if (message.type === "workspace") return assembly.protocol.handleEnvelope(message.payload);
       if (message.type !== "device_enrollment_request") return;
-      const request = message.payload;
+      const hold = computers.get(name)!.holdEnrollment;
+      if (hold) void hold.then(() => enroll(message.payload)).catch(error => failures.push(error));
+      else await enroll(message.payload);
+    });
+    const enroll = async (request: Extract<ConversationWireMessage, { type: "device_enrollment_request" }>["payload"]) => {
       const response = await admitUserScopedDevice({ request, identity,
         hostEpoch: assembly.service.workspaceMetadata!.hostEpoch, harnessAuthorityEpoch: authorityEpoch },
         { get: getPairedDevice, store: storePairedDevice })
@@ -233,7 +239,7 @@ export async function createAccount(computerNames: readonly string[]) {
       await send(name, request.senderDeviceId, { conversation: { type: "device_enrollment_result", payload: response } });
       await history.refreshPairings();
       await settle(name);
-    });
+    };
     computers.set(name, { name, hermes, history, assembly, shared: { files: new Map(), searchOn: true, asked: [] } });
   }
 

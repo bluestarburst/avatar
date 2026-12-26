@@ -1166,7 +1166,7 @@ export class BrowserOpenRtcControlPlane {
     const bytes = encodeInferenceWireMessage(request);
     const id = request.requestId;
     if (this.inferenceCalls.has(id)) throw new Error("Duplicate inference request.");
-    // Bound the whole RPC, including waitConnected. A timed-out request must
+    // Bound the whole RPC, including the wait for a route. A timed-out request must
     // never be sent later when the SDK finishes resolving the peer.
     const deadline = request.method === "GET" ? 15_000 : 300_000;
     let stage = "waiting for the enrolled device";
@@ -1303,16 +1303,22 @@ export class BrowserOpenRtcControlPlane {
     await link.send(message);
   }
 
+  /**
+   * The peer to send to, as soon as OpenRTC reports the device routable. Every
+   * OpenRTC send checks the settled route itself. `peers.waitConnected` is not
+   * used here: after a route change it also waits for three quiet seconds, which
+   * held back the first messages of a new connection.
+   */
   private async nativePeerIdForAssistantDevice(deviceId: string): Promise<string> {
     this.requireApprovedConversationPeer(deviceId);
-    const client = this.client;
-    const route = this.runtimeRouteForAssistantDevice(deviceId);
-    if (!client || !route) throw new Error(`No OpenRTC route for Assistant device ${deviceId}.`);
-    const session = await client.peers.waitConnected(route.runtimeDeviceId, ASSISTANT_CONVERSATION_DIAL_TIMEOUT_MS);
-    const connection = this.publicConnectionForRuntimeDevice(route.runtimeDeviceId);
-    if (session?.settledReady && connection) {
-      return connection.peerId;
+    if (!this.client || !this.runtimeRouteForAssistantDevice(deviceId)) {
+      throw new Error(`No OpenRTC route for Assistant device ${deviceId}.`);
     }
+    const route = await this.waitForDialableConversationTarget(deviceId, ASSISTANT_CONVERSATION_DIAL_TIMEOUT_MS);
+    const connection = route && this.isApplicationDeviceRoutable(route.record)
+      ? this.publicConnectionForRuntimeDevice(route.runtimeDeviceId)
+      : undefined;
+    if (connection) return connection.peerId;
     this.trace({ kind: "conversation-dial-failed", peerDeviceId: deviceId, error: "OpenRTC has no public connection for the targeted native channel." });
     throw new Error(`OpenRTC has no public connection for Assistant device ${deviceId}.`);
   }

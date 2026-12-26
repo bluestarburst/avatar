@@ -113,7 +113,12 @@ and updater registration. Official release builds require the production identit
   reads and writes every stream. Revocation cuts apply on ingest and on relay.
   Each desktop enrolls every connected desktop it has not paired
   (`desktopsToEnroll` in `apps/desktop/src/deviceEnrollmentHost.ts`), and a
-  phone re-confirms its enrollment whenever its host comes online. The pairing
+  phone re-confirms its enrollment whenever its host comes online. Its sync
+  starts at the same moment and does not wait for the answer, because the host
+  checks its own pairing row on every request. If the answer is that the device
+  was revoked (`DEVICE_ACCESS_REVOKED`), the phone stops syncing, keeps what it
+  had saved, and asks again when the host next comes online. Any other refusal
+  means the host could not decide yet and stops nothing. The pairing
   epoch is derived from both signing keys at every enrollment. Desktops also
   correct their stored epochs at startup (`refreshPairingEpochs`), because
   paired desktops never enroll again by themselves and an epoch from an earlier

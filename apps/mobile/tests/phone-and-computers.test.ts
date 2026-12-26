@@ -207,6 +207,65 @@ describe.skipIf(!replicaHarnessAvailable)("a phone and the computers that host i
     expect(await phoneThread(relaunched)).toEqual(conversation);
   }, 60_000);
 
+  it("syncs a paired phone while the computer has not answered its enrollment refresh yet", async () => {
+    const { account, phone } = await signIn("desk");
+    const desk = account.computer("desk");
+    await account.disconnectPhone("desk");
+    await desk.assembly.service.submitLocalTurn(DEFAULT_AGENT_ID, "typed at the desk");
+    await desk.assembly.service.waitForIdle();
+
+    let answer!: () => void;
+    desk.holdEnrollment = new Promise<void>(resolve => { answer = resolve; });
+    await account.connectPhone("desk");
+    await vi.waitFor(() => expect(phone.view().workspaceStatus).toBe("current"), WAIT);
+    const first = [asked("typed at the desk", "desk"), answered("typed at the desk", "desk")];
+    await vi.waitFor(async () => expect(await phoneThread(phone)).toEqual(first), WAIT);
+    expect(await phone.sendConversationPrompt("from the phone", DEFAULT_AGENT_ID)).toEqual({ queued: false });
+    const both = [...first, asked("from the phone", "desk"), answered("from the phone", "desk")];
+    await vi.waitFor(async () => expect(await phoneThread(phone)).toEqual(both), WAIT);
+
+    // The late answer changes nothing: what was sent before it stays valid.
+    answer();
+    desk.holdEnrollment = undefined;
+    await phone.sendConversationPrompt("after the answer", DEFAULT_AGENT_ID);
+    await vi.waitFor(async () => expect(await phoneThread(phone)).toEqual([...both, asked("after the answer", "desk"), answered("after the answer", "desk")]), WAIT);
+    expect(phone.view()).toMatchObject({ workspaceStatus: "current", enrollmentStatus: "enrolled" });
+  }, 60_000);
+
+  it("gives a revoked phone nothing before the refusal arrives, and stops its sync when it does", async () => {
+    const { account, phone } = await signIn("desk");
+    const desk = account.computer("desk");
+    await account.disconnectPhone("desk");
+    await account.revokePhone("desk");
+    await desk.assembly.service.submitLocalTurn(DEFAULT_AGENT_ID, "typed at the desk");
+    await desk.assembly.service.waitForIdle();
+
+    let answer!: () => void;
+    desk.holdEnrollment = new Promise<void>(resolve => { answer = resolve; });
+    await account.connectPhone("desk");
+    // The phone does not know yet, so it asks; the computer refuses each request by its own record.
+    await vi.waitFor(() => expect(account.failures.length).toBeGreaterThan(0), WAIT);
+    await phone.sendConversationPrompt("before the refusal", DEFAULT_AGENT_ID).catch(() => undefined);
+    expect(desk.hermes.prompts).toEqual(["typed at the desk"]);
+    expect(JSON.stringify(await phoneThread(phone))).not.toContain("typed at the desk");
+
+    answer();
+    desk.holdEnrollment = undefined;
+    await vi.waitFor(() => expect(phone.view()).toMatchObject({ workspaceStatus: "error", enrollmentStatus: "error",
+      connectionMessage: expect.stringMatching(/access was revoked/i) }), WAIT);
+    expect(desk.hermes.prompts).toEqual(["typed at the desk"]);
+    expect(JSON.stringify(await phoneThread(phone))).not.toContain("typed at the desk");
+    for (const failure of account.failures.splice(0)) {
+      expect((failure as Error).message).toMatch(/does not have a current pairing|Replication peer is unavailable/);
+    }
+
+    expect(await account.allowPhone("desk")).toEqual({ restored: true });
+    await account.disconnectPhone("desk");
+    await account.connectPhone("desk");
+    await vi.waitFor(() => expect(phone.view()).toMatchObject({ workspaceStatus: "current", enrollmentStatus: "enrolled" }), WAIT);
+    await vi.waitFor(async () => expect(JSON.stringify(await phoneThread(phone))).toContain("typed at the desk"), WAIT);
+  }, 60_000);
+
   it("moves to the laptop while the desktop is off, in the same conversation, and back when it returns", async () => {
     const { account, phone } = await signIn("desk", "laptop");
     await phone.sendConversationPrompt("first", DEFAULT_AGENT_ID);
