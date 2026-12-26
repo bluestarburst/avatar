@@ -1538,22 +1538,29 @@ export function MobileConversation({
     const timer = setTimeout(() => setFullList("measuring"), ARRIVED_AFTER_MS);
     return () => clearTimeout(timer);
   }, [virtualized, fullList, entrances.arrivals]);
-  // A virtual list measures its rows as they show, which moves the end without the reader scrolling.
-  const grewAt = useRef(performance.now() + 1_000);
   const readerMoved = useRef(false);
   const markReader = () => { readerMoved.current = true; };
-  const onVirtualHeight = () => { grewAt.current = Math.max(grewAt.current, performance.now()); restRef.current(); };
+  const scrolledTo = useRef({ top: 0, height: 0 });
+  /** Rows that settle late move the end away as well, and that must not stop the chat from following it. Only a
+   * reader moves up through a chat whose height stays the same, by touch, VoiceOver or a tap on the status bar. */
+  const leftByReader = (node: HTMLElement) => {
+    const { top, height } = scrolledTo.current;
+    scrolledTo.current = { top: node.scrollTop, height: node.scrollHeight };
+    if (node.scrollHeight === height && node.scrollTop < top - 1) markReader();
+    return readerMoved.current;
+  };
+  const onVirtualHeight = () => restRef.current();
   /** The reader's own scroll decides at once; the list reports its end only after measuring again. */
   const onVirtualScroll = (event: UIEvent<HTMLElement>) => {
     const node = event.currentTarget;
-    if (!virtualShown || node !== event.target || !readerMoved.current) return;
+    if (!virtualShown || node !== event.target || !leftByReader(node)) return;
     if (node.scrollHeight - node.scrollTop - node.clientHeight <= MOBILE_TRANSCRIPT_END_TOLERANCE) return;
     pinnedRef.current = false;
     setAwayFromEnd(true);
   };
   const onVirtualEnd = (atEnd: boolean) => {
     if (!virtualShown) return;
-    if (!atEnd && pinnedRef.current && !readerMoved.current && performance.now() - grewAt.current < ROWS_SETTLE_MS) {
+    if (!atEnd && pinnedRef.current && !readerMoved.current) {
       restRef.current();
       return;
     }
@@ -1647,9 +1654,12 @@ export function MobileConversation({
   const renderRow = (item: (typeof items)[number]) => "kind" in item ? renderItem(item) : renderMessage(item);
   const plain = virtualShown ? null : (
     <div key="plain" ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain" aria-live="polite"
-      {...(virtualized ? {} : { role: "region", "aria-label": "Messages" })} onScroll={(event) => {
+      {...(virtualized ? {} : { role: "region", "aria-label": "Messages" })} onTouchMove={markReader} onWheel={markReader} onKeyDown={markReader} onScroll={(event) => {
         const node = event.currentTarget;
         const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight <= MOBILE_TRANSCRIPT_END_TOLERANCE;
+        const byReader = leftByReader(node);
+        if (atEnd) readerMoved.current = false;
+        else if (pinnedRef.current && !byReader) return;
         pinnedRef.current = atEnd;
         setAwayFromEnd(!atEnd);
         // The reader is about to run out of plain rows, so the rest of the history has to be there.
@@ -1736,8 +1746,6 @@ const VIRTUAL_EDGES = {
 export const MOBILE_VIRTUALIZATION_THRESHOLD = 200;
 /** Rows with fractional heights round their scroll position by up to a pixel in each list. */
 const ROUNDING_PX = 2;
-/** How long after a virtual list last changed height it may still be moving its own end. */
-const ROWS_SETTLE_MS = 300;
 /** How close to the end still counts as at the end. Following resumes only there. */
 const MOBILE_TRANSCRIPT_END_TOLERANCE = 8;
 /** Rows rendered beyond each edge of the viewport, so a fling does not show blank space. */
