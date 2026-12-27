@@ -115,6 +115,7 @@ import {
   conversationBusy,
   conversationDiagnosticsFailureMessage,
   isAgentScreenFrameVisible,
+  mainThreadId,
   parseConversationWorkspaceDiagnostics,
   recordedApprovalChoice,
   serializeConversationWorkspaceDiagnostics,
@@ -2272,6 +2273,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
         hostDeviceIdentityRef.current = identity;
         setLocalConversationAssembly(assembly);
         setHostPairingReady(true);
+        const liveCall = nativeVoice.getSnapshot();
+        void assembly.service.recordUnfinishedVoiceCalls(mainThreadId(DEFAULT_AGENT_ID), liveCall.active ? liveCall.sessionId : undefined)
+          .catch(error => console.warn("[Assistant][voice-call] An unfinished call was not closed.", String(error)));
       } catch (error) {
         console.error(
           "[Assistant][Conversation workspace] initialization failed",

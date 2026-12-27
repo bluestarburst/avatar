@@ -21,7 +21,8 @@ export function createMobileVoiceCall(options: {
     current.floor = floor;
     options.onFloor?.(floor);
   }
-  async function stop(error?: string) {
+  /** `over`: the phone's own call already ended, so it is shown as ended without waiting for a host that may be gone. */
+  async function stop(error?: string, over = false) {
     const current = call;
     if (!current) { if (state.error) update({ active: false, pending: false, status: "Call ended" }); return; }
     if (current.ended) return;
@@ -31,10 +32,11 @@ export function createMobileVoiceCall(options: {
     update({ ...state, pending: true, status: "Ending call…", error });
     await current.audio.stop().catch(() => undefined); // Always release local capture first.
     await current.work;
+    if (over) { call = undefined; update({ active: false, pending: false, status: "Call ended", error }); }
     await sent;
     try { await options.control({ action: "stop", callId: current.callId, conversationId: current.conversationId }); }
     catch { error ??= "Your microphone is off. The host could not confirm hang-up; its microphone lease expires after 15 seconds without audio."; }
-    if (call === current) { call = undefined; update({ active: false, pending: false, status: "Call ended", error }); }
+    if (call === current || !call) { call = undefined; update({ active: false, pending: false, status: "Call ended", error }); }
   }
   return {
     getSnapshot: () => state,
@@ -75,7 +77,7 @@ export function createMobileVoiceCall(options: {
           if (!result.active) throw new Error("Hermes could not start the call.");
           await current.audio.start(current.callId, current.microphone.push, value => {
             if (current.ended) return;
-            if (!value.active) { void stop(value.error || undefined); return; }
+            if (!value.active) { void stop(value.error || undefined, true); return; }
             const changed = state.muted !== value.muted;
             update({ ...state, muted: value.muted, speaker: value.speaker });
             if (changed && !current.audio.nativeAudio) void options.control({ action: "mute", callId: current.callId, conversationId, enabled: value.muted }).catch(() => { void stop("Mute could not be confirmed."); });

@@ -37,7 +37,7 @@ import { approvalSummaries, approvalSummary, decideApprovalRegister, savedApprov
 import { computerApprovalAction, unavailableComputerCapture, UNAVAILABLE_COMPUTER_CAPTURE } from "./hermesComputerUsePresentation.js";
 import { ModelRouteUnavailableError } from "./settings/applyModelRoute.js";
 import { observeTurn } from "./settings/routeState.js";
-import { voiceCallEndId, voiceCallEndText } from "@assistant/beautiful-ui/site/voiceCalls";
+import { voiceCallEndId, voiceCallEndText, voiceCallOf } from "@assistant/beautiful-ui/site/voiceCalls";
 
 export interface ConversationStreamProjection {
   conversationId: string;
@@ -530,6 +530,26 @@ export class ConversationHostService {
     if (!execution?.recordCompletion) throw new Error("This device cannot write history until it is enrolled again.");
     await execution.recordCompletion(conversationId, voiceCallEndId(callId), voiceCallEndText(durationMs), []);
     await this.notifyCommitted(conversationId);
+  }
+
+  /** Ends the calls this host was running when it last stopped, at the last thing said. `liveCallId` is still running. */
+  async recordUnfinishedVoiceCalls(conversationId: string, liveCallId?: string): Promise<void> {
+    const transcript = await this.replicatedExecution?.transcript?.(conversationId);
+    if (!transcript) return;
+    const ended = new Set(transcript.removedMessageIds);
+    const calls = new Map<string, { hosted: boolean; from: number; to: number }>();
+    for (const message of transcriptMessages(transcript.items)) {
+      const call = voiceCallOf(message.messageId);
+      if (!call) continue;
+      if (call.end) { ended.add(message.messageId); continue; }
+      const at = Date.parse(message.createdAt);
+      const seen = calls.get(call.callId) ?? { hosted: false, from: at, to: at };
+      // The host of a call writes down what the caller said.
+      calls.set(call.callId, { hosted: seen.hosted || (message.role === "user" && message.authorDeviceId === this.hostDeviceId),
+        from: Math.min(seen.from, at), to: Math.max(seen.to, at) });
+    }
+    for (const [callId, { hosted, from, to }] of calls)
+      if (hosted && callId !== liveCallId && !ended.has(voiceCallEndId(callId))) await this.recordVoiceCallEnd(conversationId, callId, to - from);
   }
 
   async removeMessages(conversationId: string, messageIds: readonly string[]): Promise<void> {

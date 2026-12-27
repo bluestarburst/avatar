@@ -557,6 +557,12 @@ export class ConversationWorkspaceHostProtocol {
         this.voiceCallIds.add(request.callId);
         if (this.voiceCallIds.size > 1024) this.voiceCallIds.delete(this.voiceCallIds.values().next().value!);
       }
+      // A native call ends when its stream closes, before the caller's hang-up arrives.
+      if (request.action === "stop" && this.voiceCall?.callId !== request.callId) {
+        const state = this.voiceCallIds.has(request.callId) ? await this.controlVoiceCall(request) : { active: false, pending: false, status: "Call ended" };
+        await this.sendPayload(sender, { kind: "voice_call_state", requestId: payload.requestId, callId: request.callId, state });
+        return;
+      }
       const owner = this.voiceCall;
       if (!owner || owner.deviceId !== sender.deviceId || owner.callId !== request.callId || owner.conversationId !== request.conversationId) {
         throw new WorkspaceProtocolError("unauthorized", "This device does not own the call.");

@@ -150,7 +150,9 @@ and updater registration. Official release builds require the production identit
   `nativeVoiceSession.ts`). The chat shows one "Voice call lasted …" line in
   their place, which opens the call's own messages (`voiceCalls.ts` in
   `packages/beautiful-ui`; `WorkerStage` on desktop, `MobileVoiceCall` on the
-  phone). A call cut off before its end was written says only "Voice call".
+  phone). A call cut off by its host stopping says only "Voice call" until that
+  host starts again and ends it at the last thing said
+  (`recordUnfinishedVoiceCalls`).
 - **Offline.** Devices may write while disconnected, so threads can diverge.
   When peers reconnect they converge. `replica_projection.rs` computes the
   projection deterministically, and the UI shows divergence notices.

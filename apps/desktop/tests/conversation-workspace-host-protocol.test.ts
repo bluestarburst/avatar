@@ -230,6 +230,9 @@ describe("ConversationWorkspaceHostProtocol", () => {
       expect(renderMessageSpeech).toHaveBeenCalledTimes(1);
       await push({ action: "stop" });
       await ended;
+      // The phone hangs up after its stream has closed, or to a host that has restarted since.
+      for (const over of [callId, crypto.randomUUID()])
+        await expect(caller.controlVoiceCall({ action: "stop", callId: over, conversationId })).resolves.toMatchObject({ active: false });
     } finally { caller.cancelPendingResultRequests(); await service.dispose(); }
   });
 
