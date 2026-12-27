@@ -7,6 +7,7 @@ import { CARRIED, DRIVE_LIBRARY, FLOATING, MOTION_LIBRARY, OWN_TIME_LIBRARY, SIN
 
 const { bodyVolumes, intrusion } = await loadTs('armSpace');
 const { builtinMotion, createMotionLayer, lasting } = await loadTs('motionLayer');
+const { createWristGuard } = await loadTs('wristGuard');
 const { createPointingRig } = await loadTs('pointingPose');
 
 /** A whole body one unit tall with its arms hanging, stepped at 60 frames a second. */
@@ -41,22 +42,75 @@ function person() {
 }
 
 test('no motion jerks a joint or puts an arm through the body, from the first frame to the last', () => {
-  for (const spec of [...MOTION_LIBRARY, ...OWN_TIME_LIBRARY, ...TRAVEL_LIBRARY, ...DRIVE_LIBRARY, ...ACT_LIBRARY, CARRIED, FLOATING, SINKING]) {
+  // An unfamiliar director script can mix a bone-only turn with one IK hand.
+  const partial = { name: 'quick-look', duration: 2, keys: [
+    { t: 0, hands: { left: null }, bones: { rightHand: [0, 0, 0] } },
+    { t: .4, hands: { left: { at: 'cheek', direction: [.3, 1, 0], palm: 'in' } }, bones: { rightHand: [170, 95, 0] } },
+    { t: .55, bones: { rightHand: [-170, -95, 0] } },
+    { t: 1, hands: { left: null }, bones: { rightHand: [0, 0, 0] } },
+  ] };
+  for (const spec of [...MOTION_LIBRARY, ...OWN_TIME_LIBRARY, ...TRAVEL_LIBRARY, ...DRIVE_LIBRARY, ...ACT_LIBRARY, CARRIED, FLOATING, SINKING, partial]) {
     // What it holds needs a browser to draw; the movement is the same without.
     const motion = normalizeMotion({ ...spec, props: undefined }), p = person();
     const vrm = { scene: p.body, meta: { metaVersion: '1' }, humanoid: { getNormalizedBoneNode: name => p.nodes[name] } };
     const layer = createMotionLayer({ vrm, pivot: p.pivot, scene: p.scene, modelHeight: 1, floorLocal: 0, remember() {}, viewer: () => new THREE.Vector3(0, .8, 6), surface: (_, near) => new THREE.Vector3(.45, .7, near.z) });
     const frames = Math.round(Math.min(motion.duration, 10) * 60);
+    const hands = ['left', 'right'].map(side => ({ side, guard: createWristGuard(), last: new THREE.Quaternion() }));
     for (let i = 0; i < frames + 90; i++) {
       p.reset();
       if (i === 10) layer.play(motion, i / 60, 'request', frames / 60);
-      layer.apply(i / 60, 1 / 60); p.look(i);
+      layer.apply(i / 60, 1 / 60);
+      for (const { side, guard, last } of hands) {
+        const wrist = p.nodes[side + 'Hand'], label = motion.name + ' ' + side + ' frame ' + i;
+        guard(wrist, 1 / 60, () => {});
+        const q = wrist.getWorldQuaternion(new THREE.Quaternion());
+        // Fast elbow motion can consume the extra six degrees to preserve the bend limit.
+        if (i) assert.ok(last.angleTo(q) < THREE.MathUtils.degToRad(16), label + ' hand flips');
+        last.copy(q);
+        const forearm = p.at(side + 'Hand').sub(p.at(side + 'LowerArm'));
+        const fingers = p.at(side + 'MiddleProximal').sub(p.at(side + 'Hand'));
+        assert.ok(forearm.angleTo(fingers) <= THREE.MathUtils.degToRad(55.01), label + ' wrist folds');
+        assert.ok(Math.abs(wrist.quaternion.x) < .001, label + ' twisted wrist');
+        if (motion.name === 'belly' && i >= 200 && i <= 450) {
+          const head = p.nodes.head, sign = side === 'left' ? 1 : -1;
+          const palm = new THREE.Vector3(0, -1, 0).applyQuaternion(q).applyQuaternion(head.getWorldQuaternion(new THREE.Quaternion()).invert());
+          const cheek = head.worldToLocal(p.at(side + 'MiddleProximal'));
+          assert.ok(palm.x * sign < -.65, label + ' palm faces away from cheek');
+          assert.ok(cheek.x * sign > .02 && cheek.x * sign < .09 && cheek.y < .015 && cheek.y > -.06 && cheek.z > .03 && cheek.z < .1, label + ' missed jaw ' + cheek.toArray());
+          assert.ok(head.worldToLocal(p.at(side + 'LowerArm')).y < -.09, label + ' raised elbow');
+        }
+      }
+      p.look(i);
     }
     layer.dispose();
     const { jerk, joint, deep, frame } = p.worst;
     // Clicking and dragging are quick; everything else takes its time.
     assert.ok(jerk < (motion.name.startsWith('drive') ? 200 : 125), `${motion.name}: ${joint} jumps at ${(frame / 60).toFixed(2)} s (${jerk.toFixed(0)})`);
     assert.ok(deep < .04, `${motion.name}: an arm goes ${(deep * 100).toFixed(1)}% of its height into the body`);
+  }
+});
+
+test('partial hand turns preserve contact, survive a reversal and restore the underlying clip', () => {
+  for (const sign of [-1, 1]) for (const hz of [24, 60, 120]) {
+    const arm = new THREE.Bone(), hand = new THREE.Bone(), guard = createWristGuard();
+    arm.add(hand);
+    hand.position.set(sign * .15, .008, .002);
+    const last = new THREE.Quaternion(), actual = new THREE.Quaternion();
+    for (let i = 0; i < hz; i++) {
+      arm.rotation.set(0, sign * .3, -.4);
+      hand.rotation.set(sign * (i < hz / 2 ? 1.1 : -1.1), .2, .1);
+      const anchor = hand.getWorldPosition(new THREE.Vector3());
+      const requested = hand.getWorldQuaternion(new THREE.Quaternion());
+      const saved = [];
+      guard(hand, 1 / hz, node => saved.push([node, node.quaternion.clone()]));
+      hand.getWorldQuaternion(actual);
+      assert.ok(hand.getWorldPosition(new THREE.Vector3()).distanceTo(anchor) < 1e-7);
+      if (i) assert.ok(last.angleTo(actual) <= THREE.MathUtils.degToRad(600 / hz) + 1e-6);
+      if (!i || i === hz - 1) assert.ok(actual.angleTo(requested) < 1e-6);
+      last.copy(actual);
+      for (const [node, rotation] of saved.reverse()) node.quaternion.copy(rotation);
+      assert.ok(hand.getWorldQuaternion(actual).angleTo(requested) < 1e-6);
+    }
   }
 });
 

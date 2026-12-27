@@ -9,7 +9,12 @@ The desktop app uses this package for its floating VRM character. The shared con
 
 `src/surface.ts` mounts the swappable renderer onto an existing shared facade. `src/main.ts` is explicitly a visual fixture, with no connected agent. Fixture submission fails visibly. Its status selector previews only canonical v1 phases. `src/AvatarPresentation.tsx` is the same-tree React adapter. `src/desktopExtension.tsx` injects upstream `mountDesktopApp` at core commit `91b89520d53bed60599397ed90b5dd98c4e2232f`, invokes it exactly once, and forwards its already initialized facade. This seam is source/test-qualified; no live native host was launched. The extension build keeps React external and all styles scoped. Include its emitted CSS and resolve the shell’s single React instance. It never bootstraps a second host.
 
-`src/renderer.ts` uses pinned Three.js 0.180.0 and three-vrm 3.5.5 to load self-contained local VRM files up to 32 MiB. The user-supplied Mixamo thinking motion is bundled as the default thinking/working animation; local tray selections override it. Other fallback motions use original authored keyframes. No avatar model is bundled. Models never leave the window and cannot fetch external resource URLs. Model replacement/disposal fences late loads, disposes replaced GPU resources, and pauses rendering while hidden. Reduced motion suppresses continuous bobbing, breathing, waving and blinking.
+`src/renderer.ts` uses pinned Three.js 0.180.0 and three-vrm 3.5.5 to load self-contained local VRM files up to 32 MiB. Thinking uses a motion script unless a local thinking clip is selected. Other fallback motions use original authored keyframes. No avatar model is bundled. Models never leave the window and cannot fetch external resource URLs. Model replacement/disposal fences late loads, disposes replaced GPU resources, and pauses rendering while hidden. Reduced motion suppresses continuous bobbing, breathing, waving and blinking.
+
+## Motion review
+
+See [Motion quality](motion-quality.md) for the viewer audit, hand constraints
+and checks for new gestures.
 
 ## Checks
 
