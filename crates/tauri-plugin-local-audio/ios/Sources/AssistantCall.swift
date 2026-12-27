@@ -43,6 +43,9 @@ final class AssistantCall: NSObject, CXProviderDelegate {
     private var interruptionObserver: NSObjectProtocol?
     private var configurationObserver: NSObjectProtocol?
     private let state: (String, Bool, Bool, Bool, String?) -> Void
+    /// How loud the caller and Avatar are, for the waveform in the app.
+    private let level: (String, Float, Float) -> Void
+    private var outputLevel: Float = 0
     private var id: UUID?
     private var converter: AVAudioConverter?
     private var buffer = Data()
@@ -53,7 +56,8 @@ final class AssistantCall: NSObject, CXProviderDelegate {
     private let audioLock = NSLock()
 
     init(event: @escaping (String, [String: Any]) -> Void,
-         state: @escaping (String, Bool, Bool, Bool, String?) -> Void) {
+         state: @escaping (String, Bool, Bool, Bool, String?) -> Void,
+         level: @escaping (String, Float, Float) -> Void) {
         let config = CXProviderConfiguration(localizedName: "Avatar")
         config.supportsVideo = false
         config.maximumCallGroups = 1
@@ -63,6 +67,7 @@ final class AssistantCall: NSObject, CXProviderDelegate {
         self.provider = CXProvider(configuration: config)
         self.event = event
         self.state = state
+        self.level = level
         super.init()
         provider.setDelegate(self, queue: .main)
         let center = NotificationCenter.default
@@ -435,7 +440,20 @@ final class AssistantCall: NSObject, CXProviderDelegate {
                         let frame = self.buffer.prefix(frameBytes)
                         self.buffer.removeFirst(frameBytes)
                         self.event(id.uuidString.lowercased(), ["action":"audio", "pcm":Data(frame).base64EncodedString()])
+                        if UIApplication.shared.applicationState == .active {
+                            self.level(id.uuidString.lowercased(), Self.loudness(Data(frame)), self.outputLevel)
+                        }
                     }
+                }
+            }
+            speech.installTap(onBus: 0, bufferSize: 2400, format: Self.replyFormat) { [weak self] pcm, _ in
+                guard let samples = pcm.floatChannelData?.pointee, pcm.frameLength > 0 else { return }
+                var sum: Float = 0
+                for i in 0..<Int(pcm.frameLength) { sum += samples[i] * samples[i] }
+                let level = Self.meter((sum / Float(pcm.frameLength)).squareRoot())
+                DispatchQueue.main.async {
+                    guard let self, self.generation == epoch else { return }
+                    self.outputLevel = level
                 }
             }
             tapped = true
@@ -495,13 +513,26 @@ final class AssistantCall: NSObject, CXProviderDelegate {
     private func showPanel(_ call: [String: Any]?) {
         NotificationCenter.default.post(name: Notification.Name("AvatarCallState"), object: nil, userInfo: call)
     }
+    /// Quiet speech still moves the waveform; 0.12 is loud speech.
+    private static func meter(_ rms: Float) -> Float { min(1, rms / 0.12).squareRoot() }
+    private static func loudness(_ pcm: Data) -> Float {
+        guard pcm.count >= 2 else { return 0 }
+        let sum = pcm.withUnsafeBytes { raw in
+            stride(from: 0, to: raw.count - 1, by: 2).reduce(Float(0)) { total, offset in
+                let sample = Float(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: offset, as: Int16.self))) / 32768
+                return total + sample * sample
+            }
+        }
+        return meter((sum / Float(pcm.count / 2)).squareRoot())
+    }
     private func stopAudio() {
         // Unplayed clips stay in `clips`; startAudio queues them again.
         generation += 1
         playEpoch += 1
         speech.stop()
         scheduled = false
-        if tapped { engine.inputNode.removeTap(onBus: 0); tapped = false }
+        if tapped { engine.inputNode.removeTap(onBus: 0); speech.removeTap(onBus: 0); tapped = false }
+        outputLevel = 0
         engine.stop()
         buffer.removeAll(keepingCapacity: false)
         converter = nil

@@ -50,7 +50,7 @@ const client=await connectPersonaPresentation(createPresentationFrontendPort('av
 const callPanel=document.createElement('div');callPanel.setAttribute('data-overlay-region','');
 Object.assign(callPanel.style,{position:'fixed',zIndex:'35'});
 document.getElementById('app')!.parentElement!.append(callPanel);
-const stopCallPlacement=mountAvatarFloatingPanel(callPanel,292,'call'),callRoot=createRoot(callPanel);
+const stopCallPlacement=mountAvatarFloatingPanel(callPanel,240,'call'),callRoot=createRoot(callPanel);
 function renderCall(){
  const call=client.presentation.getSnapshot().call;
  const control=(action:'end'|'mute'|'audio')=>{
@@ -59,7 +59,7 @@ function renderCall(){
    :{kind:'call_control' as const,action,sessionId:call.sessionId,enabled:action==='mute'?!call.muted:call.speaker===false};
   void client.presentation.dispatch(command).catch(()=>undefined);
  };
- callRoot.render(call&&(call.active||call.error)?<AssistantCallPanel compact state={call} level={subscribeVoiceLevel} onHangUp={()=>control('end')} onMute={()=>control('mute')} onSpeaker={()=>control('audio')}/>:null);
+ callRoot.render(call&&(call.active||call.error)?<AssistantCallPanel state={call} level={subscribeVoiceLevel} onHangUp={()=>control('end')} onMute={()=>control('mute')} onSpeaker={()=>control('audio')}/>:null);
 }
 renderCall();const stopCall=client.presentation.subscribe(renderCall);
 const createRenderer:typeof mountAvatarRenderer=host=>{

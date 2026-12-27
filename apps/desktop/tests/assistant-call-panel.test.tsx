@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { AssistantCallPanel } from "@assistant/ui";
+import { AssistantCallPanel, type CallLevelSource } from "@assistant/ui";
 import { createNativeVoiceSession } from "../src/nativeVoiceSession.js";
 
 afterEach(cleanup);
@@ -22,7 +22,7 @@ it("keeps chat usable while mute, audio and hang-up control the same native call
   function View() {
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
     return <><textarea aria-label="Chat message" /><button onClick={() => void session.start("pocket")}>Call Teto</button>
-      <AssistantCallPanel compact draggable state={state} onHangUp={() => void session.stop()} onMute={() => void session.setMuted(!state.muted)} onSpeaker={() => void session.setSpeaker(state.speaker === false)} /></>;
+      <AssistantCallPanel draggable state={state} onHangUp={() => void session.stop()} onMute={() => void session.setMuted(!state.muted)} onSpeaker={() => void session.setSpeaker(state.speaker === false)} /></>;
   }
   render(<View />); const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Call Teto" }));
@@ -38,18 +38,30 @@ it("keeps chat usable while mute, audio and hang-up control the same native call
   expect(new Set(ids).size).toBe(1);
 });
 
-it("moves the bars with the microphone only while listening", () => {
-  let report: ((level: number) => void) | undefined;
-  const stop = vi.fn(() => { report = undefined; });
-  const level = (listener: (value: number) => void) => { report = listener; return stop; };
-  const actions = { onHangUp() {}, onMute() {}, onSpeaker() {} };
-  const view = render(<AssistantCallPanel level={level} state={{ active: true, pending: false, status: "Listening…" }} {...actions} />);
-  const bars = view.container.querySelector<HTMLElement>(".assistant-call__bars")!;
-  expect(bars.dataset.metered).toBeUndefined();
-  report!(0.5);
-  expect(bars.dataset.metered).toBe("");
-  expect(bars.style.getPropertyValue("--assistant-call-level")).toBe("0.5");
-  view.rerender(<AssistantCallPanel level={level} state={{ active: true, pending: false, status: "Teto is responding…" }} {...actions} />);
-  expect(stop).toHaveBeenCalledTimes(1);
-  expect(bars.dataset.metered).toBeUndefined();
+it("draws the caller's and Avatar's voices on one waveform, and nothing of a muted microphone", () => {
+  vi.useFakeTimers();
+  try {
+    let report!: (level: number, side: "input" | "output") => void;
+    const stop = vi.fn();
+    const level: CallLevelSource = listener => { report = listener; return stop; };
+    const actions = { onHangUp() {}, onMute() {}, onSpeaker() {} };
+    const call = { active: true, pending: false, status: "Listening…" };
+    const view = render(<AssistantCallPanel level={level} state={call} {...actions} />);
+    const newest = () => {
+      const bar = view.container.querySelector<HTMLElement>(".assistant-call__wave i:last-child")!;
+      return [bar.style.getPropertyValue("--call-input"), bar.style.getPropertyValue("--call-output")];
+    };
+    report(0.5, "input"); report(0.8, "output");
+    vi.advanceTimersByTime(80);
+    expect(newest()).toEqual(["0.50", "0.80"]);
+    report(0, "output");
+    vi.advanceTimersByTime(160);
+    expect(newest()).toEqual(["0.50", "0.00"]);
+    view.rerender(<AssistantCallPanel level={level} state={{ ...call, muted: true }} {...actions} />);
+    report(0.5, "input");
+    vi.advanceTimersByTime(80);
+    expect(newest()).toEqual(["0.00", "0.00"]);
+    view.unmount();
+    expect(stop).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
 });

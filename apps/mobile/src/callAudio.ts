@@ -22,6 +22,7 @@ export function createCallAudio(route?: Route): CallAudioSource {
 
 class IosCallAudio implements CallAudioSource {
   readonly nativeAudio = true;
+  onLevel?: CallAudioSource["onLevel"];
   constructor(private readonly route?: Route) {}
   refresh() { return this.control("refresh"); }
   private id?: string;
@@ -34,6 +35,11 @@ class IosCallAudio implements CallAudioSource {
     this.id = id;
     this.listeners.push(await addPluginListener<{ callId: string; active: boolean; muted: boolean; speaker: boolean; error?: string }>("local-audio", "callState", event => {
       if (this.id === event.callId) state(event);
+    }));
+    this.listeners.push(await addPluginListener<{ callId: string; input: number; output: number }>("local-audio", "callLevel", event => {
+      if (this.id !== event.callId) return;
+      this.onLevel?.(event.input, "input");
+      this.onLevel?.(event.output, "output");
     }));
     if (generation !== this.generation) { await this.stop(); return; }
     if (!this.route) throw new Error("Connect to the voice host.");

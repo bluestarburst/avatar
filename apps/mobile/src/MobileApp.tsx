@@ -756,6 +756,12 @@ export function MobileApp({
   }
 
   useEffect(() => {
+    const engine = ttsEngineRef.current;
+    engine.onSpeech = cue => { if (!("envelope" in cue)) voiceCall.reportLevel("level" in cue ? Math.sqrt(cue.level) : 0, "output"); };
+    return () => { engine.onSpeech = undefined; };
+  }, [voiceCall]);
+
+  useEffect(() => {
     stopSpeaking();
   }, [speechThread, meshView.enrolledHostDeviceId, authSession?.principalId, ttsSource, ttsModel, ttsHostModel, ttsAutoRead]);
   useEffect(() => {
@@ -1042,9 +1048,7 @@ export function MobileApp({
           ? <Button variant="ghost" size="icon" aria-label="Back to conversation" onClick={closeAgentThread}><ChevronLeft className="size-5" aria-hidden="true" /></Button>
           : undefined}
         actions={<Button variant="ghost" size="icon" aria-label="Avatar preferences" onClick={() => setDeviceSettingsOpen(true)}><Settings2 className="size-5" aria-hidden="true" /></Button>} />
-      {callState.active ? <div className="assistant-call-dock"><AssistantCallPanel state={{ ...callState, error: undefined }}
-        detail={!voiceCall.nativeAudio() ? "Keep Avatar open during this call."
-          : readLockKeepsCall() ? "You can lock your iPhone or switch apps." : "Use iPhone call controls to change audio output."}
+      {callState.active ? <div className="assistant-call-dock"><AssistantCallPanel touchFriendly state={{ ...callState, error: undefined }} level={voiceCall.subscribeLevel}
         audioLabel={"__TAURI_INTERNALS__" in globalThis ? "Speaker" : "Audio"}
         onHangUp={() => void voiceCall.stop()} onMute={() => void voiceCall.setMuted(!callState.muted)}
         onSpeaker={() => { if (!("__TAURI_INTERNALS__" in globalThis)) stopSpeaking(); void voiceCall.setSpeaker(callState.speaker === false); }} /></div> : null}

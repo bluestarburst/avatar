@@ -47,7 +47,7 @@ import { createNativeVoiceSession } from "./nativeVoiceSession.js";
 import { createTypedTurnPreparation } from "./typedTurnPreparation.js";
 import { createDesktopCallSpeech } from "./desktopCallSpeech.js";
 import callPcmWorklet from "../../../packages/core/src/speech/callPcmWorklet.js?url&no-inline";
-import { subscribeVoiceLevel } from "./voiceLevel.js";
+import { reportCallSpeech, subscribeVoiceLevel } from "./voiceLevel.js";
 import { createRemoteMotions } from "./remoteMotion.js";
 import { createCharacterPresence, type CharacterPresence } from "./characterPresence.js";
 import { LocalVoiceSettings } from "./components/LocalVoiceSettings.js";
@@ -1064,7 +1064,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   // Browser speech drives the desktop avatar's lip sync; native playback emits its own cues.
   useEffect(() => {
     const engine = ttsEngineRef.current;
-    engine.onSpeech = callSpeech.onSpeech = cue => { void emitTo("avatar", "assistant-avatar-speech", cue).catch(() => undefined); };
+    engine.onSpeech = callSpeech.onSpeech = cue => { reportCallSpeech(cue); void emitTo("avatar", "assistant-avatar-speech", cue).catch(() => undefined); };
     return () => { engine.onSpeech = callSpeech.onSpeech = undefined; };
   }, []);
   const speechPreferencesReadyRef = useRef(false);
@@ -5416,7 +5416,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
         </AlertDialog>
       </DesktopNavigationShell>
       {runtimePreparationError ? <Notice variant="error" className="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-lg">{runtimePreparationError}</Notice> : null}
-      {isTauriEnvironment() && nativeVoiceState.active ? <div className="assistant-call-dock"><AssistantCallPanel compact draggable state={{ ...nativeVoiceState, error: undefined }} level={subscribeVoiceLevel}
+      {isTauriEnvironment() && nativeVoiceState.active ? <div className="assistant-call-dock"><AssistantCallPanel draggable state={{ ...nativeVoiceState, error: undefined }} level={subscribeVoiceLevel}
         onHangUp={() => void nativeVoice.stop()} onMute={() => void nativeVoice.setMuted(!nativeVoiceState.muted)}
         onSpeaker={() => void nativeVoice.setSpeaker(nativeVoiceState.speaker === false)} /></div> : null}
       {assistantPresentation && renderPresentation ? renderPresentation(assistantPresentation, { navigation: presentationNavigation, shellOpen: presentationShellOpen }) : null}

@@ -90,6 +90,8 @@ final class LocalAudioPlugin: Plugin {
         self?.enqueue(id, packet)
     }, state: { [weak self] id, active, muted, speaker, error in
         self?.trigger("callState", data: ["callId": id, "active": active, "muted": muted, "speaker": speaker, "error": error ?? ""])
+    }, level: { [weak self] id, input, output in
+        self?.trigger("callLevel", data: ["callId": id, "input": Double(input), "output": Double(output)])
     })
     private let engine = AVAudioEngine()
     private let pcmLock = NSLock()

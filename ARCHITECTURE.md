@@ -1360,6 +1360,11 @@ To retire or rename a profile:
   emitting `plugin.assistant-voice-meter.level` via `broadcast_plugin_event`
   (the recorder instance on `hermes_cli.voice` is its single private read, with
   no monkey-patching).
+  Every in-app call control is one pill (`AssistantCallPanel` in `packages/ui`):
+  a waveform of both sides, then mute, audio and hang-up. The desktop and overlay
+  draw the caller from that meter and Avatar from the page's speech cues
+  (`voiceLevel.ts`). An iPhone call reports both levels from `AssistantCall.swift`
+  as `callLevel` while the app is on screen.
 
 - **OpenCode (optional).** Computer & runtimes can install a managed or
   existing OpenCode CLI (a managed install gets 2.6.7) beside Hermes and Ollama.
