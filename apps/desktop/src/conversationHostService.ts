@@ -37,6 +37,7 @@ import { approvalSummaries, approvalSummary, decideApprovalRegister, savedApprov
 import { computerApprovalAction, unavailableComputerCapture, UNAVAILABLE_COMPUTER_CAPTURE } from "./hermesComputerUsePresentation.js";
 import { ModelRouteUnavailableError } from "./settings/applyModelRoute.js";
 import { observeTurn } from "./settings/routeState.js";
+import { voiceCallEndId, voiceCallEndText } from "@assistant/beautiful-ui/site/voiceCalls";
 
 export interface ConversationStreamProjection {
   conversationId: string;
@@ -127,8 +128,8 @@ export interface ConversationHostServiceOptions {
     recordCompletion?(conversationId: string, messageId: string, text: string, resultReports: MarkdownReport[]): Promise<void>;
     /** The logged transcript of a thread; null while this device holds no log for it. */
     transcript?(conversationId: string): Promise<ReplicatedTranscript | null>;
-    /** Write a prompt typed or spoken on this device into the log; the executor admits it from there. */
-    submitLocalTurn(conversationId: string, text: string): Promise<{ nodeId: string; runId: string }>;
+    /** Write a prompt typed or spoken on this device into the log; the executor admits it from there. `callId` marks it as said in a voice call. */
+    submitLocalTurn(conversationId: string, text: string, callId?: string): Promise<{ nodeId: string; runId: string }>;
     /** Takes messages out of the thread on every device. */
     removeMessages(conversationId: string, messageIds: readonly string[]): Promise<void>;
     /** Durable replica state, read before the harness is contacted. */
@@ -515,12 +516,20 @@ export class ConversationHostService {
    * thread like any other turn and admitted from the log: the log is the only
    * input to execution.
    */
-  async submitLocalTurn(conversationId: string, text: string): Promise<{ nodeId: string; runId: string }> {
+  async submitLocalTurn(conversationId: string, text: string, callId?: string): Promise<{ nodeId: string; runId: string }> {
     this.requireReady();
     if (this.appMaintenance) throw new Error("The host is restarting. Reconnect before sending another message.");
     const execution = this.replicatedExecution;
     if (!execution) throw new Error("This device cannot write history until it is enrolled again.");
-    return execution.submitLocalTurn(conversationId, text);
+    return execution.submitLocalTurn(conversationId, text, callId);
+  }
+
+  /** The row a finished voice call leaves in its conversation. */
+  async recordVoiceCallEnd(conversationId: string, callId: string, durationMs: number): Promise<void> {
+    const execution = this.replicatedExecution;
+    if (!execution?.recordCompletion) throw new Error("This device cannot write history until it is enrolled again.");
+    await execution.recordCompletion(conversationId, voiceCallEndId(callId), voiceCallEndText(durationMs), []);
+    await this.notifyCommitted(conversationId);
   }
 
   async removeMessages(conversationId: string, messageIds: readonly string[]): Promise<void> {

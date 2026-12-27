@@ -1321,6 +1321,12 @@ export class MobileBrowserMeshChat {
     return sent;
   }
 
+  /** Takes messages out of the conversation on every device. */
+  async deleteConversationMessages(conversationId: string, messageIds: readonly string[]): Promise<void> {
+    if (!this.history) throw new Error("This phone's history is not ready.");
+    await this.history.removeMessages(conversationId, messageIds);
+  }
+
   async requestHostMaintenance(request: HostMaintenanceRequest): Promise<HostMaintenanceResult> {
     return this.requireWorkspaceController().requestHostMaintenance(request);
   }

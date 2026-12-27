@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MobileConversation, type MobileConversationMessage } from "../src/MobileApp.js";
 
@@ -49,5 +49,36 @@ describe("mobile conversation feed", () => {
 
     rerender(<MobileConversation {...base} messages={history} />);
     expect(screen.getByRole("button", { name: "Copy response" })).toBeTruthy();
+  });
+
+  it("shows a message's actions when it is tapped and puts them away when something else is", () => {
+    const onDeleteMessages = vi.fn();
+    render(<MobileConversation {...base} messages={history} onDeleteMessages={onDeleteMessages} />);
+    const reply = screen.getByRole("article", { name: "assistant message" });
+    const actions = within(reply).getByRole("group", { name: "Message actions" });
+    expect(actions.className).toContain("pointer-events-none");
+    fireEvent.click(reply);
+    expect(actions.className).not.toContain("pointer-events-none");
+    fireEvent.click(within(reply).getByRole("button", { name: "Delete message" }));
+    fireEvent.click(within(reply).getByRole("button", { name: "Confirm delete message" }));
+    expect(onDeleteMessages).toHaveBeenCalledExactlyOnceWith(["a1"]);
+    fireEvent.pointerDown(document.body);
+    expect(actions.className).toContain("pointer-events-none");
+  });
+
+  it("shows a voice call as one line, and its messages on their own", () => {
+    const messages: MobileConversationMessage[] = [...history,
+      { id: "call:c1:u", role: "user", text: "Said aloud", status: "final" },
+      { id: "call:c1:r:reply", role: "assistant", text: "Heard you", status: "final" },
+      { id: "call-end:c1", role: "system", text: "Voice call lasted 9s", status: "final" }];
+    const onOpenVoiceCall = vi.fn();
+    const { rerender } = render(<MobileConversation {...base} messages={messages} onOpenVoiceCall={onOpenVoiceCall} />);
+    expect(screen.queryByText("Said aloud")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Voice call lasted 9s. Open transcript" }));
+    expect(onOpenVoiceCall).toHaveBeenCalledExactlyOnceWith("c1", "Voice call lasted 9s");
+    rerender(<MobileConversation {...base} messages={messages} callId="c1" />);
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+    expect(screen.getByText("Said aloud")).toBeTruthy();
+    expect(screen.queryByText("Voice call lasted 9s")).toBeNull();
   });
 });

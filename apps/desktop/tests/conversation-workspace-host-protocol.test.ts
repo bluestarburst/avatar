@@ -217,6 +217,7 @@ describe("ConversationWorkspaceHostProtocol", () => {
       await push({ action: "attach", callId });
       const submit = vi.spyOn(service, "submitLocalTurn").mockResolvedValue({ nodeId: "node", runId: "run" });
       await protocol.submitVoiceTranscript(callId, "Hello");
+      expect(submit).toHaveBeenCalledWith(conversationId, "Hello", callId);
       submit.mockRestore();
       await protocol.publishStream({ kind: "text", conversationId, runId: "run", messageId: "reply", text: "First one! Then another! " } as Parameters<typeof protocol.publishStream>[0]);
       // Audible before the voice has finished the phrase.

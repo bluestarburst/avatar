@@ -1,3 +1,4 @@
+import { voiceCallOf } from "@assistant/beautiful-ui/site/voiceCalls";
 import { describe, expect, it, vi } from "vitest";
 import type { NativeReplicaRequest, PairedDeviceRecord } from "@assistant/core/conversation";
 import {
@@ -178,6 +179,9 @@ describe("desktop replicated history wiring", () => {
       }),
     }));
     expect(committed).toHaveBeenCalledOnce();
+    // What is said in a call, and the run that answers it, carry the call in their ids.
+    const spoken = await history.execution!.submitLocalTurn("assistant-companion", "Hello", "call-1");
+    expect([spoken.nodeId, spoken.runId].map(id => voiceCallOf(id))).toEqual([{ callId: "call-1", end: false }, { callId: "call-1", end: false }]);
   });
 
   it("commits an accepted turn under its node and run ids so re-delivery is idempotent", async () => {

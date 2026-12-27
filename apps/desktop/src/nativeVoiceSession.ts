@@ -23,7 +23,9 @@ export type NativeVoiceState = {
 export function createNativeVoiceSession(options: {
   control(params: Record<string, unknown>): Promise<unknown>;
   ensureConversation(): Promise<{ conversationId: string }>;
-  sendPrompt(text: string, conversationId: string, remoteCallId?: string): Promise<unknown>;
+  sendPrompt(text: string, conversationId: string, call: { callId: string; remote: boolean }): Promise<unknown>;
+  /** A call in which something was said is over, however it ended. */
+  onEnded?(call: { callId: string; conversationId: string; durationMs: number }): void;
   stopPresentationSpeech(): void;
   createMicrophone(): CallAudioSource;
   /** Quiet, hold, resume or stop the reply played here: the caller may be talking over it. */
@@ -35,7 +37,19 @@ export function createNativeVoiceSession(options: {
   type Target = { sessionId: string; conversationId?: string; remote?: boolean; ending?: boolean; starting?: boolean; submitted?: boolean; microphone?: CallAudioSource; frames?: ReturnType<typeof createCallMicrophone>; floor?: CallFloor; playback?: Promise<void>; work?: Promise<void>; stopping?: Promise<void> };
   let target: Target | undefined;
   const listeners = new Set<() => void>();
-  const update = (next: NativeVoiceState) => { state = next; for (const listener of listeners) listener(); };
+  /** Settles once everything said in this call has been handed over. */
+  let said: Promise<unknown> | undefined;
+  const update = (next: NativeVoiceState) => {
+    const { active, sessionId, conversationId, startedAt } = state;
+    state = next;
+    for (const listener of listeners) listener();
+    if (!active || next.active || !said) return;
+    const delivered = said;
+    said = undefined;
+    if (!sessionId || !conversationId || !startedAt) return;
+    const durationMs = Date.now() - startedAt;
+    void delivered.then(() => options.onEnded?.({ callId: sessionId, conversationId, durationMs }));
+  };
   async function stopCapture(sessionId: string) {
     const result = await options.control({ action: "stop", session_id: sessionId }) as { active?: boolean };
     if (result?.active !== false) throw new Error("Hermes did not confirm voice stopped.");
@@ -231,9 +245,9 @@ export function createNativeVoiceSession(options: {
         update({ ...state, status: "Responding…" });
         let delivery: Promise<unknown>;
         try {
-          delivery = current.remote ? options.sendPrompt(text.trim(), current.conversationId, current.sessionId)
-            : options.sendPrompt(text.trim(), current.conversationId);
+          delivery = options.sendPrompt(text.trim(), current.conversationId, { callId: current.sessionId, remote: Boolean(current.remote) });
         } catch (error) { delivery = Promise.reject(error); }
+        said = Promise.allSettled([said, delivery]);
         void delivery.catch(async error => {
           await stop();
           update({ ...state, sessionId: current.sessionId, error: String(error) });

@@ -9,7 +9,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { ChevronDown, ChevronLeft, Search, Settings2, ShieldCheck, X } from "lucide-react";
 import IceCreamHarness from "@assistant/beautiful-ui/site/IceCreamHarness";
 import type { ToolResultImageLoader } from "@assistant/beautiful-ui/primitives/useToolResultImages";
-import { BeautifulMessage, type BeautifulMessageMetrics } from "@assistant/beautiful-ui/site/BeautifulMessage";
+import { BeautifulMessage, type BeautifulMessageMetrics, type MessageFailure } from "@assistant/beautiful-ui/site/BeautifulMessage";
+import { VoiceCallMarker } from "@assistant/beautiful-ui/site/VoiceCallMarker";
+import { voiceCallItems, voiceCallOf, withVoiceCalls } from "@assistant/beautiful-ui/site/voiceCalls";
 import { AgentDirectory, agentStatus, type AgentDelivery, type AgentRecipient } from "@assistant/beautiful-ui/site/AgentMessageMarker";
 import {
   isBookkeepingRow,
@@ -655,6 +657,9 @@ export function MobileApp({
     void selectConversation(conversationId);
   }
 
+  /** The voice call shown over the conversation it was made in. */
+  const [openCall, setOpenCall] = useState<{ conversationId: string | undefined; callId: string; title: string } | null>(null);
+
   function closeAgentThread(): void {
     const target = threadReturnId;
     setThreadReturnId(null);
@@ -718,6 +723,15 @@ export function MobileApp({
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       event.currentTarget.form?.requestSubmit();
+    }
+  }
+
+  async function deleteMessages(conversationId: string, messageIds: string[]): Promise<void> {
+    try {
+      setWorkspaceActionError("");
+      await meshChatRef.current?.deleteConversationMessages(conversationId, messageIds);
+    } catch {
+      setWorkspaceActionError("The message was not deleted. Try again.");
     }
   }
 
@@ -954,6 +968,43 @@ export function MobileApp({
       />
     ) : null}
   </>;
+  /** What the conversation and a voice call opened from it both show. */
+  const conversation: Parameters<typeof MobileConversation>[0] = {
+    onOpenAgentThread: openAgentThread,
+    messages: workspaceMessages,
+    showThinking: profileTemplates.get(activeConversation?.task?.profileId ?? activeConversationId ?? "")?.showThinking ?? false,
+    showDiagnostics: showChatDiagnostics,
+    projections: workspace?.projections,
+    transcript: shownTranscript
+      ? { items: withLiveReplies(shownTranscript.items, activeProjection?.streaming ?? []), viewingDeviceId } : undefined,
+    screenFrame: visibleScreenFrame,
+    loadToolResultImage: meshChat?.loadToolResultImage,
+    onOpenReport: meshChat?.openReport,
+    busy: activeRunBusy,
+    hasActiveConversation: activeConversation?.conversationMode === "assistant" || agentThreadOpen || Boolean(shownTranscript),
+    speakingMessageId,
+    speechPreparing: ttsState.phase === "generating" || ttsState.phase === "loading" || ttsState.phase === "downloading",
+    onSpeak: (messageId, text) => void speakMessage(messageId, text),
+    onStopSpeaking: stopSpeaking,
+    onRetry: activeRunBusy
+      ? undefined
+      : retryConversationMessage,
+    onAskAgain: activeRunBusy || activeConversation?.archivedAt
+      ? undefined
+      : askAgain,
+    onRecommendationDraft: activeConversationId && !activeConversation?.archivedAt
+      ? (suggestedDraft) => {
+        const current = meshChatRef.current;
+        if (!current) throw new Error("Conversation sync is not ready.");
+        const existingDraft = current.view().workspace?.drafts[activeConversationId]?.trimEnd() ?? "";
+        current.setConversationDraft(
+          activeConversationId,
+          [existingDraft, suggestedDraft].filter(Boolean).join("\n\n"),
+        );
+      } : undefined,
+    // A run may still be writing to the thread.
+    onDeleteMessages: activeRunBusy || !shownTranscript || !activeConversationId ? undefined : (messageIds) => deleteMessages(activeConversationId, messageIds),
+  };
   const recording = speechPhase === "recording";
   const chatComposer = <LivePromptBar
     value={composerValue}
@@ -1089,42 +1140,13 @@ export function MobileApp({
               )}
             >
               <MobileFileActions files={meshChat?.files} computers={(meshView.conversationHosts ?? []).map(computer => computer.deviceId).join("\n")}>
-              <MobileConversation
-                onOpenAgentThread={openAgentThread}
-                messages={workspaceMessages}
-                showThinking={profileTemplates.get(activeConversation?.task?.profileId ?? activeConversationId ?? "")?.showThinking ?? false}
-                showDiagnostics={showChatDiagnostics}
-                projections={workspace?.projections}
-                transcript={shownTranscript
-                  ? { items: withLiveReplies(shownTranscript.items, activeProjection?.streaming ?? []), viewingDeviceId } : undefined}
-                screenFrame={visibleScreenFrame}
-                loadToolResultImage={meshChat?.loadToolResultImage}
-                onOpenReport={meshChat?.openReport}
-                notice={chatNotice}
-                progress={progress}
-                busy={activeRunBusy}
-                hasActiveConversation={activeConversation?.conversationMode === "assistant" || agentThreadOpen || Boolean(shownTranscript)}
-                speakingMessageId={speakingMessageId}
-                speechPreparing={ttsState.phase === "generating" || ttsState.phase === "loading" || ttsState.phase === "downloading"}
-                onSpeak={(messageId, text) => void speakMessage(messageId, text)}
-                onStopSpeaking={stopSpeaking}
-                onRetry={activeRunBusy
-                  ? undefined
-                  : retryConversationMessage}
-                onAskAgain={activeRunBusy || activeConversation?.archivedAt
-                  ? undefined
-                  : askAgain}
-                onRecommendationDraft={activeConversationId && !activeConversation?.archivedAt
-                  ? (suggestedDraft) => {
-                    const current = meshChatRef.current;
-                    if (!current) throw new Error("Conversation sync is not ready.");
-                    const existingDraft = current.view().workspace?.drafts[activeConversationId]?.trimEnd() ?? "";
-                    current.setConversationDraft(
-                      activeConversationId,
-                      [existingDraft, suggestedDraft].filter(Boolean).join("\n\n"),
-                    );
-                  } : undefined}
-              />
+              <MobileConversation {...conversation} notice={chatNotice} progress={progress}
+                onOpenVoiceCall={(callId, title) => setOpenCall({ conversationId: activeConversationId, callId, title })} />
+              {openCall && openCall.conversationId === activeConversationId ? (
+                <MobileVoiceCall title={openCall.title} onBack={() => setOpenCall(null)}>
+                  <MobileConversation key={openCall.callId} {...conversation} callId={openCall.callId} />
+                </MobileVoiceCall>
+              ) : null}
               </MobileFileActions>
             </AssistantChatStage>
           )}
@@ -1362,6 +1384,17 @@ export function MobileApprovalCenter({
   );
 }
 
+/** One voice call's messages over the conversation, which keeps its place underneath. */
+export function MobileVoiceCall({ title, onBack, children }: { title: string; onBack(): void; children: ReactNode }) {
+  return <section aria-label={title} className="mobile-voice-call">
+    <header>
+      <Button variant="ghost" size="icon" aria-label="Back to conversation" onClick={onBack}><ChevronLeft className="size-5" aria-hidden="true" /></Button>
+      <h2>{title}</h2>
+    </header>
+    {children}
+  </section>;
+}
+
 export type MobileConversationMessage = {
   id: string;
   role: "user" | "assistant" | "system";
@@ -1371,6 +1404,7 @@ export type MobileConversationMessage = {
   route?: string | null;
   executorDeviceName?: string | null;
   metrics?: BeautifulMessageMetrics | null;
+  failure?: MessageFailure;
 };
 
 export function MobileConversation({
@@ -1394,7 +1428,15 @@ export function MobileConversation({
   transcript: allTranscript,
   onAskAgain,
   onOpenAgentThread,
+  onDeleteMessages,
+  callId,
+  onOpenVoiceCall,
 }: {
+  /** Remove recorded messages from the conversation on every device. */
+  onDeleteMessages?(messageIds: string[]): void | Promise<void>;
+  /** Show only what was said in this voice call. Without it each call is one marker. */
+  callId?: string;
+  onOpenVoiceCall?(callId: string, title: string): void;
   /** Opens the chat of a teammate the agent messaged. */
   onOpenAgentThread?(conversationId: string): void;
   /** The replicated threads, read for the status of workers the agent messaged. */
@@ -1421,11 +1463,16 @@ export function MobileConversation({
   onAskAgain?(message: ReplicatedMessageLike): void;
 }) {
   // Bookkeeping rows stay in history, but the conversation shows only what the agent says.
-  const messages = allMessages.filter((message) => !isBookkeepingRow(message));
+  const messages = allMessages.filter((message) => {
+    const call = voiceCallOf(message.id);
+    return !isBookkeepingRow(message) && (callId ? call?.callId === callId && !call.end : !call || call.end);
+  });
   const { regenerated, regenerateFor } = useRegenerate(messages.at(-1)?.id, onRetry);
-  const transcript = useMemo(() => allTranscript && { ...allTranscript,
-    items: withFailuresOnPrompts(withoutBookkeepingRows(allTranscript.items), regenerated) },
-    [allTranscript?.items, allTranscript?.viewingDeviceId, regenerated]);
+  const transcript = useMemo(() => {
+    if (!allTranscript) return undefined;
+    const rows = withoutBookkeepingRows(allTranscript.items);
+    return { ...allTranscript, items: withFailuresOnPrompts(callId ? voiceCallItems(rows, callId) : withVoiceCalls(rows), regenerated) };
+  }, [allTranscript?.items, allTranscript?.viewingDeviceId, regenerated, callId]);
   const agentDirectory = useCallback((delivery: AgentDelivery) => messagedAgent(projections, delivery, onOpenAgentThread),
     [projections, onOpenAgentThread]);
   const divergenceSelection = useDivergenceSelection(transcript?.viewingDeviceId);
@@ -1628,7 +1675,9 @@ export function MobileConversation({
   ) : null;
 
   const renderMessage = (message: MobileConversationMessage) => <div key={message.id} data-role={message.role} data-after={spokeBefore.get(message.id)} data-message-id={message.id} {...entrances.of(message.id)}>
-    <AgentDirectory.Provider value={agentDirectory}><BeautifulMessage
+    {voiceCallOf(message.id)?.end ? <VoiceCallMarker callId={voiceCallOf(message.id)!.callId} text={message.text} touchFriendly
+      onOpen={onOpenVoiceCall ? () => onOpenVoiceCall(voiceCallOf(message.id)!.callId, message.text) : undefined} />
+    : <AgentDirectory.Provider value={agentDirectory}><BeautifulMessage
       conversational
       foldLongUserText
       actionsWhenSettled
@@ -1644,8 +1693,9 @@ export function MobileConversation({
       onStopSpeaking={onStopSpeaking}
       onRetry={regenerateFor(message)}
       onRecommendationDraft={onRecommendationDraft}
+      onDelete={onDeleteMessages ? () => onDeleteMessages([message.id, ...(message.failure ? [message.failure.messageId] : [])]) : undefined}
       touchFriendly
-    /></AgentDirectory.Provider>
+    /></AgentDirectory.Provider>}
   </div>;
   const renderItem = (item: TranscriptItem<ReplicatedMessageLike>) => <TranscriptItemView
     key={item.key}

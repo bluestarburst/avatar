@@ -196,7 +196,7 @@ export class ConversationWorkspaceHostProtocol {
     if (!owner || owner.callId !== callId || !text.trim() || text.length > 16_000) throw new Error("The call has ended.");
     await this.requireCurrentPairing(owner.deviceId);
     if (this.voiceCall !== owner || owner.conversationId !== mainThreadId(DEFAULT_AGENT_ID)) throw new Error("The call has ended.");
-    const turn = await this.service.submitLocalTurn(owner.conversationId, text.trim());
+    const turn = await this.service.submitLocalTurn(owner.conversationId, text.trim(), callId);
     if (owner.stream && turn) owner.runs.set(turn.runId, new NativeCallSpeech());
   }
 

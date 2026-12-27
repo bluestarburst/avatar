@@ -334,7 +334,7 @@ describe("mobile canonical conversation parts", () => {
     await user.click(screen.getByRole("button", { name: "Regenerate" }));
     expect(onRetry).toHaveBeenCalledWith("mobile-assistant");
     const speech = screen.getByRole("button", { name: "Read message aloud" });
-    expect(speech.className).toContain("min-h-11");
+    expect(speech.className).toContain("size-11");
     await user.click(speech);
     expect(onSpeak).toHaveBeenCalledWith(
       "mobile-assistant",

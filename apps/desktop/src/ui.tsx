@@ -395,16 +395,20 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
       if (!controller) throw new Error("Conversation storage is not ready.");
       return controller.ensureAssistantConversation({ select: false });
     },
-    sendPrompt: (text, conversationId, remoteCallId) => {
-      if (remoteCallId) {
+    sendPrompt: (text, conversationId, { callId, remote }) => {
+      if (remote) {
         const protocol = workspaceHostProtocolRef.current;
         if (!protocol) throw new Error("The call host is unavailable.");
-        return protocol.submitVoiceTranscript(remoteCallId, text);
+        return protocol.submitVoiceTranscript(callId, text);
       }
       const controller = desktopWorkspaceControllerRef.current;
       if (!controller) throw new Error("Conversation storage is not ready.");
       characterPresenceRef.current?.used();
-      return controller.sendPrompt(text, conversationId);
+      return controller.sendPrompt(text, conversationId, callId);
+    },
+    onEnded: ({ callId, conversationId, durationMs }) => {
+      void workspaceHostServiceRef.current?.recordVoiceCallEnd(conversationId, callId, durationMs)
+        .catch(error => console.warn("[Assistant][voice-call] The call's length was not recorded.", String(error)));
     },
     stopPresentationSpeech: () => stopSpeaking(),
     createMicrophone: () => new BrowserCallAudio(callPcmWorklet),
@@ -5001,6 +5005,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
             liveRoutes={liveRunRoutes}
             projections={desktopWorkspace.projections} viewingDeviceId={localDeviceId} approval={liveChatApprovals}
             onWorkerThreadChange={setOpenedWorkerThreadId}
+            messageActions={{ speakingMessageId, onSpeak: (messageId, text) => void speakMessage(messageId, text), onStopSpeaking: stopSpeaking,
+              onDeleteMessages: visibleTranscript && visibleConversationId && !workspaceBusy
+                ? messageIds => deleteDesktopConversationMessages(visibleConversationId, messageIds) : undefined }}
             loadToolResultImage={loadNativeToolResultImage} onOpenReport={isTauriEnvironment() ? openNativeReport : undefined}>
           <IceCreamHarness
             welcome={welcomeConversation || onboarding.active}
