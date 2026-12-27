@@ -26,7 +26,7 @@ pnpm hermes:bootstrap-sidecars
 pnpm debug:desktop:native
 ```
 
-Setup copies public settings once. No company secrets, private service checkout or developer account are required. The first setup downloads runtime dependencies. The development app has its own data directory. It can sign into your real account. Enroll it as a separate device. Official builds also include the managed Fabric tools. The debug build runs without that private sidecar.
+Setup copies public settings once. No company secrets, private service checkout or developer account are required. The first setup downloads runtime dependencies. The development app has its own data directory. It can sign into your real account. Enroll it as a separate device. Official builds also include [Fabric](https://github.com/bluestarburst/fabric), which adds extra tools. The debug build runs without it.
 
 Use `pnpm dev:mobile` for the mobile frontend or `pnpm --filter @assistant/avatar-web dev` for the site. Hosted browser sign-in requires a registered origin.
 
