@@ -1,7 +1,7 @@
 import {createRoot} from 'react-dom/client';
 import {useLayoutEffect} from 'react';
 import {SafeMarkdown} from '@assistant/ui';
-import type {RenderAvatarMarkdown} from '../../../../experiments/avatar-feasibility/src/avatarChat.js';
+import type {RenderAvatarMarkdown} from '../../../../packages/avatar-presentation/src/avatarChat.js';
 
 function CommittedMarkdown({value,committed}:{value:string;committed:(value:string)=>void}){
   useLayoutEffect(()=>committed(value),[value,committed]);

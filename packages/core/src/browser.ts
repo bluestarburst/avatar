@@ -139,6 +139,7 @@ export interface BrowserOpenRtcControlPlaneConfig {
   onHarnessMessage?: (message: HarnessWireMessage) => void | Promise<void>;
   onInferenceMessage?: (request: InferenceWireRequest, senderDeviceId: string) => InferenceWireResponse | null | Promise<InferenceWireResponse | null>;
   onAgentScreenFrame?: (frame: AgentScreenFrame, senderDeviceId: string) => void | Promise<void>;
+  onVoiceStream?: (deviceId: string, stream: { send: WritableStream<Uint8Array>; recv: ReadableStream<Uint8Array> }) => Promise<void>;
   onCallSpeechFrame?: (frame: CallSpeechFrame, senderDeviceId: string) => void | Promise<void>;
   enableMessageSpeech?: boolean;
   createMessageSpeechSink?: (binding: MessageSpeechBinding, senderDeviceId: string) => Promise<ReceiveSink<void>>;
@@ -184,11 +185,11 @@ export type AssistantBrowserOpenRtcResolvedConfig = Pick<
 
 export interface AssistantBrowserOpenRtcControlPlaneConfig
   extends AssistantBrowserOpenRtcResolvedConfig,
-    Pick<BrowserOpenRtcControlPlaneConfig, "principalId" | "auth" | "clientFactory" | "capabilities" | "assistantCapabilities" | "deviceStartupPolicy" | "approvedConversationPeerDeviceId" | "approvedOpenRtcPeerDeviceId" | "lookupEnrolledOpenRtcPeer" | "initializeDeviceId" | "deviceRole" | "onConversationMessage" | "onRemoteActivity" | "onHarnessMessage" | "onInferenceMessage" | "onAgentScreenFrame" | "onCallSpeechFrame" | "enableToolResultImages" | "createToolResultImageSink" | "enableResultReports" | "createResultReportSink" | "enableMessageSpeech" | "createMessageSpeechSink" | "files" | "onTrace"> {}
+    Pick<BrowserOpenRtcControlPlaneConfig, "principalId" | "auth" | "clientFactory" | "capabilities" | "assistantCapabilities" | "deviceStartupPolicy" | "approvedConversationPeerDeviceId" | "approvedOpenRtcPeerDeviceId" | "lookupEnrolledOpenRtcPeer" | "initializeDeviceId" | "deviceRole" | "onConversationMessage" | "onRemoteActivity" | "onHarnessMessage" | "onInferenceMessage" | "onAgentScreenFrame" | "onVoiceStream" | "onCallSpeechFrame" | "enableToolResultImages" | "createToolResultImageSink" | "enableResultReports" | "createResultReportSink" | "enableMessageSpeech" | "createMessageSpeechSink" | "files" | "onTrace"> {}
 
 export interface AssistantBrowserOpenRtcControlPlaneOptions
   extends AssistantBrowserOpenRtcConfigOptions,
-    Pick<BrowserOpenRtcControlPlaneConfig, "clientFactory" | "capabilities" | "assistantCapabilities" | "deviceStartupPolicy" | "approvedConversationPeerDeviceId" | "approvedOpenRtcPeerDeviceId" | "lookupEnrolledOpenRtcPeer" | "initializeDeviceId" | "deviceRole" | "onConversationMessage" | "onRemoteActivity" | "onHarnessMessage" | "onInferenceMessage" | "onAgentScreenFrame" | "onCallSpeechFrame" | "enableToolResultImages" | "createToolResultImageSink" | "enableResultReports" | "createResultReportSink" | "enableMessageSpeech" | "createMessageSpeechSink" | "files" | "onTrace"> {}
+    Pick<BrowserOpenRtcControlPlaneConfig, "clientFactory" | "capabilities" | "assistantCapabilities" | "deviceStartupPolicy" | "approvedConversationPeerDeviceId" | "approvedOpenRtcPeerDeviceId" | "lookupEnrolledOpenRtcPeer" | "initializeDeviceId" | "deviceRole" | "onConversationMessage" | "onRemoteActivity" | "onHarnessMessage" | "onInferenceMessage" | "onAgentScreenFrame" | "onVoiceStream" | "onCallSpeechFrame" | "enableToolResultImages" | "createToolResultImageSink" | "enableResultReports" | "createResultReportSink" | "enableMessageSpeech" | "createMessageSpeechSink" | "files" | "onTrace"> {}
 
 export interface BrowserAccountDevice {
   deviceId: string;
@@ -394,6 +395,7 @@ export class BrowserOpenRtcControlPlane {
   private nextHarnessLinkGeneration = 1;
   private listeners = new Set<(snapshot: BrowserMeshSnapshot) => void>();
   private storeListeners = new Set<() => void>();
+  private voiceUnsubscribe?: () => void;
   private conversationIncomingUnsubscribe: (() => void) | null = null;
   private harnessIncomingUnsubscribe: (() => void) | null = null;
   private devicesUnsubscribe: (() => void) | null = null;
@@ -584,6 +586,10 @@ export class BrowserOpenRtcControlPlane {
     try {
       this.trace({ kind: "runtime-client-created" });
       rootClient.channels.register(ASSISTANT_CONVERSATION_CHANNEL_DESCRIPTOR);
+      if (this.config.onVoiceStream) rootClient.channels.register({
+        ...ASSISTANT_CONVERSATION_CHANNEL_DESCRIPTOR, id: "assistant_voice_v1",
+        description: "Ephemeral duplex audio for a signed Avatar call",
+      });
       rootClient.channels.register(ASSISTANT_HARNESS_CHANNEL_DESCRIPTOR);
       rootClient.channels.register(ASSISTANT_INFERENCE_CHANNEL_DESCRIPTOR);
       rootClient.channels.register(AGENT_SCREEN_CHANNEL_DESCRIPTOR);
@@ -749,6 +755,15 @@ export class BrowserOpenRtcControlPlane {
           });
         });
       }
+      const voice = this.config.onVoiceStream;
+      if (voice) this.voiceUnsubscribe = client.channels.onIncomingChannel("assistant_voice_v1", incoming => {
+        if (incoming.type !== "bi") return undefined;
+        void this.nativeSenderForPeer(incoming.remoteNodeId).then(async sender => {
+          if (client !== this.client) throw new Error("Retired call stream");
+          await voice(sender, incoming.stream as Parameters<typeof voice>[1]);
+        }).catch(() => closeIncomingStream(incoming));
+        return true;
+      });
       // Use the same protected SDK message channels on web and native.
       // Mixing web bi-stream framing with native message channels loses replies.
       if (typeof deviceHandle.channel === "function") {
@@ -853,6 +868,8 @@ export class BrowserOpenRtcControlPlane {
     this.publishRouteChange();
     await this.startPromise?.catch(() => undefined);
     this.started = false;
+    this.voiceUnsubscribe?.();
+    this.voiceUnsubscribe = undefined;
     this.conversationIncomingUnsubscribe?.();
     this.conversationIncomingUnsubscribe = null;
     this.nativeConversationChannel = null;
@@ -932,6 +949,8 @@ export class BrowserOpenRtcControlPlane {
     this.lifecycleVersion += 1;
     this.publishRouteChange();
     this.started = false;
+    this.voiceUnsubscribe?.();
+    this.voiceUnsubscribe = undefined;
     this.conversationIncomingUnsubscribe?.();
     this.conversationIncomingUnsubscribe = null;
     this.nativeConversationChannel = null;
@@ -1301,6 +1320,14 @@ export class BrowserOpenRtcControlPlane {
       conversationType: message.type,
     });
     await link.send(message);
+  }
+
+  async voicePeer(deviceId: string) {
+    const peerId = await this.nativePeerIdForAssistantDevice(deviceId);
+    if (await this.nativeSenderForPeer(peerId) !== deviceId) throw new Error("Voice host changed.");
+    const avenueId = this.deviceHandle?.id;
+    if (!avenueId) throw new Error("Connect to your voice host.");
+    return { peerId, avenueId };
   }
 
   private async nativePeerIdForAssistantDevice(deviceId: string): Promise<string> {
@@ -2271,6 +2298,7 @@ export function createAssistantBrowserOpenRtcControlPlaneFromEnv(
     onHarnessMessage: options.onHarnessMessage,
     onInferenceMessage: options.onInferenceMessage,
     onAgentScreenFrame: options.onAgentScreenFrame,
+    onVoiceStream: options.onVoiceStream,
     onCallSpeechFrame: options.onCallSpeechFrame,
     enableResultReports: options.enableResultReports,
     enableMessageSpeech: options.enableMessageSpeech,

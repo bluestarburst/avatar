@@ -39,8 +39,8 @@ apps/mobile/src-tauri/.avatar-archive.lock
 # Local interpreter/build output and the user's development animation.
 **/__pycache__/
 **/*.pyc
-experiments/avatar-feasibility/dist-avatar/
-experiments/avatar-feasibility/src/assets/thinking.fbx
+packages/avatar-presentation/dist-avatar/
+packages/avatar-presentation/src/assets/thinking.fbx
 
 # Generated/local artifacts that must not be committed (workspace size audit 2026-11-13).
 .playwright-cli/

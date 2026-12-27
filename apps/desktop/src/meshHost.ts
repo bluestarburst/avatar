@@ -101,6 +101,7 @@ export class DesktopMeshHost {
   private startPromise?: Promise<void>;
   private started = false;
   private lifecycleVersion = 0;
+  voiceStream?: (deviceId: string, stream: { send: WritableStream<Uint8Array>; recv: ReadableStream<Uint8Array> }) => Promise<void>;
   private onConversationMessage?: DesktopMeshHostOptions["onConversationMessage"];
   private onHarnessMessage?: (message: HarnessWireMessage) => void | Promise<void>;
   private onInferenceMessage: (request: InferenceWireRequest, senderDeviceId: string) => InferenceWireResponse | null | Promise<InferenceWireResponse | null>;
@@ -135,6 +136,10 @@ export class DesktopMeshHost {
       enableResultReports: options.approvedConversationPeerDeviceId === undefined,
       ...(options.files && options.approvedConversationPeerDeviceId === undefined ? { files: options.files } : {}),
       capabilities: this.advertisedCapabilities(),
+      onVoiceStream: (deviceId, stream) => {
+        if (!this.voiceStream) throw new Error("No active voice host");
+        return this.voiceStream(deviceId, stream);
+      },
       onConversationMessage: (message, openRtcSenderDeviceId) => {
         emitDesktopDeviceTrace({ traceKind: "conversation-received", conversationType: message.type, workspaceKind: message.type === "workspace" ? message.payload.payload.kind : undefined });
         return this.onConversationMessage?.(message, openRtcSenderDeviceId);

@@ -720,7 +720,7 @@ pub fn read(app: &tauri::AppHandle) -> Result<Mind, String> {
 /// Built-in and saved motion names a cue may use.
 fn motion_names(app: &tauri::AppHandle) -> Vec<String> {
     let listed = crate::avatar_motion::list(app).unwrap_or(Value::Null);
-    let mut names: Vec<String> = crate::avatar_motion::BUILTIN_MOTIONS.iter().map(|s| s.to_string()).collect();
+    let mut names: Vec<String> = crate::avatar_motion::builtin().map(|s| s.to_string()).collect();
     names.extend(listed["saved"].as_array().into_iter().flatten().filter_map(|m| m["name"].as_str().map(str::to_string)));
     names
 }

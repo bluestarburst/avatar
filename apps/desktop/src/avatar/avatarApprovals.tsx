@@ -1,6 +1,6 @@
 import {createRoot} from 'react-dom/client';
 import ApprovalCard from '@assistant/beautiful-ui/primitives/ApprovalCard';
-import type {RenderAvatarApproval} from '../../../../experiments/avatar-feasibility/src/avatarApproval.js';
+import type {RenderAvatarApproval} from '../../../../packages/avatar-presentation/src/avatarApproval.js';
 
 /** Presentation only; the existing surface and canonical owner settle decisions. */
 export const renderAvatarApproval:RenderAvatarApproval=host=>{

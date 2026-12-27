@@ -6,7 +6,7 @@ Retain original notices when redistributing source or binaries. The root MIT lic
 - [Vendored mobile browser plugin](apps/mobile/vendor/tauri-plugin-in-app-browser/LICENSE).
 - [Bundled agent resources](apps/desktop/src-tauri/resources/agent-skills/external-agent-resources) include individual LICENSE and NOTICE files. Retain them with the skills.
 - Provider marks in [brandPaths.ts](apps/desktop/src/components/brandPaths.ts) come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT, Copyright (c) 2023 LobeHub). The marks are trademarks of their owners and only identify the services Avatar connects to.
-- Motion assets by Shiny / Mate Engine are separately supplied. [Provenance and permission record](experiments/avatar-feasibility/src/assets/mate/credits.json). Check applicable redistribution rights before reusing assets in forks.
+- Motion assets by Shiny / Mate Engine are separately supplied. [Provenance and permission record](packages/avatar-presentation/src/assets/mate/credits.json). Check applicable redistribution rights before reusing assets in forks.
 - Hermes, OpenRTC, Tauri, llama.cpp, uv, ripgrep, speech engines, fonts and other dependencies retain their upstream terms. Model weights, voices and user-imported avatars have individual terms. Check those terms before distribution.
 
 ## On-demand downloads

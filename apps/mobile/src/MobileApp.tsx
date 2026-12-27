@@ -1,7 +1,8 @@
 import { AccountDeviceRoster, HostUpdatesSettings, AssistantCallPanel, ChatDiagnosticsBar, reachableDeviceIds, resolveChatDiagnostics, useAccountDeviceLedger, useForgottenDevices, useModelConfigs, useProfileTemplates } from "@assistant/ui";
 import { lastAccountEntitlementDenial, subscribeAccountEntitlementDenial } from "@assistant/core/auth";
 import { callVoiceModel, createMobileVoiceCall } from "./mobileVoiceCall.js";
-import { createCallAudio } from "./callAudio.js";
+import { isNativeShell } from "./nativeShell.js";
+import { createCallAudio, readLockKeepsCall, writeLockKeepsCall } from "./callAudio.js";
 import { ResponseSpeech, type SpeechSentence } from "@assistant/core/browser";
 import { CallSpeechQueue } from "@assistant/core/conversation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode, type UIEvent } from "react";
@@ -214,7 +215,10 @@ export function MobileApp({
       if (!meshChatRef.current) return Promise.reject(new Error("Connect to your host to start a call."));
       return meshChatRef.current.controlVoiceCall(request);
     },
-    createAudio: createCallAudio,
+    createAudio: () => createCallAudio(async () => {
+      if (!meshChatRef.current) throw new Error("Connect to your voice host.");
+      return meshChatRef.current.nativeVoiceRoute();
+    }),
     stopSpeech: () => stopSpeaking(),
     onFloor: floor => {
       if (floor !== "stop") { ttsEngineRef.current.setFloor(floor); return; }
@@ -551,16 +555,19 @@ export function MobileApp({
   useEffect(() => {
     const cancelOnBackground = () => {
       if (document.visibilityState === "hidden") {
-        // The current JS product protocol is foreground-only. Release native
-        // CallKit audio rather than showing an ongoing call with no transport.
-        void voiceCall.stop();
+        if (!voiceCall.nativeAudio()) void voiceCall.stop();
         void speechEngineRef.current.cancel();
         void ttsEngineRef.current.stop();
         setSpeechPhase("idle");
       }
     };
+    const refresh = () => {
+      if (document.visibilityState === "visible" && voiceCall.nativeAudio()) void voiceCall.refresh();
+    };
+    document.addEventListener("visibilitychange", refresh);
     document.addEventListener("visibilitychange", cancelOnBackground);
     return () => {
+      document.removeEventListener("visibilitychange", refresh);
       document.removeEventListener("visibilitychange", cancelOnBackground);
       void speechEngineRef.current.cancel();
       void voiceCall.stop();
@@ -619,7 +626,7 @@ export function MobileApp({
   async function startCall() {
     if (!activeConversationId || !composerReady) return;
     voiceError.clear();
-    ttsEngineRef.current.activate(); // Unlock output in the original call-button gesture.
+    if (!("__TAURI_INTERNALS__" in globalThis)) ttsEngineRef.current.activate();
     await speechEngineRef.current.cancel();
     setSpeechPhase("idle");
     const mesh = meshChatRef.current;
@@ -754,7 +761,7 @@ export function MobileApp({
       return;
     }
     responseSpeechRef.current.observe(speechProjection?.messages ?? [],
-      (ttsAutoRead || callState.active && Boolean(callState.startedAt))
+      !voiceCall.nativeAudio() && (ttsAutoRead || callState.active && Boolean(callState.startedAt))
         && (!callState.active || "__TAURI_INTERNALS__" in globalThis || callState.speaker !== false)
         && (!callState.active || callState.audioEnabled !== false)
         && meshView.workspaceStatus === "current" && document.visibilityState !== "hidden",
@@ -985,7 +992,7 @@ export function MobileApp({
           : undefined}
         actions={<Button variant="ghost" size="icon" aria-label="Avatar preferences" onClick={() => setDeviceSettingsOpen(true)}><Settings2 className="size-5" aria-hidden="true" /></Button>} />
       {callState.active ? <div className="assistant-call-dock"><AssistantCallPanel state={{ ...callState, error: undefined }}
-        detail={callState.active ? "Keep Avatar open during this call." : undefined}
+        detail={voiceCall.nativeAudio() ? "Use iPhone call controls to change audio output." : "Keep Avatar open during this call."}
         audioLabel={"__TAURI_INTERNALS__" in globalThis ? "Speaker" : "Audio"}
         onHangUp={() => void voiceCall.stop()} onMute={() => void voiceCall.setMuted(!callState.muted)}
         onSpeaker={() => { if (!("__TAURI_INTERNALS__" in globalThis)) stopSpeaking(); void voiceCall.setSpeaker(callState.speaker === false); }} /></div> : null}
@@ -1839,6 +1846,7 @@ function ClientSettings({
   onPreviewClientVoice(): Promise<void>;
   onStopClientVoice(): void;
 }) {
+  const [lockKeepsCall, setLockKeepsCall] = useState(readLockKeepsCall);
   const [hostCatalog, setHostCatalog] = useState<DeviceModelCatalog>();
   const enrolledHostDevice = enrolledHostDeviceId
     ? state.devices.find((device) => device.id === enrolledHostDeviceId)
@@ -1957,6 +1965,9 @@ function ClientSettings({
       <SettingsRow title="Speed"
         control={<SelectControl label="Speed" value={String(tts.speed)} onChange={speed => onTtsSpeedChange(Number(speed))} options={[0.75, 1, 1.25, 1.5].map(speed => ({ id: String(speed), label: `${speed}×` }))} />} />
       <ToggleField label="Read replies as they arrive" selected={tts.autoRead} onChange={onTtsAutoReadChange} />
+      {isNativeShell() ? <ToggleField label="Keep calls going when I lock my iPhone" selected={lockKeepsCall}
+        description="The side button locks your iPhone without hanging up. Turn off to use the iPhone call screen and its lock-screen controls. Applies to your next call."
+        onChange={enabled => { writeLockKeepsCall(enabled); setLockKeepsCall(enabled); }} /> : null}
       {tts.state.phase !== "idle" ? (
         <div role={tts.state.phase === "error" ? "alert" : "status"} className="space-y-2 text-xs text-muted-foreground">
           <p>{tts.state.message}</p>

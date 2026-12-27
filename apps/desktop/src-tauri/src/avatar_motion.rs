@@ -13,9 +13,25 @@ pub const MOTION_EVENT: &str = "assistant-avatar-motion";
 pub const BUILTIN_MOTIONS: &[&str] = &[
     "think", "read", "write", "type", "talk", "story", "investigate", "stretch", "hum", "sip", "phone", "levitate",
     "pushups", "clap", "yawn", "shrug", "nod", "present", "carry", "point", "wave",
-    "cloud", "cloud-laugh", "belly", "wiggle", "drift", "swim", "cheer", "swoop", "peer",
-    "come-close", "go-far", "tour", "hide", "scold", "perch-lean",
+    "cloud", "cloud-laugh", "belly", "wiggle", "drift", "swim", "cheer", "swoop", "peer", "tour", "scold", "perch-lean",
 ];
+/// Places to go rather than things to do, played by name in the same way; the
+/// same renderer test compares them with `space.ts`.
+pub const PLACES: &[&str] = &["come-close", "go-far", "hide"];
+/// What she does with the person's own windows, played by name too. The overlay checks the
+/// person's setting (`avatar_mode::may_move_windows`) and picks the window; the renderer test
+/// compares these with `windowGesture.ts`.
+pub const WINDOW_ACTS: &[&str] = &["move-window", "carry-window", "resize-window", "put-window-back"];
+
+/// Everything she can act out with her own body, for a gesture cue too.
+pub fn builtin() -> impl Iterator<Item = &'static str> {
+    BUILTIN_MOTIONS.iter().chain(PLACES).copied()
+}
+
+/// Every name that plays without a script of its own.
+fn known() -> impl Iterator<Item = &'static str> {
+    builtin().chain(WINDOW_ACTS.iter().copied())
+}
 const MAX_SAVED: usize = 200;
 const MAX_BYTES: usize = 64 * 1024;
 
@@ -77,11 +93,13 @@ pub fn list(app: &tauri::AppHandle) -> Result<Value, String> {
         }
     }
     saved.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    Ok(json!({ "builtin": BUILTIN_MOTIONS, "saved": saved }))
+    Ok(json!({ "builtin": known().collect::<Vec<_>>(), "saved": saved }))
 }
 
 pub async fn play(app: &tauri::AppHandle, name: Option<String>, motion: Option<Value>, seconds: Option<f64>, save: bool) -> Result<Value, String> {
-    let seconds = seconds.filter(|s| s.is_finite()).map(|s| s.clamp(0.5, 120.0));
+    // She can stay somewhere for an hour; an act is over in two minutes.
+    let most = if name.as_deref().is_some_and(|n| PLACES.contains(&n)) { 3600.0 } else { 120.0 };
+    let seconds = seconds.filter(|s| s.is_finite()).map(|s| s.clamp(0.5, most));
     let payload = match (name, motion) {
         (_, Some(motion)) => {
             check_script(&motion)?;
@@ -92,7 +110,7 @@ pub async fn play(app: &tauri::AppHandle, name: Option<String>, motion: Option<V
             let path = saved_path(app, &name)?;
             match std::fs::read_to_string(&path) {
                 Ok(text) => json!({ "kind": "play", "motion": serde_json::from_str::<Value>(&text).map_err(|e| format!("Saved motion {name} is unreadable: {e}"))?, "seconds": seconds }),
-                Err(_) if BUILTIN_MOTIONS.contains(&name.as_str()) => json!({ "kind": "play", "name": name, "seconds": seconds }),
+                Err(_) if known().any(|n| n == name) => json!({ "kind": "play", "name": name, "seconds": seconds }),
                 Err(_) => return Err(format!("There is no motion named {name}. `avatar motion list` shows them.")),
             }
         }
@@ -105,7 +123,7 @@ pub async fn play(app: &tauri::AppHandle, name: Option<String>, motion: Option<V
         (true, None) => return Err("--save needs a motion script, not a name.".into()),
         (true, Some(motion)) => {
             let name = check_script(motion)?;
-            if BUILTIN_MOTIONS.contains(&name.as_str()) {
+            if known().any(|n| n == name) {
                 return Err(format!("{name} is a built-in motion; save yours under another name."));
             }
             let dir = directory(app)?;
@@ -257,6 +275,11 @@ mod tests {
         ] {
             assert!(drive_step(&bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_window_act_plays_by_name_but_is_no_gesture() {
+        assert!(known().any(|n| n == "carry-window") && !builtin().any(|n| n == "carry-window"));
     }
 
     #[test]

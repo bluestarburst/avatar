@@ -1196,8 +1196,13 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   }, [meshHost, authSession]);
 
   useEffect(() => {
+    if (meshHost) meshHost.voiceStream = async (deviceId, stream) => {
+      const host = workspaceHostProtocolRef.current;
+      if (!host) throw new Error("Host unavailable");
+      await host.acceptVoiceStream(deviceId, stream);
+    };
     meshHost?.setConversationHandler?.(handleConversationMessage);
-    return () => meshHost?.setConversationHandler?.(undefined);
+    return () => { if (meshHost) meshHost.voiceStream = undefined; meshHost?.setConversationHandler?.(undefined); };
   }, [meshHost]);
 
   useEffect(() => {
@@ -2082,6 +2087,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
               setLiveRunRoutes(current => current[run.runId] === route ? current : { ...current, [run.runId]: route });
             },
             onRunSettled: (run) => {
+              workspaceHostProtocolRef.current?.speakCallReply(run);
               setLiveRunRoutes(current => {
                 if (!(run.runId in current)) return current;
                 const { [run.runId]: _settled, ...rest } = current;

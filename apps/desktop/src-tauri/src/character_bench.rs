@@ -116,7 +116,7 @@ pub fn run(folder: &Path, args: &[&str], now: u64) -> Result<Value, String> {
         ["mind", "propose", raw] => {
             let input = parse(raw)?;
             held("personality", &input["runId"])?;
-            let motions: Vec<String> = crate::avatar_motion::BUILTIN_MOTIONS.iter().map(|s| s.to_string()).collect();
+            let motions: Vec<String> = crate::avatar_motion::builtin().map(|s| s.to_string()).collect();
             change(&mut |mind| mind.propose(&input, &motions, now))
         }
         ["mind", "offer", run_id] => {

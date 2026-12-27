@@ -26,7 +26,7 @@ Decision date: 2026-12-21 · Milestone: `P7.1` · Tracker: [avatar-living-charac
 **Decision: CONDITIONAL GO as a strictly optional, loopback-only external motion provider.**
 
 1. **Procedural + IK remains primary and default.** Built-in motions (`motionLibrary.mjs`), arm IK (`pointingPose.ts`), and standing foot planting (`standing.ts`) run at `< 0.01 ms` with zero VRAM and zero network/model dependencies.
-2. **Optional SOMA + Qwen3-0.6B path implemented in [novelMotion.ts](../experiments/avatar-feasibility/src/novelMotion.ts):**
+2. **Optional SOMA + Qwen3-0.6B path implemented in [novelMotion.ts](../packages/avatar-presentation/src/novelMotion.ts):**
    - Strictly **one optional generation job per host** (`createNovelMotionHost` single-flight lease; concurrent requests fail closed with `host_busy` or fall back to procedural).
    - **Loopback-only** provider boundary (`127.0.0.1` / `localhost` / `[::1]`; remote hosts and credentials rejected).
    - **Content-addressed bounded cache** (32 entries, 2 MiB/clip, 16 MiB total) so repeated prompts reuse retargeted clips in `< 1 ms` with zero provider calls.

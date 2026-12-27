@@ -121,7 +121,7 @@ test("generated iOS Info.plist declares the microphone purpose and CallKit's VoI
   assert.equal(patchIosCallInfo(once), once);
   assert.equal(once.split("NSMicrophoneUsageDescription:").length, 2);
   assert.ok(once.includes(`        NSMicrophoneUsageDescription: ${JSON.stringify(IOS_MICROPHONE_USAGE)}\n`));
-  assert.match(once, /        UIBackgroundModes:\n          - voip\n/u);
+  assert.match(once, /        UIBackgroundModes:\n          - voip\n          - audio\n/u);
   assert.doesNotMatch(once, /old text/u);
 });
 

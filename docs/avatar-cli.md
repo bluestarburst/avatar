@@ -138,6 +138,9 @@ Build with `cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --bin 
     `<appData>/avatar-motions/<name>.json` (64 KiB each, 200 at most) so later
     calls can play it by name. Built-in names cannot be saved over. A motion
     that needs it standing makes it get up, act and sit back down.
+  - `motion play move-window|carry-window|resize-window|put-window-back`: she
+    does it to the front window in plain view, and the command returns when it is
+    done or says why not. It needs **Let Avatar move my windows** or Hobbies.
   - `motion stop`, `motion remove <name>`.
   - `drive <json|->`: shows one step of computer use that Hermes is doing
     (Windows). `{"stage":"aim","action":"click","pid":123,"screen":[x,y,w,h]}`,

@@ -153,7 +153,7 @@ export function patchIosCallInfo(source, microphoneUsage = IOS_MICROPHONE_USAGE)
   return next.replace(
     versionLine,
     `${versionLine}        NSMicrophoneUsageDescription: ${JSON.stringify(microphoneUsage)}\n`
-      + "        UIBackgroundModes:\n          - voip\n",
+      + "        UIBackgroundModes:\n          - voip\n          - audio\n",
   );
 }
 
