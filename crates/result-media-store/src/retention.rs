@@ -163,9 +163,10 @@ fn sweep(
     }
     #[cfg(unix)]
     if changed {
+        // The directory handle itself may be path-only on Linux, which cannot sync.
         directory
-            .try_clone()
-            .and_then(|dir| dir.into_std_file().sync_all())
+            .open(".")
+            .and_then(|dir| dir.sync_all())
             .map_err(|_| "Could not commit result image cleanup.")?;
     }
     let _ = changed;
