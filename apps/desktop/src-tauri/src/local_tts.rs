@@ -641,6 +641,13 @@ fn synthesize_chunk(
     }), check_cancelled)
 }
 
+const NO_NATIVE_PLAYBACK: &str = "Local voice native playback is currently available on macOS and Windows.";
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn play_output(_app: &AppHandle, _output: &PathBuf, _request_id: &str, _generation: u64) -> Result<(), String> {
+    Err(NO_NATIVE_PLAYBACK.into())
+}
+
 #[cfg(target_os = "macos")]
 fn play_output(app: &AppHandle, output: &PathBuf, request_id: &str, generation: u64) -> Result<(), String> {
     let mut player = crate::hidden_process::command("/usr/bin/afplay");
@@ -872,9 +879,8 @@ pub fn play(
     {
         return Err("Invalid speech request.".into());
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        return Err("Local voice native playback is currently available on macOS and Windows.".into());
+    if cfg!(not(any(target_os = "macos", target_os = "windows"))) {
+        return Err(NO_NATIVE_PLAYBACK.into());
     }
     let directory = assets(app, model)?;
     let temporary = tempfile::tempdir_in(&directory).map_err(|e| e.to_string())?;

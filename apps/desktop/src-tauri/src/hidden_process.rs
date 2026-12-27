@@ -354,7 +354,7 @@ while IFS= read -r line; do
   esac
 done
 
-kill -TERM -- "-$$" 2>/dev/null || true
+kill -s TERM -- "-$$" 2>/dev/null || true
 
 if [ -n "$extra_pgids" ]; then
   printf '%s' "$extra_pgids" | while IFS= read -r entry; do
@@ -363,7 +363,7 @@ if [ -n "$extra_pgids" ]; then
     expected=${entry#* }
     actual=$(/bin/ps -p "$pid" -o lstart= 2>/dev/null | /usr/bin/sed 's/^ *//;s/ *$//')
     if [ -n "$actual" ] && [ "$actual" = "$expected" ]; then
-      kill -TERM -- "-$pid" 2>/dev/null || true
+      kill -s TERM -- "-$pid" 2>/dev/null || true
     fi
   done
 fi
@@ -418,7 +418,7 @@ if [ -n "$extra_pgids" ]; then
     expected=${entry#* }
     actual=$(/bin/ps -p "$pid" -o lstart= 2>/dev/null | /usr/bin/sed 's/^ *//;s/ *$//')
     if [ -n "$actual" ] && [ "$actual" = "$expected" ]; then
-      kill -KILL -- "-$pid" 2>/dev/null || true
+      kill -s KILL -- "-$pid" 2>/dev/null || true
     fi
   done
 fi

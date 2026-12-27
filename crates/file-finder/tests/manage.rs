@@ -38,7 +38,9 @@ fn copying_and_moving_never_replace_a_file() {
     assert_eq!((read(&documents.join("lease.txt")), read(&documents.join("Taxes/lease.txt")), read(&documents.join("Taxes/lease (2).txt"))), ("the lease".into(), "another lease".into(), "the lease".into()));
 
     let bill = finder.borrow().search("bill", 20).unwrap().files.into_iter().find(|file| file.folder == "Documents").unwrap().id;
-    let plan = finder.borrow().plan(Change::Move { files: vec![bill], folder: "old".into() }).unwrap();
+    // Linux folder names are case-sensitive.
+    let folder = if cfg!(target_os = "linux") { "Old" } else { "old" };
+    let plan = finder.borrow().plan(Change::Move { files: vec![bill], folder: folder.into() }).unwrap();
     // Someone else takes the name between the approval and the move.
     fs::write(documents.join("Old/bill (2).txt"), "newer").unwrap();
     let done = carry_out(&plan, || Ok(finder.borrow_mut()));
