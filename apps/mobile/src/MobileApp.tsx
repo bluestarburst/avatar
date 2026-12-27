@@ -992,7 +992,8 @@ export function MobileApp({
           : undefined}
         actions={<Button variant="ghost" size="icon" aria-label="Avatar preferences" onClick={() => setDeviceSettingsOpen(true)}><Settings2 className="size-5" aria-hidden="true" /></Button>} />
       {callState.active ? <div className="assistant-call-dock"><AssistantCallPanel state={{ ...callState, error: undefined }}
-        detail={voiceCall.nativeAudio() ? "Use iPhone call controls to change audio output." : "Keep Avatar open during this call."}
+        detail={!voiceCall.nativeAudio() ? "Keep Avatar open during this call."
+          : readLockKeepsCall() ? "You can lock your iPhone or switch apps." : "Use iPhone call controls to change audio output."}
         audioLabel={"__TAURI_INTERNALS__" in globalThis ? "Speaker" : "Audio"}
         onHangUp={() => void voiceCall.stop()} onMute={() => void voiceCall.setMuted(!callState.muted)}
         onSpeaker={() => { if (!("__TAURI_INTERNALS__" in globalThis)) stopSpeaking(); void voiceCall.setSpeaker(callState.speaker === false); }} /></div> : null}
