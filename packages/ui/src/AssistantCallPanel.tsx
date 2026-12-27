@@ -19,8 +19,9 @@ export type CallSide = "input" | "output";
 
 const BARS = 18;
 const STEP_MS = 80;
-/** Bars shrink toward both ends, so sound swells in and dies away instead of being cut off. */
-const taper = (index: number) => Math.sin(Math.PI * (index + 1) / (BARS + 1)).toFixed(2);
+const TAPERED = BARS / 6;
+/** Only the outer sixth at each end rounds off, in a quarter sine. Every other bar keeps its full height. */
+const taper = (index: number) => Math.sin(Math.PI / 2 * Math.min(1, (Math.min(index, BARS - 1 - index) + 1) / (TAPERED + 1))).toFixed(2);
 
 /** The last second and a half of the call, newest on the right. Avatar's voice is drawn behind the caller's. */
 function CallWaveform({ level, muted }: { level?: CallLevelSource; muted: boolean }) {
