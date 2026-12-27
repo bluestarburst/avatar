@@ -184,11 +184,15 @@ test("the call panel's extension is added to the generated project exactly once 
   const app = `targets:\n  assistant-mobile_iOS:\n${freshSpec}`
     .replace("      base:\n", "      base:\n        PRODUCT_NAME: Avatar\n")
     .replace("    settings:\n", "    dependencies:\n      - sdk: Security.framework\n    settings:\n");
-  const spec = `settingGroups:\n  app:\n    base:\n      PRODUCT_BUNDLE_IDENTIFIER: app.example.avatar\n${patchIosProjectSpec(app, options)}`;
+  const spec = `settingGroups:\n  app:\n    base:\n      PRODUCT_BUNDLE_IDENTIFIER: app.example.avatar\ntargetTemplates:\n  app:\n    sources:\n      - path: Sources\n${patchIosProjectSpec(app, options)}`;
   const once = patchIosCallActivity(spec);
   assert.equal(patchIosCallActivity(once), once);
   const [host, extension] = once.split("\n  AvatarCallActivity:\n");
   assert.match(host, /NSSupportsLiveActivities: true/u);
+  // The app target compiles the panel, not Tauri's unused template of the same shape.
+  const [template, target] = host.split("\ntargets:\n");
+  assert.doesNotMatch(template, /CallActivity/u);
+  assert.match(target, /      - path: CallActivity\/App\n      - path: CallActivity\/Shared\n/u);
   assert.match(host, /      - target: AvatarCallActivity\n/u);
   assert.match(extension, /type: app-extension/u);
   assert.match(extension, /PRODUCT_BUNDLE_IDENTIFIER: app\.example\.avatar\.call\n/u);

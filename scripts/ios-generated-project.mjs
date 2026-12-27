@@ -185,14 +185,17 @@ export function patchIosCallActivity(source) {
     .replace(/^      - path: CallActivity\/(?:App|Shared)\n/gm, "")
     .replace(/^        NSSupportsLiveActivities:[^\n]*\n/gm, "")
     .replace(/^      - target: AvatarCallActivity\n/gm, "");
+  // Tauri's unused target template lists the same sources above the app target.
+  const targets = next.search(/^targets:\n/m);
   const sources = "      - path: Sources\n", libraries = "      - sdk: Security.framework\n";
   const short = next.match(/^        CFBundleShortVersionString: [^\n]+\n/m)?.[0];
   const version = next.match(/^        CFBundleVersion: [^\n]+\n/m)?.[0];
   const bundleId = next.match(/^      PRODUCT_BUNDLE_IDENTIFIER: ([^\s]+)\n/m)?.[1];
-  if (!next.includes(sources) || !next.includes(libraries) || !short || !version || !bundleId) {
+  if (targets < 0 || !next.includes(sources, targets) || !next.includes(libraries) || !short || !version || !bundleId) {
     throw new Error("The generated iOS project no longer has the layout the call panel needs.");
   }
-  next = next.replace(sources, `${sources}      - path: CallActivity/App\n      - path: CallActivity/Shared\n`)
+  next = (next.slice(0, targets) + next.slice(targets)
+    .replace(sources, `${sources}      - path: CallActivity/App\n      - path: CallActivity/Shared\n`))
     .replace(libraries, `${libraries}      - target: ${IOS_CALL_ACTIVITY}\n`)
     .replace(version, `${version}        NSSupportsLiveActivities: true\n`);
   // A team set on the app target must also sign the extension.

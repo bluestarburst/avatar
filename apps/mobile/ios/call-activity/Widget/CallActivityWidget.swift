@@ -13,8 +13,7 @@ struct CallActivityWidget: Widget {
         ActivityConfiguration(for: AvatarCallAttributes.self) { context in
             HStack(spacing: 12) {
                 AvatarIcon(size: 44)
-                CallTitle(context: context)
-                Spacer(minLength: 8)
+                CallTitle(context: context).frame(maxWidth: .infinity, alignment: .leading)
                 CallButtons(state: context.state)
             }
             .padding(16)
@@ -51,13 +50,16 @@ private struct CallTitle: View {
     let context: ActivityViewContext<AvatarCallAttributes>
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Avatar").font(.headline).foregroundStyle(.white)
-            HStack(spacing: 4) {
-                Text(timerInterval: context.attributes.startedAt...Date.distantFuture, countsDown: false)
-                    .monospacedDigit().fixedSize()
-                Text("· \(context.state.muted ? "Muted" : context.state.outputName)").lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("Avatar").font(.headline).foregroundStyle(.white).lineLimit(1)
+                // A timer takes all the width it can get, so only the room it needs is reserved.
+                Text("0:00:00").fixedSize().hidden().overlay(alignment: .leading) {
+                    Text(timerInterval: context.attributes.startedAt...Date.distantFuture, countsDown: false)
+                }
+                .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
             }
-            .font(.caption).foregroundStyle(.white.opacity(0.7))
+            Text(context.state.muted ? "Muted" : context.state.outputName)
+                .font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
         }
     }
 }

@@ -78,7 +78,10 @@ class SyntheticSttFixtures(unittest.TestCase):
             self.assertEqual(engine.transcribe_file(path), 'hello')
             actual_rate, samples = stream.accept_waveform.call_args.args
             self.assertEqual(actual_rate, rate)
-            self.assertEqual(len(samples), rate // 5)
+            # The word keeps its own length, with the silence Parakeet needs around it.
+            lead = int(rate * 0.3)
+            self.assertEqual(len(samples), rate // 5 + 2 * lead)
+            self.assertFalse(samples[:lead].any() or samples[-lead:].any())
             self.assertAlmostEqual(float(samples.mean()), 0, places=5)
             self.assertGreater(float(samples.max()), 0.04)
 

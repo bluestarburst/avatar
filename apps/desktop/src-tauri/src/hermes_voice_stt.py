@@ -192,6 +192,8 @@ class ParakeetEngine:
         audio -= audio.mean()
         np.clip(audio, -1.0, 1.0, out=audio)
         normalize_quiet_speech(audio)
+        # Parakeet returns nothing for a word shorter than a second without silence around it.
+        audio = np.pad(audio, int(sample_rate * 0.3))
         with self.lock:
             stream = self.recognizer.create_stream()
             stream.accept_waveform(sample_rate, audio)
