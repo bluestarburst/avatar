@@ -30,9 +30,9 @@ export function DiscordVoiceSettings({ gateway, disabled }: { gateway: HermesDis
   }
   async function prepare() {
     if (busy || disabled) return;
-    setBusy(true); setError(""); setNotice(""); setPhase("Preparing local Parakeet Ultra… The first download is about 465 MB.");
+    setBusy(true); setError(""); setNotice(""); setPhase("Preparing local Parakeet… The first download is about 480 MB.");
     try {
-      const result = await gateway.voice!.prepare({ onProgress: step => setPhase(step === "restarting" ? "Restarting Hermes messaging…" : step === "connecting" ? "Connecting to Discord…" : "Preparing local Parakeet Ultra… The first download is about 465 MB.") });
+      const result = await gateway.voice!.prepare({ onProgress: step => setPhase(step === "restarting" ? "Restarting Hermes messaging…" : step === "connecting" ? "Connecting to Discord…" : "Preparing local Parakeet… The first download is about 480 MB.") });
       setStatus(result.voice);
       if (result.gateway.outcome === "connected") setNotice("Local speech is ready. Join a Discord voice channel, then use /voice join in a server text channel.");
       else setError(result.gateway.message);
@@ -45,7 +45,7 @@ export function DiscordVoiceSettings({ gateway, disabled }: { gateway: HermesDis
     <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
     <div className="grid min-w-0 gap-0.5">
     <h3 className="text-sm font-medium">Discord voice</h3>
-    <p className="text-xs text-muted-foreground">Speak with the assistant in a server voice channel or send a voice message. Speech is transcribed locally with Parakeet Ultra. Replies use {status?.provider === "pocket" ? "Pocket TTS" : status?.provider === "omnivoice" ? "OmniVoice" : "the engine selected in Voice settings"}; change the engine and cloned voice in Voice settings.</p>
+    <p className="text-xs text-muted-foreground">Speak with the assistant in a server voice channel or send a voice message. Speech is transcribed locally with Parakeet. Replies use {status?.provider === "pocket" ? "Pocket TTS" : status?.provider === "omnivoice" ? "OmniVoice" : "the engine selected in Voice settings"}; change the engine and cloned voice in Voice settings.</p>
     <p role="status" className="flex items-center gap-1.5 text-xs text-foreground">{busy || !status && !error ? <><Spinner className="size-3.5" />{busy ? phase : "Checking local speech…"}</> : status?.prepared ? "Local speech prepared · call status is available with /voice status" : "Local speech needs preparation"}</p>
     </div>
     <div className="flex shrink-0 flex-wrap gap-2">

@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { IOS_MICROPHONE_USAGE, patchIosCallInfo, patchIosFilesInfo, patchIosMainSource, patchIosSceneManifest, patchIosProjectSpec, patchIosSystemLibraries } from "../ios-generated-project.mjs";
+import { IOS_MICROPHONE_USAGE, patchIosCallActivity, patchIosCallInfo, patchIosFilesInfo, patchIosMainSource, patchIosSceneManifest, patchIosProjectSpec, patchIosSystemLibraries } from "../ios-generated-project.mjs";
 
 const assistantRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const options = {
@@ -178,4 +178,20 @@ test("release preparation applies the scene lifecycle without debug signing chan
   assert.throws(() => patchIosSceneManifest("missing launch section"), /Info.plist/u);
   const release = await readFile(resolve(assistantRoot, "scripts/prepare-avatar-ios.mjs"), "utf8");
   assert.match(release, /patchIosSceneManifest\(project\)[^]*patchIosMainSource\([^]*execFileSync\('xcodegen'/u);
+});
+
+test("the call panel's extension is added to the generated project exactly once and signed like the app", async () => {
+  const app = `targets:\n  assistant-mobile_iOS:\n${freshSpec}`
+    .replace("      base:\n", "      base:\n        PRODUCT_NAME: Avatar\n")
+    .replace("    settings:\n", "    dependencies:\n      - sdk: Security.framework\n    settings:\n");
+  const spec = `settingGroups:\n  app:\n    base:\n      PRODUCT_BUNDLE_IDENTIFIER: app.example.avatar\n${patchIosProjectSpec(app, options)}`;
+  const once = patchIosCallActivity(spec);
+  assert.equal(patchIosCallActivity(once), once);
+  const [host, extension] = once.split("\n  AvatarCallActivity:\n");
+  assert.match(host, /NSSupportsLiveActivities: true/u);
+  assert.match(host, /      - target: AvatarCallActivity\n/u);
+  assert.match(extension, /type: app-extension/u);
+  assert.match(extension, /PRODUCT_BUNDLE_IDENTIFIER: app\.example\.avatar\.call\n/u);
+  assert.match(extension, /DEVELOPMENT_TEAM: ABCDE12345/u);
+  assert.throws(() => patchIosCallActivity("targets:\n"), /call panel/u);
 });

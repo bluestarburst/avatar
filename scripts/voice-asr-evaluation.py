@@ -373,10 +373,10 @@ def _require_dir(path, what):
     return Path(path)
 
 
-class ParakeetUltraInt8:
-    """Installed Avatar Parakeet Ultra INT8 through the in-repo hermes_voice_stt adapter."""
+class ParakeetInt8:
+    """Installed Avatar Parakeet INT8 through the in-repo hermes_voice_stt adapter."""
 
-    id = "parakeet-ultra-int8"
+    id = "parakeet-int8"
     mode = "offline"
 
     def __init__(self, stt_dir):
@@ -586,12 +586,12 @@ class QwenVllmStreaming:
                 "detectedLanguage": state.language}
 
 
-ENGINE_IDS = ("parakeet-ultra-int8", "nemotron-3.5-asr-streaming", "qwen3-asr-transformers", "qwen3-asr-vllm-streaming")
+ENGINE_IDS = ("parakeet-int8", "nemotron-3.5-asr-streaming", "qwen3-asr-transformers", "qwen3-asr-vllm-streaming")
 
 
 def build_engine(engine_id, args):
-    if engine_id == "parakeet-ultra-int8":
-        return ParakeetUltraInt8(args.stt_dir)
+    if engine_id == "parakeet-int8":
+        return ParakeetInt8(args.stt_dir)
     if engine_id == "nemotron-3.5-asr-streaming":
         return NemotronStreaming(args.nemotron_dir, device=args.device, lookahead_tokens=args.lookahead_tokens)
     if engine_id == "qwen3-asr-transformers":

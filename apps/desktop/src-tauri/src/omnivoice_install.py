@@ -66,6 +66,9 @@ def installed(python, torch_build=""):
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
+NEEDS_ACCESS = 3
+
+
 def pocket_assets(root, preset=False):
     """Acquire only the qualified English weights and tokenizer; never run inference.
     `preset` (the built-in voice) skips the gated cloning weights entirely."""
@@ -83,7 +86,7 @@ def pocket_assets(root, preset=False):
             weights = hf_hub_download("kyutai/pocket-tts", "languages/english/model.safetensors",
                 revision=revision, local_dir=str(model_dir), token=get_token() or False)
         except GatedRepoError:
-            weights = None
+            raise SystemExit(NEEDS_ACCESS)  # Never swap the person's voice for the built-in one.
     if weights is None:
         voice_mode = "preset"
         revision = "e7205b6ee50e654a5ea19f0e9df2b0813b05e921"
@@ -195,15 +198,19 @@ def acquire(args):
     if args.engine == "pocket":
         progress(root, "model", "Downloading Pocket TTS English voice")
         with (root / "installation.log").open("ab") as log:
-            subprocess.run([str(python), __file__, "--prepare-pocket-model", str(root)],
-                           check=True, stdout=log, stderr=log)
+            prepared = subprocess.run([str(python), __file__, "--prepare-pocket-model", str(root)],
+                                      stdout=log, stderr=log)
+        if prepared.returncode == NEEDS_ACCESS:
+            raise ValueError("Hugging Face keeps Pocket's voice cloning files behind a free sign-up. Accept the terms at "
+                             "huggingface.co/kyutai/pocket-tts, sign in with a read token on this computer "
+                             "(hf auth login), then retry. Your current voice is unchanged.")
+        prepared.check_returncode()
         model = json.loads((root / "pocket-model.json").read_text(encoding="utf-8"))
-        preset = model["voiceMode"] == "preset"
-        atomic_json(root / "reference.json", {"engine": "pocket", "voice": "Built-in voice" if preset else args.voice_name,
+        atomic_json(root / "reference.json", {"engine": "pocket", "voice": args.voice_name,
             "voiceMode": model["voiceMode"], "text": text, "originalSha256": original_hash,
             "wavSha256": hashlib.sha256(wave.read_bytes()).hexdigest(), "wavFile": wave.name,
             "modelRevision": model["revision"]})
-        progress(root, "installed", "Pocket TTS installed with the built-in voice. Cloning your reference requires Hugging Face model access." if preset else "Pocket TTS installed with your voice reference. Playback uses the CPU.", "complete")
+        progress(root, "installed", "Pocket TTS installed with your voice reference. Playback uses the CPU.", "complete")
         return
     try:
         previous_reference = json.loads((root / "reference.json").read_text(encoding="utf-8"))

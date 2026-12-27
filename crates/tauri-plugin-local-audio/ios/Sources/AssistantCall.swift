@@ -30,6 +30,7 @@ final class AssistantCall: NSObject, CXProviderDelegate {
     /// CallKit owns this call's lifecycle and audio session activation.
     private var callScreen = false
     private var activeObserver: NSObjectProtocol?
+    private var panelObserver: NSObjectProtocol?
     /// Keeps the host connection alive through a short interruption.
     private var interruptionTask = UIBackgroundTaskIdentifier.invalid
     private var activated = false
@@ -86,6 +87,17 @@ final class AssistantCall: NSObject, CXProviderDelegate {
             guard let self, self.active, !self.callScreen, self.interrupted else { return }
             self.resume(id: self.id)
         }
+        // Buttons on the call panel (apps/mobile/ios/call-activity).
+        panelObserver = center.addObserver(forName: Notification.Name("AvatarCallControl"),
+            object: nil, queue: .main) { [weak self] note in
+            guard let self, let id = self.id, let action = note.object as? String else { return }
+            switch action {
+            case "output": self.nextOutput()
+            case "mute": self.control(id, action: "mute", enabled: !self.muted) { _ in }
+            case "end": self.control(id, action: "end", enabled: nil) { _ in }
+            default: break
+            }
+        }
         engine.attach(speech)
         // The engine stops itself when AirPods, Bluetooth or the speaker change
         // the hardware format. Capture and playback continue on the new route.
@@ -98,6 +110,7 @@ final class AssistantCall: NSObject, CXProviderDelegate {
     }
 
     deinit {
+        if let panelObserver { NotificationCenter.default.removeObserver(panelObserver) }
         if let activeObserver { NotificationCenter.default.removeObserver(activeObserver) }
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
         if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
@@ -109,6 +122,34 @@ final class AssistantCall: NSObject, CXProviderDelegate {
         guard active else { return }
         speaker = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker }
         notify()
+    }
+
+    /// Headphones, then the speaker, then the iPhone's earpiece.
+    private func nextOutput() {
+        let session = AVAudioSession.sharedInstance()
+        let external = session.availableInputs?.first { [.bluetoothHFP, .bluetoothLE, .headsetMic, .usbAudio].contains($0.portType) }
+        let builtIn = session.availableInputs?.first { $0.portType == .builtInMic }
+        do {
+            switch Self.output(session).kind {
+            case "headset": try session.overrideOutputAudioPort(.speaker)
+            case "speaker":
+                if external != nil { try session.setPreferredInput(builtIn) }
+                try session.overrideOutputAudioPort(.none)
+            default:
+                if let external { try session.setPreferredInput(external) }
+                else { try session.overrideOutputAudioPort(.speaker) }
+            }
+        } catch { NSLog("[call] The audio output did not change: %@", error.localizedDescription) }
+        refreshRoute()
+    }
+
+    private static func output(_ session: AVAudioSession) -> (kind: String, name: String) {
+        guard let port = session.currentRoute.outputs.first else { return ("phone", "iPhone") }
+        switch port.portType {
+        case .builtInSpeaker: return ("speaker", "Speaker")
+        case .builtInReceiver: return ("phone", "iPhone")
+        default: return ("headset", port.portName)
+        }
     }
 
     func fail(_ callId: UUID, _ reason: String) {
@@ -172,7 +213,7 @@ final class AssistantCall: NSObject, CXProviderDelegate {
             startReply()
             settleReply()
         case "play", "duck":
-            speech.volume = action == "duck" ? 0.25 : 1
+            speech.volume = action == "duck" ? 0.5 : 1
             waiting = false
             if scheduled && engine.isRunning { speech.play() } else { startReply() }
         case "pause":
@@ -442,7 +483,18 @@ final class AssistantCall: NSObject, CXProviderDelegate {
         activated = false
         reconcile()
     }
-    private func notify() { if let id { state(id.uuidString.lowercased(), true, muted, speaker, nil) } }
+    private func notify() {
+        guard let id else { return }
+        state(id.uuidString.lowercased(), true, muted, speaker, nil)
+        // iOS shows its own controls for a call with the system call screen.
+        guard !callScreen, connected else { return }
+        let output = Self.output(AVAudioSession.sharedInstance())
+        showPanel(["muted": muted, "output": output.kind, "outputName": output.name])
+    }
+    /// The app shows this on the lock screen and in the Dynamic Island. Nil removes it.
+    private func showPanel(_ call: [String: Any]?) {
+        NotificationCenter.default.post(name: Notification.Name("AvatarCallState"), object: nil, userInfo: call)
+    }
     private func stopAudio() {
         // Unplayed clips stay in `clips`; startAudio queues them again.
         generation += 1
@@ -458,6 +510,7 @@ final class AssistantCall: NSObject, CXProviderDelegate {
         guard let id else { return }
         event(id.uuidString.lowercased(), ["action":"stop"])
         self.id = nil
+        showPanel(nil)
         clips.removeAll()
         open = false
         complete = false

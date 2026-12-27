@@ -506,7 +506,12 @@ To retire or rename a profile:
   call holds the call until it ends or, if iOS suspends Avatar, disconnects it.
   Turning off **Keep calls going when I lock my iPhone** makes the next call a
   CallKit call with the system call screen, where the side button hangs up and
-  CallKit controls activation, hold and mute. The desktop speaks complete phrases from this call's reply
+  CallKit controls activation, hold and mute.
+  A background-audio call shows a Live Activity (`apps/mobile/ios/call-activity`,
+  iOS 17 or later) on the lock screen and in the Dynamic Island, with audio
+  output, mute and hang-up buttons. Its button intents run in the app and reach
+  `AssistantCall.swift` through NotificationCenter. `patchIosCallActivity` adds
+  its widget extension to the generated project. The desktop speaks complete phrases from this call's reply
   text as they arrive, forwarding Pocket's audio while it is generated and
   preparing one phrase ahead of playback. Microphone frames that wait for
   Hermes are merged. When the caller talks over a reply, Hermes' floor decision
@@ -1249,12 +1254,14 @@ To retire or rename a profile:
   own `once`, `session`, and `always` choices (computer control stays one-use);
   timed approval grants and their private wrappers are removed. Computer use
   runs through Hermes' own tool and driver with no duplicate capture driver.
-  **Continuous voice STT (Parakeet Ultra).** Hands-free and Discord voice calls
+  **Continuous voice STT (Parakeet).** Hands-free and Discord voice calls
   transcribe through Hermes' continuous recorder with a host-managed Parakeet
-  Ultra INT8 model and Silero VAD under `{app_data}/speech-models/` (composer
+  Unified English INT8 model and Silero VAD under `{app_data}/speech-models/` (composer
   push-to-talk keeps Moonshine in `assistant-local-speech`). Parakeet is a
   Hermes streaming transcription provider (`open_stream_session`), so words are
   read during speech and little is left to do when the turn ends.
+  Silero, not loudness, decides what is speech, and quiet audio is raised for it
+  first, so whispers and one-word answers count and room noise does not.
   Calls default to 0.9 seconds of trailing silence unless Hermes has an explicit
   setting. Parakeet receives the original sample rate for resampling.
   **Full-duplex calls.** Every call is client audio: the phone or the desktop
@@ -1265,7 +1272,7 @@ To retire or rename a profile:
   and speaker. While a reply plays, `hermes_voice_duplex.py` holds the caller's
   audio with a 1.2 s lead-in, counted in samples rather than clock time. The
   `floor` in each `audio` and `playback` answer tells the speaker to `duck`
-  after 0.2 s of speech, `pause` after 0.5 s, and `play` or `stop` once the held
+  after 0.3 s of speech, `pause` after 0.6 s, and `play` or `stop` once the held
   words are read. Listening words ("mm hmm", "okay") and the reply's own echo
   resume it, except that "yeah" answers a question it just asked. An
   interruption hands every held word to Hermes, and `voice.barge_in` cancels the

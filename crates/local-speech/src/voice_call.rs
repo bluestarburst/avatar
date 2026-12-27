@@ -1,4 +1,4 @@
-//! Parakeet Ultra INT8 + Silero VAD for Hermes continuous voice (not composer PTT).
+//! Parakeet Unified INT8 (English) + Silero VAD for Hermes continuous voice (not composer PTT).
 use std::{
     fs::File,
     path::{Path, PathBuf},
@@ -16,11 +16,11 @@ use sherpa_onnx::{
 use tauri::{Emitter, Manager};
 use tokio::io::AsyncWriteExt;
 
-pub const PARAKEET_MODEL_ID: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8";
-const PARAKEET_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8.tar.bz2";
-// k2-fsa re-uploaded this asset on 2026-11-07; the pin follows its current bytes.
-const PARAKEET_SHA256: &str = "d216b71d7f628b3f2f2a20ee7ead39ff0b075984959eb4bf6ddf8dc8da737c09";
-const PARAKEET_ARCHIVE_BYTES: u64 = 487_134_290;
+pub const PARAKEET_MODEL_ID: &str = "sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming";
+const PARAKEET_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming.tar.bz2";
+// k2-fsa re-uploads these assets; the pin is the one published on 2026-12-25.
+const PARAKEET_SHA256: &str = "b27b56caa981ab573c6768ba1fb54a00775b34634ac69d8950059f0b3f790eeb";
+const PARAKEET_ARCHIVE_BYTES: u64 = 501_143_838;
 
 pub const SILERO_VAD_ID: &str = "silero-vad";
 const SILERO_URL: &str =
@@ -88,9 +88,9 @@ pub fn status_at(root: &Path) -> VoiceCallSpeechStatus {
         parakeet_archive_bytes: PARAKEET_ARCHIVE_BYTES,
         parakeet_sha256: PARAKEET_SHA256,
         message: if ready {
-            "Parakeet Ultra and Silero VAD are ready for local voice calls.".into()
+            "Parakeet and Silero VAD are ready for local voice calls.".into()
         } else {
-            "Download Parakeet Ultra INT8 and Silero VAD to enable hands-free voice.".into()
+            "Download Parakeet and Silero VAD to enable hands-free voice.".into()
         },
     }
 }
@@ -126,6 +126,8 @@ pub async fn install(app: tauri::AppHandle) -> Result<VoiceCallSpeechStatus, Str
     if !parakeet_ready(&parakeet_directory(&root)) {
         download_parakeet_archive(&app, &root).await?;
     }
+    // The model this one replaced.
+    let _ = tokio::fs::remove_dir_all(root.join("sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8")).await;
     emit_progress(&app, "ready", PARAKEET_ARCHIVE_BYTES, "Voice speech models are ready.");
     Ok(status_at(&root))
 }
@@ -240,6 +242,7 @@ impl Default for SileroEdgeState {
 fn parakeet_ready(directory: &Path) -> bool {
     [
         "encoder.int8.onnx",
+        "encoder.int8.weights",
         "decoder.int8.onnx",
         "joiner.int8.onnx",
         "tokens.txt",
@@ -420,7 +423,7 @@ fn decode_parakeet(directory: &Path, sample_rate: u32, samples: &[f32]) -> Resul
     config.model_config.model_type = Some("nemo_transducer".into());
     config.model_config.num_threads = 4;
     let recognizer = OfflineRecognizer::create(&config)
-        .ok_or_else(|| "failed to initialize Parakeet Ultra".to_string())?;
+        .ok_or_else(|| "failed to initialize Parakeet".to_string())?;
     let stream = recognizer.create_stream();
     stream.accept_waveform(sample_rate as i32, samples);
     recognizer.decode(&stream);
@@ -489,7 +492,7 @@ mod tests {
     #[test]
     fn manifest_pins_parakeet_and_silero() {
         assert_eq!(PARAKEET_SHA256.len(), 64);
-        assert_eq!(PARAKEET_ARCHIVE_BYTES, 487_134_290);
+        assert_eq!(PARAKEET_ARCHIVE_BYTES, 501_143_838);
         assert_eq!(SILERO_BYTES, 643_854);
         assert_eq!(SILERO_SHA256.len(), 64);
     }

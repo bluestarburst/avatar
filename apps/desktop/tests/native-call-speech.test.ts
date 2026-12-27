@@ -14,3 +14,9 @@ it("does not repeat a rewritten prefix or read fenced code", () => {
   expect(turn.push("reply", "First! " + "```private. ", false).map(phrase => phrase.text)).toEqual(["First!"]);
   expect(turn.push("reply", "Changed! First!", true)).toEqual([]);
 });
+
+it("speaks the rest of a saved reply whose earlier words were changed", () => {
+  const turn = new NativeCallSpeech();
+  expect(turn.push("reply", "Well, the meeting starts at noon today. Bring", false)).toHaveLength(1);
+  expect(turn.push("reply", "The meeting starts at noon today. Bring your notes.", true).map(phrase => phrase.text)).toEqual(["Bring your notes."]);
+});

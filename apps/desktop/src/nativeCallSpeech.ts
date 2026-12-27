@@ -12,8 +12,8 @@ export class NativeCallSpeech {
   push(messageId: string, value: string, final: boolean): CallPhrase[] {
     this.messageId ??= messageId;
     if (messageId !== this.messageId) return [];
-    if (final && !value.startsWith(this.text.slice(0, this.consumed))) return [];
-    this.text = final ? value : this.text + value;
+    if (final) this.settle(value);
+    else this.text += value;
     const phrases: CallPhrase[] = [];
     for (;;) {
       const end = nextSpeechSentence(this.text, this.consumed, final);
@@ -31,5 +31,17 @@ export class NativeCallSpeech {
       }
     }
     return phrases;
+  }
+
+  /** The saved reply can differ from its live pieces. Go on after the last words already queued. */
+  private settle(value: string) {
+    const queued = this.text.slice(0, this.consumed);
+    if (!value.startsWith(queued)) {
+      const last = queued.trimEnd().slice(-24);
+      const at = last ? value.lastIndexOf(last) : 0;
+      console.warn("[Assistant][voice-call]", "saved reply differs from its live text", { queued: queued.length, resumed: at >= 0 });
+      this.consumed = at < 0 ? value.length : at + last.length;
+    }
+    this.text = value;
   }
 }

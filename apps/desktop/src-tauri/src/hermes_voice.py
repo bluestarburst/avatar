@@ -27,7 +27,7 @@ import wave
 # HERMES_NATIVE_QUALIFIED_VERSION in hermes_backend.rs.
 HERMES_RELEASE = '1.0.0'
 PROVIDER = 'avatar-parakeet'
-DISPLAY_NAME = 'Local Parakeet Ultra (sherpa-onnx)'
+DISPLAY_NAME = 'Local Parakeet (sherpa-onnx)'
 _lock = threading.RLock()
 _capture = None
 _provider = None
@@ -72,7 +72,7 @@ def _voice_stt():
 
 
 def register(ctx):
-    """Hermes STT provider backed by Parakeet Ultra INT8 and host-managed Silero VAD."""
+    """Hermes STT provider backed by Parakeet Unified INT8 and host-managed Silero VAD."""
     global _provider
     from agent.transcription_provider import TranscriptionProvider, TranscriptionStreamSession
     stt = _voice_stt()
@@ -83,7 +83,7 @@ def register(ctx):
         def __init__(self, engine):
             _set_speaking(False)
             self.utterance = stt.LiveUtterance(
-                engine.transcribe_samples, on_speech=self._begun, on_pause=lambda text: _tell_turn('draft', text=text))
+                engine.transcribe_samples, _voiced, on_speech=self._begun, on_pause=lambda text: _tell_turn('draft', text=text))
 
         @staticmethod
         def _begun():
@@ -99,12 +99,12 @@ def register(ctx):
         def finalize(self):
             _set_speaking(False)
             try:
-                return dict(success=True, transcript=self.utterance.finish(), provider=PROVIDER)
+                return dict(success=True, transcript=_said(self.utterance.finish()), provider=PROVIDER)
             except Exception:
                 logging.getLogger(__name__).warning('Live Parakeet transcription failed', exc_info=True)
                 return dict(success=False, transcript='', provider=PROVIDER, error='Live transcription failed.')
 
-    class ParakeetUltra(TranscriptionProvider):
+    class Parakeet(TranscriptionProvider):
         name = PROVIDER
         display_name = DISPLAY_NAME
 
@@ -143,14 +143,14 @@ def register(ctx):
                         _run_quiet([ffmpeg, '-y', '-i', str(file_path), '-vn', '-ac', '1',
                                     '-ar', '16000', '-c:a', 'pcm_s16le', normalized], timeout=60)
                     text = self.engine.transcribe_file(normalized, language=language)
-                return dict(success=True, transcript=text, provider=self.name)
+                return dict(success=True, transcript=_said(text), provider=self.name)
             except Exception:
                 logging.getLogger(__name__).warning('Local Parakeet transcription failed', exc_info=True)
                 return dict(success=False, transcript='', provider=self.name,
                             error='Local Parakeet transcription failed. Check voice setup and retry.')
 
     if _provider is None:
-        _provider = ParakeetUltra()
+        _provider = Parakeet()
     ctx.register_transcription_provider(_provider)
     _register_pocket_tts(ctx)
 
@@ -321,6 +321,79 @@ def _prewarm(provider):
         return False
 
 
+# Hermes drops "Okay", "Thank you" and "Bye" as guesses Whisper makes from
+# silence. Parakeet makes none, and a caller's short answer must arrive. This
+# invisible mark keeps Hermes' filter from matching; transcript() removes it.
+_REAL_WORDS = '\u2060'
+
+
+def _said(text):
+    from speech.voice_mode_transcript import is_voice_stop_phrase, is_whisper_hallucination
+    if text.strip() and is_whisper_hallucination(text) and not is_voice_stop_phrase(text):
+        return text + _REAL_WORDS
+    return text
+
+
+def _voiced():
+    """Whether the block Hermes' recorder is taking now holds speech."""
+    from hermes_cli import voice
+    return bool(getattr(voice._continuous_recorder, 'voiced', False))
+
+
+def _call_audio(recorder):
+    """Hermes' recorder for call audio: only its input and its ear change.
+
+    Hermes treats loudness as speech, so a short "yes" or a whisper was never
+    confirmed and a noisy room never ended a turn. Silero answers that question
+    here; Hermes still decides when a turn starts and ends. Time is counted in
+    samples because call audio can arrive in bursts.
+    """
+
+    class CallAudio(recorder):
+        def __init__(self):
+            super().__init__()
+            self._min_speech_duration = 0.1     # Silero already rejects clicks.
+            self._speech = _voice_stt().SileroSpeech(lift=True, silence=0.1)
+            self._samples = 0
+            self.voiced = False
+
+        def _reset_detection_state(self):
+            super()._reset_detection_state()
+            self._samples = 0
+
+        def _on_audio_block(self, np, indata):
+            self.voiced = self._speech(indata.reshape(-1))
+            self._samples += len(indata)
+            super()._on_audio_block(np, indata)
+
+        def _heard(self, now):
+            level = self._silence_threshold + 1 if self.voiced else 0
+            return level, self._start_time + self._samples / 16000
+
+        def _track_speech(self, rms, now):
+            super()._track_speech(*self._heard(now))
+
+        def _should_auto_stop(self, rms, now):
+            level, now = self._heard(now)
+            if self.voiced and not self._has_spoken:
+                return False                    # Someone began as the wait ran out.
+            waiting = self._silence_start
+            ended = super()._should_auto_stop(level, now)
+            if self._silence_start and not waiting:
+                self._silence_start -= 0.2      # Silero reports the last word's end this late.
+            return ended
+
+        def stop(self):
+            # An empty wait must not reach STT; quiet words must.
+            if not self._has_spoken:
+                self.cancel()
+                return None
+            self._peak_rms = max(self._peak_rms, self._silence_threshold)
+            return super().stop()
+
+    return CallAudio
+
+
 def _set_speaking(value):
     global _speaking
     _speaking = value
@@ -381,6 +454,9 @@ def _hear(capture, gateway, rec, samples):
     else:
         before = _floor.floor
         blocks, adopted = _floor.feed(samples)
+        if _floor.floor != before:
+            logging.getLogger(__name__).info('Call floor: %s to %s after %.1fs of speech, level %d of %d',
+                                             before, _floor.floor, _floor.run_length / 16000, _floor.level, _floor.caller)
         if _floor.floor == 'stop' and before != 'stop':
             _barge_in(capture, gateway)
     # Hermes is briefly deaf while it rearms between turns. Keep those blocks,
@@ -393,14 +469,6 @@ def _hear(capture, gateway, rec, samples):
     pending, _waiting[:] = list(_waiting), []
     for block, _held in pending:
         rec._on_audio_block(np, block.reshape(-1, 1))
-    spoke = _floor.quiet < sum(len(block) for block, _held in pending) and _floor.run_length >= 0.3 * 16000
-    if any(held for _block, held in pending) or len(pending) > 1 and spoke:
-        # These arrived at once, so Hermes' clock saw no speech length. It was
-        # already confirmed here; restore that and the silence since the last word.
-        now = time.monotonic()
-        with rec._lock:
-            rec._has_spoken = True
-            rec._silence_start = now - _floor.quiet / 16000 if not _floor.talking else 0.0
 
 
 def discord_control(body):
@@ -617,8 +685,8 @@ def control(body):
         voice.set_voice_busy_probe(lambda: _muted or _remote_playing or gateway._any_session_running())
         from speech.voice.mode import AudioRecorder
 
-        class CallRecorder(AudioRecorder):
-            """Hermes' recorder fed by the call. Only the input mechanism changes."""
+        class CallRecorder(_call_audio(AudioRecorder)):
+            """Owned by this capture, so a late callback cannot rearm it."""
 
             def start(self, *args, **kwargs):
                 # A silence/transcription callback may finish after hang-up.
@@ -630,18 +698,11 @@ def control(body):
             def _ensure_stream(self):
                 self._sample_rate = 16000
 
-            def stop(self):
-                # Hermes already tracks sustained speech and tolerated dips.
-                # A brief noise peak or empty timeout must not reach STT.
-                if not self._has_spoken:
-                    self.cancel()
-                    return None
-                return super().stop()
         voice._continuous_recorder = CallRecorder()
 
         def transcript(text):
             if _capture == capture and not _muted and gateway._voice_mode_enabled():
-                gateway._vr_transcript({'text': text})
+                gateway._vr_transcript({'text': text.replace(_REAL_WORDS, '')})
 
         def ended(**payload):
             gateway._end_voice_chat(stop_loop=False, stop_tts=True)
