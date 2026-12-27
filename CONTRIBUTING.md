@@ -106,7 +106,7 @@ For CLI calls to the development host set ASSISTANT_CTL_SOCKET to
 must match in both processes. Development startup skips automatic T3 provider
 refresh so it cannot replace the installed app's provider paths.
 
-Official maintainers with the private Fabric sidecar only. To replace the real `/Applications/Avatar.app` install, build a **release**
+For official maintainers. Release builds need the Fabric sidecar, built from the public [Fabric source](https://github.com/bluestarburst/fabric). To replace the real `/Applications/Avatar.app` install, build a **release**
 bundle (with repo-root `.env` and a Vite `build:app`), then:
 
 ```bash
