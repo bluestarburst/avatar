@@ -108,7 +108,8 @@ final class LocalAudioPlugin: Plugin {
     /// Called from the speech tap before Web Audio starts. A live call or
     /// capture owns the session, so it is reported but never reconfigured.
     @objc public func preparePlayback(_ invoke: Invoke) {
-        DispatchQueue.main.async {
+        // A call that just ended may still be giving its session back.
+        call.whenAudioSettles {
             guard !self.recording && !self.call.active else {
                 invoke.resolve(PlaybackAudioSession.describe().merging(["configured": false]) { $1 })
                 return
@@ -149,7 +150,7 @@ final class LocalAudioPlugin: Plugin {
                 invoke.reject("Microphone permission was denied.")
                 return
             }
-            DispatchQueue.main.async {
+            self.call.whenAudioSettles {
                 do {
                     guard !self.recording && !self.call.active else {
                         invoke.reject("Microphone capture is already active.")

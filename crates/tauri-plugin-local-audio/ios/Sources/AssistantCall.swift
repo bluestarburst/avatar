@@ -7,9 +7,14 @@ import UIKit
 /// and conversation turns on the selected host. A call either runs as background
 /// audio, where the side button only locks the phone, or as a CallKit phone call,
 /// which has the system call screen and which the side button hangs up.
+///
+/// State lives on the main thread. Opening the microphone can take a second, so
+/// `audioQueue` alone configures the audio session and starts and stops the
+/// engine, in the order the main thread asked for it.
 final class AssistantCall: NSObject, CXProviderDelegate {
     private let provider: CXProvider
     private let controller = CXCallController()
+    private let audioQueue = DispatchQueue(label: "app.openrtc.avatar.call-audio", qos: .userInitiated)
     private let engine = AVAudioEngine()
     private let event: (String, [String: Any]) -> Void
     // Replies play through the engine that captures, so its echo canceller hears them.
@@ -24,6 +29,7 @@ final class AssistantCall: NSObject, CXProviderDelegate {
     private var scheduled = false
     /// The host paused the reply while the caller may be talking.
     private var waiting = false
+    private var volume: Float = 1
     /// Engine restarts in quick succession, and when the last one was.
     private var restarts = 0
     private var restartedAt: TimeInterval = 0
@@ -36,7 +42,9 @@ final class AssistantCall: NSObject, CXProviderDelegate {
     private var activated = false
     private var held = false
     private var interrupted = false
+    private var interruptions = 0
     private var paused = false
+    /// Changes whenever audio starts or stops. Written on the main thread, under `audioLock`.
     private var generation = 0
     private var connected = false
     private var routeObserver: NSObjectProtocol?
@@ -47,12 +55,19 @@ final class AssistantCall: NSObject, CXProviderDelegate {
     private let level: (String, Float, Float) -> Void
     private var outputLevel: Float = 0
     private var id: UUID?
-    private var converter: AVAudioConverter?
     private var buffer = Data()
     private var muted = false
     private var speaker = false
+    private var output = (kind: "phone", name: "iPhone")
+    /// Audio is running or being started.
     private var tapped = false
+    /// The engine has started. Only then may the main thread touch the player.
+    private var running = false
+    /// The taps are installed. Belongs to `audioQueue`.
+    private var tapsInstalled = false
     private var starting = false
+    /// Answers the app once the call's audio runs, or cannot.
+    private var ready: ((Error?) -> Void)?
     private let audioLock = NSLock()
 
     init(event: @escaping (String, [String: Any]) -> Void,
@@ -79,6 +94,7 @@ final class AssistantCall: NSObject, CXProviderDelegate {
                   let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
             if type == AVAudioSession.InterruptionType.began.rawValue {
                 self.interrupted = true
+                self.interruptions += 1
                 if !self.callScreen { self.beginInterruptionTask() }
                 self.reconcile()
             } else if self.callScreen {
@@ -108,9 +124,14 @@ final class AssistantCall: NSObject, CXProviderDelegate {
         // the hardware format. Capture and playback continue on the new route.
         configurationObserver = center.addObserver(forName: .AVAudioEngineConfigurationChange,
             object: engine, queue: .main) { [weak self] _ in
-            guard let self, let id = self.id, self.tapped, !self.paused, !self.engine.isRunning else { return }
-            self.stopAudio()
-            if !self.restartAudio() { self.fail(id, "Call audio stopped after the audio route changed.") }
+            guard let self, let id = self.id, self.tapped, !self.paused else { return }
+            let epoch = self.generation
+            // Behind a start still in progress, which can change the configuration itself.
+            self.onAudioQueue({ self.engine.isRunning }) { stillRunning in
+                guard !stillRunning, self.generation == epoch else { return }
+                self.stopAudio()
+                if !self.restartAudio() { self.fail(id, "Call audio stopped after the audio route changed.") }
+            }
         }
     }
 
@@ -122,29 +143,47 @@ final class AssistantCall: NSObject, CXProviderDelegate {
         if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
     }
 
+    /// Runs `work` after all earlier audio work, then `done` on the main thread.
+    private func onAudioQueue<T>(_ work: @escaping () -> T, _ done: @escaping (T) -> Void) {
+        audioQueue.async {
+            let result = work()
+            DispatchQueue.main.async { done(result) }
+        }
+    }
+
+    /// Calls back on the main thread once audio asked to stop has stopped and released its session.
+    func whenAudioSettles(_ done: @escaping () -> Void) { onAudioQueue({}) { _ in done() } }
+
     func matches(_ value: UUID) -> Bool { id == value }
+    /// Reading the route waits for a session being activated, so it is not read on the main thread.
     func refreshRoute() {
-        guard active else { return }
-        speaker = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker }
-        notify()
+        guard let callId = id else { return }
+        onAudioQueue({ Self.output(AVAudioSession.sharedInstance()) }) { output in
+            guard self.id == callId else { return }
+            self.output = output
+            self.speaker = output.kind == "speaker"
+            self.notify()
+        }
     }
 
     /// Headphones, then the speaker, then the iPhone's earpiece.
     private func nextOutput() {
-        let session = AVAudioSession.sharedInstance()
-        let external = session.availableInputs?.first { [.bluetoothHFP, .bluetoothLE, .headsetMic, .usbAudio].contains($0.portType) }
-        let builtIn = session.availableInputs?.first { $0.portType == .builtInMic }
-        do {
-            switch Self.output(session).kind {
-            case "headset": try session.overrideOutputAudioPort(.speaker)
-            case "speaker":
-                if external != nil { try session.setPreferredInput(builtIn) }
-                try session.overrideOutputAudioPort(.none)
-            default:
-                if let external { try session.setPreferredInput(external) }
-                else { try session.overrideOutputAudioPort(.speaker) }
-            }
-        } catch { NSLog("[call] The audio output did not change: %@", error.localizedDescription) }
+        audioQueue.async {
+            let session = AVAudioSession.sharedInstance()
+            let external = session.availableInputs?.first { [.bluetoothHFP, .bluetoothLE, .headsetMic, .usbAudio].contains($0.portType) }
+            let builtIn = session.availableInputs?.first { $0.portType == .builtInMic }
+            do {
+                switch Self.output(session).kind {
+                case "headset": try session.overrideOutputAudioPort(.speaker)
+                case "speaker":
+                    if external != nil { try session.setPreferredInput(builtIn) }
+                    try session.overrideOutputAudioPort(.none)
+                default:
+                    if let external { try session.setPreferredInput(external) }
+                    else { try session.overrideOutputAudioPort(.speaker) }
+                }
+            } catch { NSLog("[call] The audio output did not change: %@", error.localizedDescription) }
+        }
         refreshRoute()
     }
 
@@ -167,14 +206,16 @@ final class AssistantCall: NSObject, CXProviderDelegate {
     /// call iOS can refuse for a moment. Later attempts wait for Avatar to open.
     private func resume(id callId: UUID?, attempt: Int = 1) {
         guard let callId, id == callId, !callScreen, interrupted else { return }
-        do {
-            try AVAudioSession.sharedInstance().setActive(true)
-            interrupted = false
-            reconcile()
-        } catch {
-            guard attempt < 5 else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                self?.resume(id: callId, attempt: attempt + 1)
+        let interruption = interruptions
+        onAudioQueue({ (try? AVAudioSession.sharedInstance().setActive(true)) != nil }) { resumed in
+            guard self.id == callId, self.interrupted, self.interruptions == interruption else { return }
+            if resumed {
+                self.interrupted = false
+                self.reconcile()
+            } else if attempt < 5 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                    self?.resume(id: callId, attempt: attempt + 1)
+                }
             }
         }
     }
@@ -218,16 +259,16 @@ final class AssistantCall: NSObject, CXProviderDelegate {
             startReply()
             settleReply()
         case "play", "duck":
-            speech.volume = action == "duck" ? 0.5 : 1
+            setVolume(action == "duck" ? 0.5 : 1)
             waiting = false
-            if scheduled && engine.isRunning { speech.play() } else { startReply() }
+            if scheduled && running && engine.isRunning { speech.play() } else { startReply() }
         case "pause":
             waiting = true
-            speech.pause()
+            if running { speech.pause() }
         case "clear":
             playEpoch += 1
-            speech.stop()
-            speech.volume = 1
+            if running { speech.stop() }
+            setVolume(1)
             waiting = false
             scheduled = false
             clips.removeAll()
@@ -236,9 +277,14 @@ final class AssistantCall: NSObject, CXProviderDelegate {
         }
     }
 
+    private func setVolume(_ value: Float) {
+        volume = value
+        if running { speech.volume = value }
+    }
+
     /// Starts with 200 ms in hand, so a late packet is not heard as a gap.
     private func startReply() {
-        guard let id, tapped, !paused, !waiting, engine.isRunning, !scheduled, !clips.isEmpty,
+        guard let id, running, !paused, !waiting, engine.isRunning, !scheduled, !clips.isEmpty,
               complete || clips.reduce(0, { $0 + Int($1.frameLength) }) >= 4_800 else { return }
         scheduled = true
         clips.forEach(schedule)
@@ -302,17 +348,18 @@ final class AssistantCall: NSObject, CXProviderDelegate {
                 self.audioLock.lock(); self.muted = false; self.audioLock.unlock()
                 self.speaker = false
                 guard callScreen else {
-                    self.starting = false
-                    do {
+                    self.ready = completion
+                    self.onAudioQueue({ Result {
                         try self.configureSession()
                         try AVAudioSession.sharedInstance().setActive(true)
+                    } }) { result in
+                        guard self.id == callId else { return } // finish has answered.
+                        self.starting = false
+                        if case .failure(let error) = result { self.finish(error.localizedDescription); return }
                         self.activated = true
                         self.reconcile()
-                        // reconcile ends the call itself when the engine cannot start.
-                        completion(self.id == callId ? nil : CallError("Call audio could not start."))
-                    } catch {
-                        self.finish(error.localizedDescription)
-                        completion(error)
+                        // An interrupted call has started; its audio follows the interruption.
+                        if self.paused { self.answer(nil) }
                     }
                     return
                 }
@@ -330,14 +377,20 @@ final class AssistantCall: NSObject, CXProviderDelegate {
         }
     }
 
+    private func answer(_ error: Error?) {
+        let ready = self.ready
+        self.ready = nil
+        ready?(error)
+    }
+
     func control(_ callId: UUID, action: String, enabled: Bool?, completion: @escaping (Error?) -> Void) {
         guard id == callId else { completion(CallError("This call has ended.")); return }
         if action == "speaker", let enabled {
-            do {
-                try AVAudioSession.sharedInstance().overrideOutputAudioPort(enabled ? .speaker : .none)
-                refreshRoute()
+            onAudioQueue({ Result { try AVAudioSession.sharedInstance().overrideOutputAudioPort(enabled ? .speaker : .none) } }) { result in
+                if case .failure(let error) = result { completion(error); return }
+                self.refreshRoute()
                 completion(nil)
-            } catch { completion(error) }
+            }
         } else if action == "mute", let enabled {
             guard callScreen else { setMuted(enabled, for: callId); completion(nil); return }
             controller.request(CXTransaction(action: CXSetMutedCallAction(call: callId, muted: enabled)), completion: completion)
@@ -345,7 +398,8 @@ final class AssistantCall: NSObject, CXProviderDelegate {
             // Release physical capture immediately, even if the system's end
             // transaction is delayed. CallKit remains the call lifecycle owner.
             stopAudio()
-            if starting || !callScreen { finish(nil); completion(nil); return }
+            // The app hears that the call ended once the microphone is released.
+            if starting || !callScreen { finish(nil); whenAudioSettles { completion(nil) }; return }
             controller.request(CXTransaction(action: CXEndCallAction(call: callId))) { error in
                 DispatchQueue.main.async {
                     if error != nil {
@@ -360,11 +414,12 @@ final class AssistantCall: NSObject, CXProviderDelegate {
 
     func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
         guard id == action.callUUID else { action.fail(); return }
-        do {
-            try configureSession()
+        onAudioQueue({ Result { try self.configureSession() } }) { result in
+            guard self.id == action.callUUID else { action.fail(); return }
+            if case .failure(let error) = result { action.fail(); self.finish(error.localizedDescription); return }
             // CallKit activates the session; never start input before didActivate.
             provider.reportOutgoingCall(with: action.callUUID, startedConnectingAt: Date())
-            starting = false
+            self.starting = false
             action.fulfill()
             let update = CXCallUpdate()
             update.localizedCallerName = "Avatar"
@@ -373,7 +428,7 @@ final class AssistantCall: NSObject, CXProviderDelegate {
             update.supportsUngrouping = false
             update.supportsDTMF = false
             provider.reportCall(with: action.callUUID, updated: update)
-        } catch { action.fail(); finish(error.localizedDescription) }
+        }
     }
 
     private func configureSession() throws {
@@ -406,73 +461,95 @@ final class AssistantCall: NSObject, CXProviderDelegate {
 
     private func startAudio() {
         guard let id, !tapped else { return }
+        let epoch = nextGeneration()
+        tapped = true
+        onAudioQueue({ Result { try self.openAudio(id, epoch) } }) { result in
+            guard self.id == id, self.generation == epoch else { return }
+            switch result {
+            case .success: self.audioStarted(id)
+            case .failure(let error):
+                self.stopAudio()
+                // Only a call that was already running waits for its route to settle.
+                if self.connected && self.restartAudio() { return }
+                self.fail(id, error.localizedDescription)
+            }
+        }
+    }
+
+    private func audioStarted(_ id: UUID) {
+        running = true
+        speech.volume = volume
+        if !connected {
+            if callScreen { provider.reportOutgoingCall(with: id, connectedAt: Date()) }
+            connected = true
+        }
+        // Only running audio keeps Avatar awake in the background.
+        endInterruptionTask()
+        startReply()
+        notify()
+        answer(nil)
+    }
+
+    private func nextGeneration() -> Int {
+        audioLock.lock(); defer { audioLock.unlock() }
         generation += 1
-        let epoch = generation
-        do {
-            let input = engine.inputNode
-            // Setting it again can itself reconfigure the engine.
-            if !input.isVoiceProcessingEnabled { try input.setVoiceProcessingEnabled(true) }
-            engine.connect(speech, to: engine.mainMixerNode, format: Self.replyFormat)
-            let format = input.outputFormat(forBus: 0)
-            guard let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true),
-                  let converter = AVAudioConverter(from: format, to: target) else { throw CallError("Call audio format is unavailable.") }
-            self.converter = converter
-            input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] pcm, _ in
-                guard let self else { return }
-                let capacity = AVAudioFrameCount(ceil(Double(pcm.frameLength) * 16000 / format.sampleRate) + 32)
-                guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
-                var consumed = false
-                var error: NSError?
-                converter.convert(to: output, error: &error) { _, status in
-                    if consumed { status.pointee = .noDataNow; return nil }
-                    consumed = true
-                    status.pointee = .haveData
-                    return pcm
-                }
-                guard error == nil, let samples = output.int16ChannelData?.pointee else { return }
-                self.audioLock.lock(); let wasMuted = self.muted; self.audioLock.unlock()
-                let data = wasMuted ? Data(count: Int(output.frameLength) * 2) : Data(bytes: samples, count: Int(output.frameLength) * 2)
-                DispatchQueue.main.async {
-                    guard self.id == id, self.tapped, self.generation == epoch else { return }
-                    self.buffer.append(self.muted ? Data(count: data.count) : data)
-                    let frameBytes = 3_200 // 100 ms at 16 kHz mono PCM16
-                    while self.buffer.count >= frameBytes {
-                        let frame = self.buffer.prefix(frameBytes)
-                        self.buffer.removeFirst(frameBytes)
-                        self.event(id.uuidString.lowercased(), ["action":"audio", "pcm":Data(frame).base64EncodedString()])
-                        if UIApplication.shared.applicationState == .active {
-                            self.level(id.uuidString.lowercased(), Self.loudness(Data(frame)), self.outputLevel)
-                        }
+        return generation
+    }
+
+    /// Runs on `audioQueue`. A stop asked for later runs after it.
+    private func openAudio(_ id: UUID, _ epoch: Int) throws {
+        // Hung up or held before its turn came: leave the microphone closed.
+        audioLock.lock(); let current = generation == epoch; audioLock.unlock()
+        guard current else { throw CallError("Call cancelled.") }
+        let input = engine.inputNode
+        // Setting it again can itself reconfigure the engine.
+        if !input.isVoiceProcessingEnabled { try input.setVoiceProcessingEnabled(true) }
+        engine.connect(speech, to: engine.mainMixerNode, format: Self.replyFormat)
+        let format = input.outputFormat(forBus: 0)
+        guard let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true),
+              let converter = AVAudioConverter(from: format, to: target) else { throw CallError("Call audio format is unavailable.") }
+        input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] pcm, _ in
+            guard let self else { return }
+            let capacity = AVAudioFrameCount(ceil(Double(pcm.frameLength) * 16000 / format.sampleRate) + 32)
+            guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
+            var consumed = false
+            var error: NSError?
+            converter.convert(to: output, error: &error) { _, status in
+                if consumed { status.pointee = .noDataNow; return nil }
+                consumed = true
+                status.pointee = .haveData
+                return pcm
+            }
+            guard error == nil, let samples = output.int16ChannelData?.pointee else { return }
+            self.audioLock.lock(); let wasMuted = self.muted; self.audioLock.unlock()
+            let data = wasMuted ? Data(count: Int(output.frameLength) * 2) : Data(bytes: samples, count: Int(output.frameLength) * 2)
+            DispatchQueue.main.async {
+                guard self.id == id, self.tapped, self.generation == epoch else { return }
+                self.buffer.append(self.muted ? Data(count: data.count) : data)
+                let frameBytes = 3_200 // 100 ms at 16 kHz mono PCM16
+                while self.buffer.count >= frameBytes {
+                    let frame = self.buffer.prefix(frameBytes)
+                    self.buffer.removeFirst(frameBytes)
+                    self.event(id.uuidString.lowercased(), ["action":"audio", "pcm":Data(frame).base64EncodedString()])
+                    if UIApplication.shared.applicationState == .active {
+                        self.level(id.uuidString.lowercased(), Self.loudness(Data(frame)), self.outputLevel)
                     }
                 }
             }
-            speech.installTap(onBus: 0, bufferSize: 2400, format: Self.replyFormat) { [weak self] pcm, _ in
-                guard let samples = pcm.floatChannelData?.pointee, pcm.frameLength > 0 else { return }
-                var sum: Float = 0
-                for i in 0..<Int(pcm.frameLength) { sum += samples[i] * samples[i] }
-                let level = Self.meter((sum / Float(pcm.frameLength)).squareRoot())
-                DispatchQueue.main.async {
-                    guard let self, self.generation == epoch else { return }
-                    self.outputLevel = level
-                }
-            }
-            tapped = true
-            engine.prepare()
-            try engine.start()
-            if !connected {
-                if callScreen { provider.reportOutgoingCall(with: id, connectedAt: Date()) }
-                connected = true
-            }
-            // Only running audio keeps Avatar awake in the background.
-            endInterruptionTask()
-            startReply()
-            notify()
-        } catch {
-            stopAudio()
-            // Only a call that was already running waits for its route to settle.
-            if connected && restartAudio() { return }
-            fail(id, error.localizedDescription)
         }
+        speech.installTap(onBus: 0, bufferSize: 2400, format: Self.replyFormat) { [weak self] pcm, _ in
+            guard let samples = pcm.floatChannelData?.pointee, pcm.frameLength > 0 else { return }
+            var sum: Float = 0
+            for i in 0..<Int(pcm.frameLength) { sum += samples[i] * samples[i] }
+            let level = Self.meter((sum / Float(pcm.frameLength)).squareRoot())
+            DispatchQueue.main.async {
+                guard let self, self.generation == epoch else { return }
+                self.outputLevel = level
+            }
+        }
+        tapsInstalled = true
+        engine.prepare()
+        try engine.start()
     }
 
     func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
@@ -491,7 +568,7 @@ final class AssistantCall: NSObject, CXProviderDelegate {
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
         guard id == action.callUUID else { action.fail(); return }
         finish(nil)
-        action.fulfill()
+        whenAudioSettles { action.fulfill() }
     }
     func providerDidReset(_ provider: CXProvider) {
         if callScreen { finish("The system ended the call.") }
@@ -506,7 +583,6 @@ final class AssistantCall: NSObject, CXProviderDelegate {
         state(id.uuidString.lowercased(), true, muted, speaker, nil)
         // iOS shows its own controls for a call with the system call screen.
         guard !callScreen, connected else { return }
-        let output = Self.output(AVAudioSession.sharedInstance())
         showPanel(["muted": muted, "output": output.kind, "outputName": output.name])
     }
     /// The app shows this on the lock screen and in the Dynamic Island. Nil removes it.
@@ -527,15 +603,22 @@ final class AssistantCall: NSObject, CXProviderDelegate {
     }
     private func stopAudio() {
         // Unplayed clips stay in `clips`; startAudio queues them again.
-        generation += 1
+        _ = nextGeneration()
         playEpoch += 1
-        speech.stop()
         scheduled = false
-        if tapped { engine.inputNode.removeTap(onBus: 0); speech.removeTap(onBus: 0); tapped = false }
+        tapped = false
+        running = false
         outputLevel = 0
-        engine.stop()
         buffer.removeAll(keepingCapacity: false)
-        converter = nil
+        audioQueue.async {
+            self.speech.stop()
+            if self.tapsInstalled {
+                self.engine.inputNode.removeTap(onBus: 0)
+                self.speech.removeTap(onBus: 0)
+                self.tapsInstalled = false
+            }
+            self.engine.stop()
+        }
     }
     private func finish(_ error: String?) {
         guard let id else { return }
@@ -547,7 +630,7 @@ final class AssistantCall: NSObject, CXProviderDelegate {
         complete = false
         reported = false
         waiting = false
-        speech.volume = 1
+        volume = 1
         connected = false
         restarts = 0
         paused = false
@@ -557,10 +640,14 @@ final class AssistantCall: NSObject, CXProviderDelegate {
         starting = false
         stopAudio()
         // CallKit deactivates its own session.
-        if !callScreen { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        let ownsSession = !callScreen
+        audioQueue.async {
+            if ownsSession { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+            PlaybackAudioSession.restore()
+        }
         endInterruptionTask()
-        PlaybackAudioSession.restore()
         state(id.uuidString.lowercased(), false, muted, speaker, error)
+        answer(CallError(error ?? "Call cancelled."))
     }
 }
 

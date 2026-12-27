@@ -517,6 +517,9 @@ To retire or rename a profile:
   Turning off **Keep calls going when I lock my iPhone** makes the next call a
   CallKit call with the system call screen, where the side button hangs up and
   CallKit controls activation, hold and mute.
+  Opening the microphone can take a second, so one serial queue in
+  `AssistantCall.swift` configures the session and starts and stops the engine;
+  call state stays on the main thread, which never waits for it.
   A background-audio call shows a Live Activity (`apps/mobile/ios/call-activity`,
   iOS 17 or later) on the lock screen and in the Dynamic Island, with audio
   output, mute and hang-up buttons. Its button intents run in the app and reach
