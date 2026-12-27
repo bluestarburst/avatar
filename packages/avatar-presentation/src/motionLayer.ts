@@ -65,8 +65,8 @@ const near = (v: number, to: number, rate: number, delta: number) => v + (to - v
 /** Where a hand hangs, in body heights from the shoulder. */
 const FRONT = new THREE.Vector3(0, 0, 1);
 const HANGING = new THREE.Vector3(0, -.3, .03);
-interface Arm { live: boolean; w: Spring; at: [Spring, Spring, Spring]; turn: THREE.Quaternion; turned: number; elbow: number; curls: number[]; shaped: number; hz: number; elbowAt: Elbow; away: number; tip: number; touch: number; fingers: THREE.Vector3; push: THREE.Vector3; goal: THREE.Vector3 }
-const newArm = (): Arm => ({ live: false, w: spring(), at: [spring(), spring(), spring()], turn: new THREE.Quaternion(), turned: 0, elbow: 0, curls: [0, 0, 0, 0, 0], shaped: 0, hz: 2, elbowAt: newElbow(), away: 0, tip: 0, touch: 0, fingers: new THREE.Vector3(), push: new THREE.Vector3(), goal: HANGING.clone() });
+interface Arm { cheek: number; live: boolean; w: Spring; at: [Spring, Spring, Spring]; turn: THREE.Quaternion; turned: number; elbow: number; curls: number[]; shaped: number; hz: number; elbowAt: Elbow; away: number; tip: number; touch: number; fingers: THREE.Vector3; push: THREE.Vector3; goal: THREE.Vector3 }
+const newArm = (): Arm => ({ cheek: 0, live: false, w: spring(), at: [spring(), spring(), spring()], turn: new THREE.Quaternion(), turned: 0, elbow: 0, curls: [0, 0, 0, 0, 0], shaped: 0, hz: 2, elbowAt: newElbow(), away: 0, tip: 0, touch: 0, fingers: new THREE.Vector3(), push: new THREE.Vector3(), goal: HANGING.clone() });
 
 /**
  * Plays motion scripts over the base clip. The script says where each part should
@@ -287,6 +287,13 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
       const height = modelHeight * pivot.getWorldScale(new THREE.Vector3()).y;
       const floorY = pivot.localToWorld(new THREE.Vector3(0, floorLocal, 0)).y;
       const hips = world('hips') ?? pivot.getWorldPosition(new THREE.Vector3());
+      // Resolve face contacts after the neck has turned toward the viewer.
+      if (facing > .01 && options.viewer) faceViewer(options.viewer(), facing);
+      const headRotation = node('head')?.getWorldQuaternion(new THREE.Quaternion()) ?? quaternion;
+      const face = (v: THREE.Vector3) => {
+        if (flip) { v.x *= -1; v.z *= -1; }
+        return v.applyQuaternion(headRotation);
+      };
       const head = world('head') ?? hips.clone().addScaledVector(up, .35 * height);
       const chest = world('upperChest') ?? world('chest') ?? hips.clone().addScaledVector(up, .17 * height);
       const spine = world('spine') ?? hips.clone().addScaledVector(up, .06 * height);
@@ -308,6 +315,10 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
           case 'chest': add(chest, 0, 0, .11); break;
           case 'front': add(chest, 0, -.06, .24); break;
           case 'lap': add(hips, 0, .02, .14); break;
+          case 'cheek': {
+            const sign = side === 'left' ? 1 : -1;
+            return p.copy(head).addScaledVector(face(new THREE.Vector3(sign * (.038 + spec.offset[0]), -.072 + spec.offset[1], .072 + spec.offset[2])), height);
+          }
           case 'chin': add(head, 0, -.005, .065); break;
           case 'mouth': add(head, 0, .03, .075); break;
           case 'eyes': {
@@ -387,7 +398,7 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
         if (!arm.live) {
           // Reach from where the clip has the hand.
           local(H0, S).toArray().forEach((v, i) => { arm.at[i].x = v; arm.at[i].v = 0; });
-          arm.turn.copy(wrist.quaternion); arm.turned = arm.elbow = arm.shaped = arm.tip = 0; arm.live = true;
+          arm.turn.copy(wrist.quaternion); arm.cheek = arm.turned = arm.elbow = arm.shaped = arm.tip = 0; arm.live = true;
           const reach = H0.clone().sub(S).normalize(), bend = E0.clone().sub(S); bend.addScaledVector(reach, -bend.dot(reach));
           arm.push.set(0, 0, 0); arm.fingers.set(0, 0, 0);
           arm.elbowAt.axis.set(0, 0, 0); if (bend.length() > .01 * height) { arm.elbowAt.axis.copy(reach); arm.elbowAt.pole.copy(bend).normalize(); }
@@ -438,6 +449,11 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
         const out = left.clone().multiplyScalar(side === 'left' ? 1 : -1);
         const pole = up.clone().negate().addScaledVector(out, .35).addScaledVector(forward, -.25)
           .lerp(out.clone().addScaledVector(up, -.3), arm.elbow = near(arm.elbow, hand?.elbowOut ?? arm.elbow, arm.hz * 4, delta));
+        // A reclining body's down axis points behind the head. Support the
+        // jaw with the elbows below it even while turning into the pose.
+        const support = hand ? THREE.MathUtils.lerp(Number(hand.from.at === 'cheek'), Number(hand.to.at === 'cheek'), hand.f) : 0;
+        arm.cheek = near(arm.cheek, support * (hand?.weight ?? 0), 9, delta);
+        if (arm.cheek > .001) pole.lerp(face(new THREE.Vector3(side === 'left' ? .2 : -.2, -1, .2)), arm.cheek);
         pole.addScaledVector(axis, -pole.dot(axis));
         if (pole.lengthSq() < 1e-8) pole.copy(forward).negate().addScaledVector(axis, forward.dot(axis));
         pole.normalize();
@@ -454,14 +470,18 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
         const orient = (spec: HandTarget) => {
           if (!spec.direction) return wrist.quaternion.clone();
           const [x, y, z] = spec.direction;
-          const fingers = out.clone().multiplyScalar(x).addScaledVector(up, y).addScaledVector(forward, z);
+          const cheek = spec.at === 'cheek';
+          const lateral = cheek ? face(new THREE.Vector3(side === 'left' ? 1 : -1, 0, 0)) : out;
+          const vertical = cheek ? face(new THREE.Vector3(0, 1, 0)) : up;
+          const ahead = cheek ? face(new THREE.Vector3(0, 0, 1)) : forward;
+          const fingers = lateral.clone().multiplyScalar(x).addScaledVector(vertical, y).addScaledVector(ahead, z);
           fingers.normalize();
           const forearm = wrist.getWorldPosition(new THREE.Vector3()).sub(lower.getWorldPosition(new THREE.Vector3())).normalize();
           // Along the arm to what it points at, whichever way that is.
           if (pointing) fingers.lerp(forearm, .75).normalize();
           within(fingers, forearm, deg(WRIST)).multiplyScalar((side === 'left' ? 1 : -1) * (flip ? -1 : 1));
-          const back = spec.palm === 'up' ? up.clone().negate() : spec.palm === 'down' ? up :
-            spec.palm === 'front' ? forward.clone().negate() : spec.palm === 'back' ? forward : out;
+          const back = spec.palm === 'up' ? vertical.clone().negate() : spec.palm === 'down' ? vertical :
+            spec.palm === 'front' ? ahead.clone().negate() : spec.palm === 'back' ? ahead : lateral;
           const normal = new THREE.Vector3().crossVectors(fingers, back);
           if (normal.lengthSq() < 1e-8) return wrist.quaternion.clone();
           normal.normalize();
@@ -497,7 +517,6 @@ export function createMotionLayer(options: { vrm: VRM; pivot: THREE.Group; scene
       }
 
       toward = THREE.MathUtils.clamp(near(toward, reaching ? wanted : 0, 4, delta), -55, 55);
-      if (facing > .01 && options.viewer) faceViewer(options.viewer(), facing);
 
       if (props.length && sample) {
         const pop = shown * shown * (3 - 2 * shown);

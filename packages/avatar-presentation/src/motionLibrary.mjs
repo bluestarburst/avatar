@@ -4,7 +4,7 @@
 
 const hand=(at,offset,shape,direction,palm)=>({at,offset,shape,direction,palm});
 const both=(...args)=>({left:hand(...args),right:hand(...args)});
-const ponder=(y,shape='grip')=>hand('chin',[.019,y-.006,.015],shape,[-.35,1,.12],'back');
+const ponder=(y,shape='grip')=>hand('cheek',[-.012,y+.041,.01],shape,[.12,1,-.18],'in');
 const pages=()=>both('front',[.092,-.012,-.077],'grip',[-.3,.8,.45]);
 const stroke=(x,y)=>hand('front',[x,y+.019,-.04],'pinch',[-.8,-.25,.4],'down');
 const keys=(x,y)=>hand('front',[x,y,-.08],'open',[0,-.24,1],'down');
@@ -52,7 +52,8 @@ const spread=y=>both('side',[.09,.06+y,.03],'relaxed',[.5,-1,.2],'in');
 // Hanging by the hips, a little in front.
 const low=()=>both('side',[.045,.035,.06],'relaxed',[.3,-1,.25],'in');
 const loose=()=>both('side',[.055,.055,.07],'relaxed',[.4,-1,.35],'in');
-const cupped=()=>both('chin',[.04,-.05,.022],'relaxed',[-.15,1,.1],'back');
+// Support the jaw from either side. Keep the fingers off the mouth.
+const cupped=()=>both('cheek',[0,0,0],'relaxed',[.36,1,-.24],'in');
 const embrace=()=>({left:hand('chest',[-.035,.012,.0],'relaxed',[-1,.35,-.45],'back'),right:hand('chest',[-.03,-.04,.012],'relaxed',[-1,.3,-.45],'back')});
 const curl=()=>both('front',[.07,-.12,-.06],'fist',[-.3,-.2,.6],'in');
 
@@ -131,10 +132,10 @@ const MOTIONS=[
 
   {name:'stretch',label:'Stretching',duration:3.6,stance:'stand',gaze:'own',keys:[
     {t:0,hands:release,bones:{spine:[0,0,0],head:[0,0,0]},face:{relaxed:.2,blink:0}},
-    {t:.25,hands:both('up',[-.026,-.09,.03],'open',[0,1,.1],'front'),bones:{spine:[-10,0,0],head:[-15,0,0]},root:{y:.012},face:{relaxed:.6,blink:.8}},
-    {t:.5,bones:{spine:[-8,0,-12]}},
-    {t:.7,bones:{spine:[-8,0,12]}},
-    {t:.85,hands:both('up',[-.026,-.09,.03],'open',[0,1,.1],'front'),bones:{spine:[-6,0,0]},root:{y:.012}},
+    {t:.25,hands:both('up',[-.036,-.16,.07],'relaxed',[.22,1,.1],'front'),bones:{spine:[-10,0,0],head:[-15,0,0]},root:{y:.012},face:{relaxed:.6,blink:.8}},
+    {t:.5,bones:{spine:[-8,0,-8]}},
+    {t:.7,bones:{spine:[-8,0,8]}},
+    {t:.85,hands:both('up',[-.036,-.16,.07],'relaxed',[.22,1,.1],'front'),bones:{spine:[-6,0,0]},root:{y:.012}},
     {t:1,hands:release,bones:{spine:[0,0,0],head:[0,0,0]},root:{y:0},face:{relaxed:.3,blink:0}},
   ]},
 
@@ -287,10 +288,10 @@ const MOTIONS=[
     {t:1,bones:onGround,face:{happy:.4}},
   ]},
 
-  {name:'belly',label:'Lying on her front',duration:10,stance:'stand',hold:true,gaze:'viewer',keys:timed([
+  {name:'belly',label:'Resting her cheeks in her hands',duration:10,stance:'stand',hold:true,gaze:'viewer',keys:timed([
     {t:0,root:still,hands:release,bones:onGround,face:{relaxed:.1,happy:.1}},
     {t:.05,root:{y:-.01,pitch:-5},bones:{...legs([10,20],[6,14]),spine:[-3,0,0]}},
-    {t:.18,ease:'settle',root:{y:.02,z:.14,yaw:-52,pitch:73,roll:1.5},hands:cupped(),bones:{...legs([-6,96],[-6,48],34),spine:[-15,0,3],chest:[-12,0,0]},face:{relaxed:.25,happy:.45}},
+    {t:.18,ease:'settle',root:{y:.02,z:.14,yaw:-34,pitch:68,roll:1.5},hands:cupped(),bones:{...legs([-6,96],[-6,48],34),spine:[-15,0,3],chest:[-12,0,0]},face:{relaxed:.25,happy:.45}},
     // Let one heel settle before the other lifts. Uneven beats leave a pause.
     {t:.29,bones:{leftLowerLeg:[57,0,0]}},
     {t:.34,bones:{rightLowerLeg:[87,0,0]}},
@@ -298,9 +299,9 @@ const MOTIONS=[
     {t:.51,bones:{rightLowerLeg:[58,0,0]}},
     {t:.66,bones:{leftLowerLeg:[63,0,0]}},
     {t:.73,bones:{rightLowerLeg:[78,0,0]}},
-    {t:.4,root:{y:.035,pitch:71.5,roll:-1},bones:{spine:[-16.5,0,-1]}},
-    {t:.62,root:{y:.022,pitch:73.5,roll:1.5},bones:{spine:[-15,0,1]},face:{happy:.6}},
-    {t:.82,root:{y:.032,z:.15,yaw:-50,pitch:72,roll:0},hands:cupped(),bones:{...legs([-6,80],[-4,62],34),spine:[-17,0,0],chest:[-12,0,0]},face:{relaxed:.3,happy:.45}},
+    {t:.4,root:{y:.035,pitch:67,roll:-1},bones:{spine:[-16.5,0,-1]}},
+    {t:.62,root:{y:.022,pitch:69,roll:1.5},bones:{spine:[-15,0,1]},face:{happy:.6}},
+    {t:.82,root:{y:.032,z:.15,yaw:-34,pitch:68,roll:0},hands:cupped(),bones:{...legs([-6,80],[-4,62],34),spine:[-17,0,0],chest:[-12,0,0]},face:{relaxed:.3,happy:.45}},
     {t:.97,root:still,hands:release,bones:{...legs([10,22],[14,28]),spine:[2,0,0],chest:[0,0,0]},face:{relaxed:.1,happy:.3}},
     {t:1,bones:onGround},
   ])},

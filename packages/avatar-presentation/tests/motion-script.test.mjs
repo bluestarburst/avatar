@@ -156,6 +156,11 @@ test('invalid fields identify the broken channel before playback', () => {
   badKey({ root: { z: 'near' } }, /root.z/);
   badKey({ face: { constructor: 1 } }, /face.constructor/);
   badKey({ hands: { left: { at: 'chest', direction: [0, 0, 0] } } }, /direction/);
+  const sideways = normalizeMotion({ name: 'reach', duration: 1, keys: [{ hands: { left: { at: 'out', direction: [1, 0, 0] } } }] });
+  assert.equal(sideways.keys[0].hands.left.palm, 'down');
+  for (const [direction, palm] of [[[0, 1, 0], 'down'], [[0, .01, 1], 'front'], [[-1, 0, 0], 'in']]) {
+    badKey({ hands: { right: { at: 'cheek', direction, palm } } }, /hands.right.palm.*perpendicular/);
+  }
   badKey({ hands: { left: { at: 'chest', direction: [1, 0, 0], palm: 'toString' } } }, /palm/);
   assert.throws(() => normalizeMotion({ ...base, props: [{ kind: 'constructor' }] }), /props\[0\].kind/);
 });

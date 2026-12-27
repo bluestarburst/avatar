@@ -1,3 +1,4 @@
+import { createWristGuard } from './wristGuard.js';
 import {createMotionRequests} from './motionRequests.js';
 import { createStance } from './standing';
 import { createFloorRest, measureFlesh } from './lying.js';
@@ -222,6 +223,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
   const moving=()=>locomotion&&locomotion.kind!=='there'?locomotion:null;
   let squashStart=-Infinity,settledAt=0;
   const axisRotation=new THREE.Quaternion(),parentRotation=new THREE.Quaternion();
+  let wrists: Array<(dt: number) => void> = [];
   const gazeBones:Array<{node:THREE.Object3D;base:THREE.Quaternion}>=[];
   // Motion scripts: activity poses (thinking, reading, writing, typing, talking),
   // idle flourishes and on-demand motions, with props. See motionLayer.ts.
@@ -690,6 +692,7 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       const contact = anchor?.id ?? 'none';
       if (host.dataset.bodyAnchor !== contact) host.dataset.bodyAnchor = contact;
       if(gesture)host.dataset.pointingDetails=JSON.stringify({side:gesture.side,weight:gesture.weight});
+      for (const guard of wrists) guard(delta);
       updateGaze(delta);
       if(springResetPending){vrm.scene.updateWorldMatrix(true,true);vrm.humanoid.update();vrm.springBoneManager?.reset();springResetPending=false;}
       const facing={phase,asked:askedFaces,sleeping:idleTracker.sleeping,dragging,speaking:speech.speaking(performance.now()/1000),peeking:space.spot?.place==='behind'&&locomotion?.kind==='there',yaw:vrm.lookAt?.yaw??0,pitch:vrm.lookAt?.pitch??0};
@@ -934,6 +937,10 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       ownRequest=Boolean(requested.own);
       motionLayer.play(requested.motion,elapsed,'request',requested.seconds);
       requested=null;
+    }else if(!motionLayer.request && elapsed < gestureUntil){
+      // The floating idle owns both wrists. Give them back to an explicit
+      // mixer gesture until it finishes, including a custom wave clip.
+      motionLayer.play(null, elapsed, 'activity');
     }else if(!motionLayer.request){
       const speaking=speech.speaking(performance.now()/1000);
       if(!speaking)speechSince=elapsed;
@@ -1307,6 +1314,11 @@ export function mountAvatarRenderer(host: HTMLElement, onFrame?: (
       host.dataset.faceRig=faces?.kind??'none';
       hairOcclusion=createHairSurfaceOcclusion(next,(nextLook??anime)?.materials);drawn=nextLook;showAppearance();
       vrm = next;stableSupport=undefined;captureSupportAt=elapsed;poseAlternate=false;poseSwitchAt=Infinity;actions.clear();fades.clear();active=undefined;mixer=new THREE.AnimationMixer(next.scene);
+      wrists = (['leftHand', 'rightHand'] as const).flatMap(name => {
+        const hand = next.humanoid.getNormalizedBoneNode(name);
+        const guard = createWristGuard();
+        return hand ? [(dt: number) => guard(hand, dt, node => gazeBones.push({node, base: node.quaternion.clone()}))] : [];
+      });
       pointing=createPointingRig(name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName));
       const waveRig=createAttachedWaveRig(name=>next.humanoid.getNormalizedBoneNode(name as import('@pixiv/three-vrm').VRMHumanBoneName));
       attachedGesture=createAttachedGesture(mixer,waveRig.bindings,.35,waveRig.adapt);

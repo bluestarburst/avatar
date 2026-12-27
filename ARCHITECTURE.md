@@ -934,6 +934,12 @@ To retire or rename a profile:
   the elbow turns out of the body's way at a limited speed, and the body turns
   when a target is across it. `movement-quality.test.mjs` fails on a sudden
   jump or an arm inside the body for any built-in motion or pointing direction.
+  The `cheek` anchor follows the turned head, including its local finger and
+  palm directions. After pointing, `wristGuard.ts` limits bend and palm speed
+  and transfers axial rotation to the forearm without moving the wrist.
+  The same pass covers mixer clips, partial gestures and generated scripts.
+  The catalogue test measures final hand rotation and checks jaw contact
+  throughout the held part of the prone pose.
   Agents list, play, save and remove motions with `avatar motion`, and the
   bundled `assistant-avatar-motion` skill teaches them to write new ones. No
   thinking clip ships; thinking is a motion script.
