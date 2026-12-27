@@ -122,10 +122,20 @@ The arm solver aims the wrist and limits reach. Avoid also posing that arm.
   `peace`, `thumbsUp`, `pinch` or `grip`. For a carry, reach open, grip at the
   same wrist position, lift, move across, lower, open and release with `null`.
 - Optional `direction` [x,y,z] (same axes as `offset`) points from wrist to
-  fingertips, and `palm` (`in`, `up`, `down`, `front` or `back`, default `in`)
+  fingertips, and `palm` (`in`, `up`, `down`, `front` or `back`, default `in`, or `down` for a sideways reach)
   says which way the palm faces; `palm` requires `direction`. Use them
   for a palm-up offer (`[1,0.35,0.45]`, `up`),
   a pointing hand (`[1,0.1,0.2]`, `down`) or a wave (`[0.2,1,0.1]`, `front`).
+- Keep the palm roughly perpendicular to the fingers. A direction straight up
+  with palm up or down gives no stable orientation. Use palm in for a hand
+  beside the face, or front for a wave. Let the forearm turn with the palm.
+- For jaw support use `{"at":"cheek","shape":"relaxed","direction":[0.36,1,-0.24],"palm":"in"}`.
+  This anchor, its offset and its orientation follow the head even in flight.
+  Keep each hand on its own side, elbows below the wrists and eyes clear.
+- Give one action a readable silhouette. Put the support hand in place first,
+  hold contact through the main beat, then let go. For a partial gesture leave
+  unrelated channels absent. Check entry, hold, interruption and return to idle
+  at desktop scale. For an interaction check the actual prop or target too.
 - Use one or two `props` (six maximum). Give each a `kind`. Use `hand` of
   `both` for a `book`, `laptop`, `parcel` or light `keyboard`, `left` for a `notepad`, `right` for a
   `pen`, `mug`, `magnifier`, `phone`, `dumbbell` or `wand`. A `lightbulb` or

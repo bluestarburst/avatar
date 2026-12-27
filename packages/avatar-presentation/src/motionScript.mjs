@@ -19,7 +19,7 @@
 // follows them with springs, so limbs trail the body and settle on their own.
 
 export const MOTION_BONES=['hips','spine','chest','upperChest','neck','head','leftShoulder','rightShoulder','leftUpperArm','rightUpperArm','leftLowerArm','rightLowerArm','leftHand','rightHand','leftUpperLeg','rightUpperLeg','leftLowerLeg','rightLowerLeg','leftFoot','rightFoot'];
-export const HAND_ANCHORS=['hips','belly','chest','front','lap','chin','mouth','eyes','forehead','top','ear','shoulder','hip','side','out','up','forward','floor','back','ledge','cursor','target'];
+export const HAND_ANCHORS=['hips','belly','chest','front','lap','chin','cheek','mouth','eyes','forehead','top','ear','shoulder','hip','side','out','up','forward','floor','back','ledge','cursor','target'];
 export const HAND_SHAPES={
   relaxed:[.3,.35,.4,.45,.2],open:[0,0,0,0,0],fist:[1,1,1,1,.8],point:[0,1,1,1,.7],
   peace:[0,0,1,1,.7],thumbsUp:[1,1,1,1,-.4],pinch:[.55,.3,.3,.3,.6],grip:[.75,.8,.85,.9,.55],
@@ -105,8 +105,15 @@ export function normalizeMotion(input){
         target.offset=hand.offset===undefined?[0,0,0]:triple(hand.offset,[.6,.6,.6],path+'.offset');
         if(hand.direction!==undefined){
           target.direction=triple(hand.direction,[1,1,1],path+'.direction');
-          if(Math.hypot(...target.direction)<1e-5)throw new Error(path+'.direction must be nonzero.');
-          target.palm=choice(hand.palm,['in','up','down','front','back'],path+'.palm','in');
+          const length=Math.hypot(...target.direction);
+          if(length<1e-5)throw new Error(path+'.direction must be nonzero.');
+          // An omitted palm is free to turn down for a sideways reach.
+          const fallback=Math.abs(target.direction[0])>.995*length?'down':'in';
+          target.palm=choice(hand.palm,['in','up','down','front','back'],path+'.palm',fallback);
+          const axis=target.palm==='in'?0:['up','down'].includes(target.palm)?1:2;
+          if(Math.abs(target.direction[axis])>.995*length){
+            throw new Error(path+'.palm must face across the fingers. Choose a palm perpendicular to direction.');
+          }
         }else if(hand.palm!==undefined)throw new Error(path+'.palm requires direction.');
         if(hand.shape!==undefined&&(typeof hand.shape!=='string'||!Object.hasOwn(HAND_SHAPES,hand.shape))){
           throw new Error(`${path}.shape must be one of ${Object.keys(HAND_SHAPES).join(', ')}.`);
