@@ -319,7 +319,8 @@ final class AssistantCall: NSObject, CXProviderDelegate {
         guard id == action.callUUID else { action.fail(); return }
         held = action.isOnHold
         reconcile()
-        action.fulfill()
+        // CallKit takes the session back once this is fulfilled.
+        whenAudioSettles { action.fulfill() }
     }
 
     private func reconcile() {
@@ -329,6 +330,8 @@ final class AssistantCall: NSObject, CXProviderDelegate {
             paused = pause
             if pause { stopAudio() }
             event(id.uuidString.lowercased(), ["action":"hold", "enabled":pause])
+            // Interrupted while its audio was starting: the call has started, on hold.
+            if pause && activated { answer(nil) }
         }
         if !pause { startAudio() }
         refreshRoute()
@@ -406,7 +409,7 @@ final class AssistantCall: NSObject, CXProviderDelegate {
                         self.provider.reportCall(with: callId, endedAt: Date(), reason: .failed)
                         self.finish(error?.localizedDescription)
                     }
-                    completion(error)
+                    self.whenAudioSettles { completion(error) }
                 }
             }
         } else { completion(CallError("Invalid call control.")) }
