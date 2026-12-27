@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { Mic, MicOff, PhoneOff, Volume2, VolumeX, X } from "lucide-react";
+import { useEffect, useRef, type CSSProperties } from "react";
+import { Mic, MicOff, Phone, Volume2, VolumeX, X } from "lucide-react";
 import { useCallPanelDrag } from "./useCallPanelDrag.js";
 
 export interface AssistantCallState {
@@ -19,6 +19,8 @@ export type CallSide = "input" | "output";
 
 const BARS = 18;
 const STEP_MS = 80;
+/** Bars shrink toward both ends, so sound swells in and dies away instead of being cut off. */
+const taper = (index: number) => Math.sin(Math.PI * (index + 1) / (BARS + 1)).toFixed(2);
 
 /** The last second and a half of the call, newest on the right. Avatar's voice is drawn behind the caller's. */
 function CallWaveform({ level, muted }: { level?: CallLevelSource; muted: boolean }) {
@@ -42,7 +44,7 @@ function CallWaveform({ level, muted }: { level?: CallLevelSource; muted: boolea
     }, STEP_MS);
     return () => { stop(); clearInterval(timer); };
   }, [level, muted]);
-  return <span ref={root} className="assistant-call__wave" aria-hidden="true">{Array.from({ length: BARS }, (_, index) => <i key={index} />)}</span>;
+  return <span ref={root} className="assistant-call__wave" aria-hidden="true">{Array.from({ length: BARS }, (_, index) => <i key={index} style={{ "--taper": taper(index) } as CSSProperties} />)}</span>;
 }
 
 /** Call presentation only. Capture and speech belong to the supplied voice owner. */
@@ -74,7 +76,7 @@ export function AssistantCallPanel({ state, onHangUp, onMute, onSpeaker, audioLa
         disabled={state.pending} onClick={onMute}>{state.muted ? <MicOff aria-hidden="true" /> : <Mic aria-hidden="true" />}</button>
       <button type="button" aria-label={route ? silent ? "Use speaker" : "Use earpiece" : silent ? "Enable call audio" : "Disable call audio"} aria-pressed={!silent}
         data-on={route !== silent || undefined} disabled={state.pending} onClick={onSpeaker}>{silent && !route ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}</button>
-      <button type="button" className="assistant-call__end" aria-label="Hang up call" onClick={onHangUp}><PhoneOff aria-hidden="true" /></button>
+      <button type="button" className="assistant-call__end" aria-label="Hang up call" onClick={onHangUp}><Phone aria-hidden="true" /></button>
     </> : <button type="button" aria-label="Dismiss" onClick={onHangUp}><X aria-hidden="true" /></button>}
   </section>;
 }

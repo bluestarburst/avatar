@@ -14,9 +14,9 @@
 .assistant-call__wave i { position: relative; width: 2px; height: 100%; }
 .assistant-call__wave i::before, .assistant-call__wave i::after {
   content: ""; position: absolute; inset: 0; border-radius: 2px;
-  transform: scaleY(max(.09, var(--call-input, 0))); transition: transform .08s linear; background: currentColor;
+  transform: scaleY(max(.09, var(--call-input, 0) * var(--taper))); transition: transform .08s linear; background: currentColor;
 }
-.assistant-call__wave i::before { transform: scaleY(max(.09, var(--call-output, 0))); background: var(--assistant-call-voice, #4c8dff); }
+.assistant-call__wave i::before { transform: scaleY(max(.09, var(--call-output, 0) * var(--taper))); background: var(--assistant-call-voice, #4c8dff); }
 .assistant-call[data-pending] .assistant-call__wave { animation: assistant-call-wait 1.4s ease-in-out infinite; }
 @keyframes assistant-call-wait { 50% { opacity: .35; } }
 .assistant-call button {
@@ -31,6 +31,8 @@
 .assistant-call button[data-on] { background: var(--foreground); color: var(--background); }
 .assistant-call button.assistant-call__end { background: var(--destructive); color: #fff; }
 .assistant-call button svg { width: 17px; height: 17px; }
+/* A solid receiver, laid down: the thin crossed-out one is lost on red. */
+.assistant-call button.assistant-call__end svg { fill: currentColor; stroke-width: 1; rotate: 135deg; }
 .assistant-call[data-touch] button svg { width: 20px; height: 20px; }
 .assistant-call[data-movable] .assistant-call__signal { cursor: grab; touch-action: none; user-select: none; }
 .assistant-call[data-dragging] .assistant-call__signal { cursor: grabbing; }
