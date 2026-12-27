@@ -1,7 +1,7 @@
 ---
 name: assistant-avatar-motion
 description: Use the avatar CLI to act out a desktop gesture, story, activity or exercise. Author a short JSON motion with poses and props when no existing motion fits.
-version: 1.6.0
+version: 1.7.0
 ---
 
 # Acting through the desktop avatar
