@@ -1,5 +1,9 @@
 /** A call's microphone. `audio` receives base64 PCM16 mono at 16 kHz. */
 export interface CallAudioSource {
+  /** The native layer owns capture and playback, so no PCM crosses the web view. */
+  nativeAudio?: boolean;
+  /** Reads the native call state again, after the page was suspended. */
+  refresh?(): Promise<void>;
   start(callId: string, audio: (pcm: string) => void, state: (value: { active: boolean; muted: boolean; speaker: boolean; error?: string }) => void): Promise<void>;
   stop(): Promise<void>;
   mute(enabled: boolean): Promise<void>;

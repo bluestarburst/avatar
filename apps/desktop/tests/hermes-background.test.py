@@ -61,7 +61,7 @@ class BackgroundTests(unittest.TestCase):
         self.assertEqual(ctl.call_count, 1)
 
     def test_isolated_tools_and_delivery(self):
-        for profile, expected in (("curiosity", {"avatar_free_time_choose", "avatar_free_time_finish"}),
+        for profile, expected in (("curiosity", {"avatar_free_time_choose", "avatar_free_time_finish", "avatar_motion"}),
                                   ("personality", {"avatar_personality_propose"}), ("other", set())):
             plugin = {}
             exec(companion.BACKGROUND_PLUGIN_SOURCE, plugin)
@@ -122,6 +122,22 @@ class BackgroundTests(unittest.TestCase):
             self.assertFalse(may("avatar_free_time_choose", kind), "one pick")
         plugin["finish_handler"]({"runId": "r", "summary": "x", "state": "done"}, session_id="play")
         self.assertFalse(may("write_file", "play", path="a.md", content="x"), "nothing after she finished")
+
+    def test_her_body_is_hers_in_every_kind_and_nobody_is_asked(self):
+        plugin, hooks = self.curiosity()
+        ask = lambda session="s": hooks["pre_tool_call"]("avatar_motion", {"name": "carry-window"}, session_id=session)
+        self.assertEqual(ask()["action"], "block", "nothing before she picked")
+        for kind in ("explore", "play"):
+            self.pick(plugin, kind, kind)
+            self.assertEqual([ask(kind) for _ in range(plugin["BODY_LIMIT"])], [None] * plugin["BODY_LIMIT"], kind)
+            self.assertEqual(ask(kind)["action"], "block", "not all the time")
+        plugin["_ctl"] = ctl = Mock(return_value={})
+        self.assertEqual(json.loads(plugin["move_handler"]({"name": "carry-window"})), {"done": "carry-window"})
+        ctl.assert_called_once_with("motion", "play", "carry-window", timeout=15)
+        self.assertIn("error", json.loads(plugin["move_handler"]({"name": "--save x"})))
+        plugin["_ctl"] = Mock(side_effect=RuntimeError("Moving windows is off."))
+        self.assertIn("is off", json.loads(plugin["move_handler"]({"name": "move-window"}))["error"])
+        self.assertEqual(ctl.call_count, 1)
 
     def test_files_stay_in_her_own_folder_and_can_do_nothing(self):
         plugin, hooks = self.curiosity()

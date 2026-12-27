@@ -1,7 +1,7 @@
 ---
 name: assistant-avatar-motion
 description: Use the avatar CLI to act out a desktop gesture, story, activity or exercise. Author a short JSON motion with poses and props when no existing motion fits.
-version: 1.4.0
+version: 1.6.0
 ---
 
 # Acting through the desktop avatar
@@ -18,14 +18,18 @@ already have automatic animation. Let those run between requests.
   `stretch`, `hum`, `sip`, `phone`, `levitate`, `clap`, `yawn`, `shrug`,
   `present`, `carry` (moves a parcel across), `point` and `wave`. In the air:
   `cloud` (lounges on nothing), `cloud-laugh`, `belly` (chin on its hands, feet
-  kicking), `wiggle` (hugs itself and sways), `drift`, `swim` (up to the
-  screen), `cheer`, `swoop` (pops up close) and `peer`. Seated: `perch-lean`.
-- The screen is the front of a deep room. `come-close` brings it right up until it
-  fills the screen, `go-far` takes it far off and small, `tour` flies round the room,
-  `hide` goes behind one of the person's windows and peeks over it, and `scold`
-  argues right up at the glass. Each returns by itself; `--seconds` is how long it
-  stays there. Use them for a real peak of feeling, not in every reply: up close it
-  covers what the person is doing (a click sends it back).
+  kicking), `wiggle` (hugs itself and sways), `drift`, `cheer` and `peer`.
+  Seated: `perch-lean`.
+- The screen is a window onto a deep room, and it is always somewhere in there. It
+  picks its own places, so leave that alone unless asked. To send it somewhere:
+  `come-close` (right up to the glass), `go-far` (far off and small), `hide` (behind
+  one of the person's windows, peeking over it). These places persist until
+  moved or stopped. Add `--seconds` (up to 3600) for a temporary visit.
+  A click dismisses the close view. Gestures including `scold` play in place.
+- To really move one of the person's windows: `move-window` (drags it across by the title bar),
+  `carry-window` (from underneath), `resize-window` (by a corner) or `put-window-back` (undoes the
+  last one). Avatar takes the front window that has room and answers when it is done. The person
+  allowed this in Settings → Character, so do not ask first. If it is refused, relay the reason.
 - Use `avatar motion list` to find saved variants or check a name before saving.
   For a specific sequence, rhythm or prop, adapt one example below. Send the
   whole script once via `avatar motion play -` (JSON on stdin), a single inline
@@ -46,7 +50,7 @@ while it sits makes it get up, act, and sit back down. If `deferred`, it cannot
 get up yet and waits up to ten minutes. Avoid retry loops.
 Reduced motion, dragging or lying down can prevent playback. A script can
 mime a drag, hold the edge it sits on or reach for the pointer. It cannot target other screen pixels, highlight
-or move UI, operate the mouse, or write real text. Keep real actions separate.
+UI, move a window (use the names above), operate the mouse, or write real text. Keep real actions separate.
 Computer use needs no motion from you: it flies over and acts out each step itself.
 
 ## Plan the beats
@@ -89,7 +93,7 @@ Drift, do not dart. Give a big change of the whole body 0.6 s or more, then stay
 in the pose for 1–3 s with a small change of `roll`, a leg or the head every
 second or so. It already bobs, sways and dangles its legs in the air, so do not
 key that. Bend the two legs differently. Lean back as if on a cloud, lie on its
-front, or come towards the screen: use depth. It never turns over; keep `pitch`
+front. Where it is in the room is not part of a motion: keep `z` within ±0.3. It never turns over; keep `pitch`
 within ±80 and `roll` within ±20.
 
 ## Place the wrists first

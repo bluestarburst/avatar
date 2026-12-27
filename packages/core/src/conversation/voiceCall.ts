@@ -3,7 +3,7 @@ import { z } from "zod";
 const base = z.object({ callId: z.string().uuid(), conversationId: z.string().min(1).max(128) });
 /** Ephemeral microphone input only; never durable/outboxed or replayed after reconnect. */
 export const voiceCallRequestSchema = z.discriminatedUnion("action", [
-  base.extend({ action: z.literal("start"), model: z.enum(["pocket", "omnivoice"]) }).strict(),
+  base.extend({ action: z.literal("start"), nativeAudio: z.literal(true).optional(), model: z.enum(["pocket", "omnivoice"]) }).strict(),
   base.extend({ action: z.literal("stop") }).strict(),
   base.extend({ action: z.literal("mute"), enabled: z.boolean() }).strict(),
   // `text`: the clause now playing. `heard`: how much of an interrupted reply was played.

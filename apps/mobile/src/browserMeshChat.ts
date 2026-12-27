@@ -2141,6 +2141,14 @@ export class MobileBrowserMeshChat {
     return this.workspaceController.ensureMessageSpeechVoice(conversationId, model, install);
   }
 
+  async nativeVoiceRoute() {
+    const host = this.enrolledHost;
+    if (!host) throw new Error("Connect to your host before calling.");
+    const { peerId, avenueId } = await this.plane.voicePeer(host.hostDeviceId);
+    if (host.hostDeviceId !== this.enrolledHost?.hostDeviceId) throw new Error("Call host changed.");
+    return { peerId, avenueId };
+  }
+
   controlVoiceCall(request: import("@assistant/core/conversation").VoiceCallRequest): Promise<import("@assistant/core/conversation").VoiceCallState> {
     if (!this.workspaceController) return Promise.reject(new Error("Connect to your host to start a call."));
     if (request.action === "start") this.activeVoiceCallId = request.callId;

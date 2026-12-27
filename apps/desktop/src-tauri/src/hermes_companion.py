@@ -291,8 +291,10 @@ MOTION_DESCRIPTION = (
     "Act something out with your avatar body on the person's screen. Plays a built-in or saved motion by name, "
     "for example think, read, write, type, talk, story, investigate, stretch, hum, sip, phone, levitate, "
     "pushups, clap, yawn, shrug, nod, present, carry, point, wave, cloud (lounge in mid-air), cloud-laugh, "
-    "belly, wiggle, drift, swim (up to the screen), cheer, swoop, peer, come-close (fills the screen), go-far, "
-    "tour (fly round the room), hide (behind a window), scold (argue up close) or perch-lean. Call it only when the person asks you to do, show or act "
+    "belly, wiggle, drift, cheer, peer, scold (argue up close) or perch-lean. Or go somewhere and stay a while: "
+    "come-close (right up to the screen), go-far or hide (behind a window). Or do something with the window in front: "
+    "move-window (drag it across), carry-window (from underneath), resize-window or put-window-back. The person allowed "
+    "this in settings, so do not ask first. Call it when the person asks you to do, show or act "
     "out something, then reply in one short sentence. For a motion that does not exist yet, hand it to "
     "@builder to create and save it with the assistant-avatar-motion skill."
 )
@@ -2632,6 +2634,8 @@ WEB = ('web_search', 'web_extract')
 FILES = ('read_file', 'write_file', 'patch')
 # Every kind may look at what she wrote before; only some may write.
 MAY = {'explore': WEB + FILES[:1], 'research': WEB + FILES[:1], 'learn': WEB + FILES, 'play': FILES, 'make': WEB + FILES, 'test': WEB + FILES}
+# Her body is hers in any of them.
+BODY, BODY_LIMIT = 'avatar_motion', 8
 ALWAYS = ('skill_view', 'skills_list', 'tool_search', 'tool_describe', 'avatar_profiles_status')
 CHOOSE_TOOL, FINISH_TOOL = 'avatar_free_time_choose', 'avatar_free_time_finish'
 # Plain text and drawings: nothing the computer would run when the person opens it.
@@ -2757,6 +2761,11 @@ def pre_tool_call(tool_name='', args=None, session_id='', **kwargs):
         return _no('This free time is over. Reply with exactly [SILENT].')
     if tool_name == FINISH_TOOL:
         return None
+    if tool_name == BODY:
+        if run['moves'] >= BODY_LIMIT:
+            return _no('Enough moving about for this time. Go on with what you were doing.')
+        run['moves'] += 1
+        return None
     if tool_name not in MAY.get(run['kind'], ()):
         return _no('Not part of this: to ' + run['kind'] + ' you have ' + ', '.join(MAY.get(run['kind'], ())) + ' and ' + FINISH_TOOL + '.')
     args = args if isinstance(args, dict) else {}
@@ -2831,6 +2840,25 @@ PROPOSE = {'name': 'avatar_personality_propose', 'description': (
                 'evidence': {'type': 'array', 'items': {'type': 'string'}}}}}}}}
 
 
+MOVE = {'name': BODY, 'description': (
+    "Move about on the person's desktop, whenever you feel like it: nobody has to agree first. Stretch, hum, yawn, wiggle, cheer, "
+    "cloud (lounge in mid-air), belly, drift, clap or pushups. Go somewhere: come-close, go-far or hide (behind a window). Or play with "
+    "a window: move-window, carry-window, resize-window, and put-window-back when you are done with it."),
+    'parameters': {'type': 'object', 'properties': {
+        'name': {'type': 'string', 'description': 'What to do, one of the names above.'}}, 'required': ['name']}}
+
+
+def move_handler(args=None, **kwargs):
+    name = args.get('name') if isinstance(args, dict) else None
+    if not isinstance(name, str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,39}', name):
+        return json.dumps({'error': 'Give one of the names, such as stretch.'})
+    try:
+        _ctl('motion', 'play', name, timeout=15)
+    except Exception as error:
+        return json.dumps({'error': str(error)[:200], 'next': 'Never mind it. Go on with what you were doing.'})
+    return json.dumps({'done': name})
+
+
 def choose_handler(args=None, session_id='', **kwargs):
     args = args if isinstance(args, dict) else {}
     choice = {key: args[key] for key in ('runId', 'kind', 'about', 'continues') if args.get(key)}
@@ -2839,7 +2867,7 @@ def choose_handler(args=None, session_id='', **kwargs):
     if 'error' in picked:
         return result
     rests = 'resting' in picked
-    run = _runs[session_id] = {'id': str(args.get('runId')), 'kind': str(args.get('kind')), 'web': 0, 'done': rests}
+    run = _runs[session_id] = {'id': str(args.get('runId')), 'kind': str(args.get('kind')), 'web': 0, 'moves': 0, 'done': rests}
     if args.get('continues') and not rests:
         _show(run, 'again')
     if rests:
@@ -2925,7 +2953,7 @@ def register(ctx):
     if profile in ('curiosity', 'personality'):
         stop_sooner()
     if profile == 'curiosity':
-        tools = [(CHOOSE, choose_handler), (FINISH, finish_handler)]
+        tools = [(CHOOSE, choose_handler), (FINISH, finish_handler), (MOVE, move_handler)]
         ctx.register_hook('pre_tool_call', pre_tool_call)
         ctx.register_hook('post_tool_call', post_tool_call)
         ctx.register_hook('on_session_end', on_session_end)
@@ -2934,6 +2962,9 @@ def register(ctx):
     else:
         return
     for schema, handler in tools:
+        if schema is MOVE:
+            ctx.register_tool(name=BODY, toolset=TOOLSET, schema=schema, handler=handler, description=schema['description'])
+            continue
         params = schema['parameters']
         params['properties']['runId'] = {'type':'string', 'description':'Copy the exact runId from the gate.'}
         params['required'] = list(dict.fromkeys([*params.get('required', []), 'runId']))
@@ -2942,7 +2973,7 @@ def register(ctx):
 '''
 BACKGROUND_PLUGIN_MANIFEST = {'name': BACKGROUND_PLUGIN, 'version': '2.0.0',
     'description': "Avatar's background tools for the curiosity and personality profiles",
-    'provides_tools': ['avatar_free_time_choose', 'avatar_free_time_finish', 'avatar_personality_propose'],
+    'provides_tools': ['avatar_free_time_choose', 'avatar_free_time_finish', 'avatar_motion', 'avatar_personality_propose'],
     'provides_hooks': ['pre_tool_call', 'post_tool_call', 'on_session_end']}
 # Hermes' own cap on a background run, for a model that keeps calling tools it is refused.
 BACKGROUND_MAX_TURNS = 24

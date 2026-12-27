@@ -342,8 +342,10 @@ dependencies = [
  "assistant-local-speech",
  "assistant-native-transport-trust",
  "assistant-result-media-store",
+ "base64 0.22.1",
  "keyring",
  "keyring-core",
+ "openrtc",
  "openrtc-tauri-plugin",
  "serde",
  "serde_json",
@@ -355,6 +357,7 @@ dependencies = [
  "tauri-plugin-local-llm",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
+ "tokio",
  "uuid",
 ]
 

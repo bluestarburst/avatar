@@ -9,7 +9,7 @@ const EXTRAS: readonly { purpose: ProfileBackgroundPurpose; label: string; descr
   { purpose: "personality", label: "Let Avatar develop a personality",
     description: "While you are away, Avatar looks back over your chats and picks up a mood and a style that suits you. Lasting changes wait for your OK." },
   { purpose: "curiosity", label: "Let Avatar have hobbies",
-    description: "While you are away, Avatar reads, learns, plays and makes small things in a folder of its own. It cannot open your files, apps or accounts. Turning this off also stops what it is doing." },
+    description: "While you are away, Avatar reads, learns, plays and makes small things in a folder of its own. It may also do as it likes on your desktop, such as carrying a window about, without asking. It cannot open your files, apps or accounts. Turning this off also stops what it is doing." },
 ];
 
 /** Opt-in extras that use the AI model in the background. Off until the person turns them on. */

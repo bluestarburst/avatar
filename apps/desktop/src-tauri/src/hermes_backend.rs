@@ -6996,6 +6996,11 @@ pub(crate) fn background_extras_on() -> bool {
     BACKGROUND_JOBS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|jobs| jobs.iter().any(|job| job.active))
 }
 
+/// Whether her hobbies (the `curiosity` extra) run on this desktop.
+pub(crate) fn hobbies_on() -> bool {
+    BACKGROUND_JOBS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|jobs| jobs.iter().any(|job| job.active && job.profile_id == "curiosity"))
+}
+
 /// Applies the background profiles once per change; the materializer calls this on every reconcile.
 #[tauri::command]
 pub(crate) async fn assistant_desktop_background_profiles_apply(app: tauri::AppHandle, jobs: Vec<BackgroundProfileJob>) -> Result<Value, String> {
@@ -7898,6 +7903,7 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
         name: "assistant-avatar-motion",
         source: ASSISTANT_AVATAR_MOTION_SKILL,
         releases: &[
+            ("1.6.0", "ebc2b410f89b066b42158e800d03e223b1bed1a48a2aebf7dff7abe67f72d9b2"),
             ("1.4.0", "b7adb0ff4c8d6ded8f861c544f51e55a51d3ec60570ec2cd42a218a1ae4a5908"),
             ("1.3.0", "b70c61257576d3dd30f7ffa50ed631b6bd7565b33da780f79d0f68547bcb1d22"),
             ("1.1.0", "5f4aa71c651a71e1150293bcb5eefdaf0233c6532c66b3eee04cdf9a3c6b4493"),
@@ -7908,6 +7914,7 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
         name: "assistant-curiosity",
         source: ASSISTANT_CURIOSITY_SKILL,
         releases: &[
+            ("3.1.0", "8a6800ce33d2367b0d90b695312471bd6ad8d826c0345eb7b0404dfaac8dff31"),
             ("3.0.0", "519d8b5352220203a3de5f71d8ceb64ac1c5dc65d106fc16d966e0afb8a50194"),
             ("2.1.0", "ed7832453e34cce3ba7a715d7ec5bd232f3d9dc0b47ca9de28f13cb925e4abdc"),
             ("2.0.0", "ca02ab88f04ccbd88db47d8fb350556281eeb82b8d575f208a67a418080f18bb"),

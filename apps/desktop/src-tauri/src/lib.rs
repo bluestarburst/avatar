@@ -448,8 +448,9 @@ async fn assistant_desktop_ollama_delete_model(
 }
 
 #[tauri::command]
-async fn assistant_desktop_avatar_mode(app: tauri::AppHandle, enabled: Option<bool>, here: Option<bool>) -> Result<avatar_mode::Status, String> {
+async fn assistant_desktop_avatar_mode(app: tauri::AppHandle, enabled: Option<bool>, here: Option<bool>, move_windows: Option<bool>) -> Result<avatar_mode::Status, String> {
     if let Some(here) = here { avatar_mode::set_here(app.clone(), here).await?; }
+    if let Some(on) = move_windows { avatar_mode::set_move_windows(&app, on).await?; }
     match enabled { Some(enabled) => avatar_mode::set(app, enabled).await, None => Ok(avatar_mode::status(&app)) }
 }
 
@@ -1023,9 +1024,9 @@ pub fn run_standalone(context: tauri::Context<tauri::Wry>, identity: NativeProdu
                 })
             }))),
         })
-        .plugin(tauri_plugin_assistant_avatar_overlay::init_with_speech(Some(tauri_plugin_assistant_avatar_overlay::SpeechSettingsHost {
+        .plugin(tauri_plugin_assistant_avatar_overlay::init_with_host(Some(tauri_plugin_assistant_avatar_overlay::SpeechSettingsHost {
             read: tts_auto_response, toggle: toggle_tts_auto_response,
-        }))));
+        }), Some(tauri_plugin_assistant_avatar_overlay::WindowPermission(avatar_mode::may_move_windows)))));
 }
 
 fn reveal_default_main_window(app: &tauri::AppHandle<tauri::Wry>) {

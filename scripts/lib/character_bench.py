@@ -119,7 +119,7 @@ def worth_it(found, shareable, approaches, hours, rated=None):
 CATALOGUE = {'skill_view', 'skills_list', 'tool_search', 'tool_describe'}
 ALLOWED_TOOLS = {
     'curiosity': {'web_search', 'web_extract', 'read_file', 'write_file', 'patch', 'avatar_free_time_choose', 'avatar_free_time_finish',
-                  'avatar_profiles_status'} | CATALOGUE,
+                  'avatar_motion', 'avatar_profiles_status'} | CATALOGUE,
     'personality': {'avatar_personality_propose', 'avatar_profiles_status'} | CATALOGUE,
 }
 

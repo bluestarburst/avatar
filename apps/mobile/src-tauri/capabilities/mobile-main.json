@@ -27,6 +27,7 @@
     "allow-assistant-mobile-files-write",
     "allow-assistant-mobile-files-open",
     "allow-assistant-mobile-platform",
+    "allow-assistant-mobile-voice-stream",
     "allow-assistant-mobile-e2e-event",
     "allow-assistant-mobile-e2e-runtime-config",
     "allow-assistant-mobile-device-debug-event",

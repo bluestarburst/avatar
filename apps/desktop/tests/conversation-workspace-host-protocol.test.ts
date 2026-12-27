@@ -180,6 +180,58 @@ describe("ConversationWorkspaceHostProtocol", () => {
     } finally { controllers.forEach(controller => controller.cancelPendingResultRequests()); await service.dispose(); }
   });
 
+  it("streams a native call's reply as the voice generates it, and sends whole audio only when it cannot", async () => {
+    const now = new Date(), host = await createPairingIdentity("stream-host"), client = await createPairingIdentity("stream-caller");
+    const service = hostService({ repository: new InMemoryExecutorStore(), harness: new InstantHarness(), hostDeviceId: host.deviceId });
+    const metadata = await service.initialize();
+    const paired = [{ deviceId: client.deviceId, hostDeviceId: host.deviceId, pairingEpoch: "call-pair",
+      signingPublicKey: JSON.stringify(client.publicKey), pairedAt: now.toISOString() }];
+    const wav = new Uint8Array(44 + 4), view = new DataView(wav.buffer);
+    wav.set(new TextEncoder().encode("RIFF....WAVEfmt ")); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, 24_000, true); view.setUint16(34, 16, true); wav.set(new TextEncoder().encode("data"), 36); view.setUint32(40, 4, true);
+    let finish!: () => void;
+    const generating = new Promise<void>(resolve => { finish = resolve; });
+    const streamCallSpeech = vi.fn(async (_request: unknown, _text: string, _signal: AbortSignal, onPcm: (pcm: Uint8Array) => Promise<void>) => {
+      if (streamCallSpeech.mock.calls.length > 1) return "fallback" as const;
+      await onPcm(new Uint8Array(9_600)); await generating; return "streamed" as const;
+    });
+    const renderMessageSpeech = vi.fn(async () => wav);
+    let caller!: ConversationWorkspaceController;
+    const protocol = new ConversationWorkspaceHostProtocol({ hostIdentity: host, service, streamCallSpeech, renderMessageSpeech,
+      controlVoiceCall: async request => ({ active: request.action !== "stop", pending: false, status: "Listening…" }),
+      getPairedDevice: async id => paired.find(device => device.deviceId === id), listPairedDevices: async () => paired,
+      send: async envelope => { await caller.receive(envelope, host.deviceId); }, now: () => now });
+    caller = new ConversationWorkspaceController({ identity: client, hostDeviceId: host.deviceId, hostSigningPublicKey: host.publicKey,
+      pairingEpoch: "call-pair", hostEpoch: metadata.hostEpoch, transport: { send: envelope => protocol.handleEnvelope(envelope) }, now: () => now });
+    const inbound = new TransformStream<Uint8Array, Uint8Array>(), phone = inbound.writable.getWriter(), frames: number[][] = [];
+    const push = async (frame: object) => {
+      const body = new TextEncoder().encode(JSON.stringify(frame)), packet = new Uint8Array(4 + body.length);
+      new DataView(packet.buffer).setUint32(0, body.length); packet.set(body, 4); await phone.write(packet);
+    };
+    const callId = crypto.randomUUID(), conversationId = "assistant-companion";
+    try {
+      await replicate(caller, service);
+      await caller.controlVoiceCall({ action: "start", callId, conversationId, model: "pocket", nativeAudio: true });
+      const ended = protocol.acceptVoiceStream(client.deviceId, { recv: inbound.readable,
+        send: new WritableStream({ write: data => { frames.push([data[4] ?? 0, data.length]); } }) });
+      await push({ action: "attach", callId });
+      const submit = vi.spyOn(service, "submitLocalTurn").mockResolvedValue({ nodeId: "node", runId: "run" });
+      await protocol.submitVoiceTranscript(callId, "Hello");
+      submit.mockRestore();
+      await protocol.publishStream({ kind: "text", conversationId, runId: "run", messageId: "reply", text: "First one! Then another! " } as Parameters<typeof protocol.publishStream>[0]);
+      // Audible before the voice has finished the phrase.
+      await vi.waitFor(() => expect(frames.at(-1)).toEqual([1, 9_605]));
+      finish();
+      await vi.waitFor(() => expect(frames.at(-1)).toEqual([2, 5]));
+      await push({ action: "playback", enabled: true });
+      await push({ action: "playback", enabled: false });
+      await vi.waitFor(() => expect(frames.slice(-2)).toEqual([[1, 9], [2, 5]]));
+      expect(renderMessageSpeech).toHaveBeenCalledTimes(1);
+      await push({ action: "stop" });
+      await ended;
+    } finally { caller.cancelPendingResultRequests(); await service.dispose(); }
+  });
+
   it("tells a remote caller which call step failed while the native cause stays in host logs", async () => {
     const now = new Date(), host = await createPairingIdentity("call-error-host"), client = await createPairingIdentity("call-error-caller");
     const service = hostService({ repository: new InMemoryExecutorStore(), harness: new InstantHarness(), hostDeviceId: host.deviceId });

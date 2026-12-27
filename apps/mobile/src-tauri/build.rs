@@ -12,6 +12,7 @@ fn main() {
             "assistant_mobile_files_write",
             "assistant_mobile_files_open",
             "assistant_mobile_platform",
+            "assistant_mobile_voice_stream",
             "assistant_mobile_e2e_event",
             "assistant_mobile_e2e_runtime_config",
             "assistant_mobile_device_debug_event",

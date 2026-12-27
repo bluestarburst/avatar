@@ -16,6 +16,10 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
 }
 
 impl<R: Runtime> LocalAudio<R> {
+    pub async fn voice_exchange(&self, _: &str, _: serde_json::Value) -> Result<serde_json::Value> {
+        Err(crate::Error::UnsupportedDesktop)
+    }
+
     pub fn call_control(&self, _request: crate::CallControlRequest) -> Result<serde_json::Value> {
         Err(Error::UnsupportedDesktop)
     }

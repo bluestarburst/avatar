@@ -498,8 +498,23 @@ To retire or rename a profile:
 - **iOS calling keys.** xcodegen writes the app's Info.plist from the generated
   `project.yml`, so both iOS prepare scripts apply `patchIosCallInfo`
   (`scripts/ios-generated-project.mjs`): the microphone purpose string and the
-  `voip` background mode CallKit requires for the call provider. The iOS
-  Simulator has no in-call UI host, so CallKit ends outgoing calls there.
+  `voip` and `audio` background modes. The signed start authorizes one
+  `assistant_voice_v1` stream on the enrolled OpenRTC devices connection.
+  Native Rust moves ordered microphone frames and 24 kHz reply audio between
+  the stream and Swift. By default the call is background audio, so the side
+  button only locks the phone; Swift then owns the audio session, and a phone
+  call holds the call until it ends or, if iOS suspends Avatar, disconnects it.
+  Turning off **Keep calls going when I lock my iPhone** makes the next call a
+  CallKit call with the system call screen, where the side button hangs up and
+  CallKit controls activation, hold and mute. The desktop speaks complete phrases from this call's reply
+  text as they arrive, forwarding Pocket's audio while it is generated and
+  preparing one phrase ahead of playback. Microphone frames that wait for
+  Hermes are merged. When the caller talks over a reply, Hermes' floor decision
+  lowers, pauses or clears it on the phone. Hermes keeps
+  the measured 900 ms default pause for call turns unless configured otherwise.
+  Browser calls end on hide. An iPhone call survives screen lock and app
+  switches. A held call expires after ten minutes. The iOS
+  Simulator has no in-call UI host, so calls with the system call screen end there.
   The production archive and device debug build both install the Tao scene
   manifest and main.mm workaround before XcodeGen for iOS 27.
 - **AI providers.** Settings → AI providers opens with one statement of what
@@ -793,10 +808,8 @@ To retire or rename a profile:
   - body turns toward the pointer, the travel direction or an approval card,
     which it also briefly points at
   - hair and clothing spring bones pushed by the overlay window's movement
-  - standing scale changes with attention, speech and activity. Invited wide
-    presentations allow up to 55% growth within the model and viewport limits.
-    A narrow seat can reduce scale to 55% of the wheel setting. Seated scaling
-    pivots near the pelvis and leaves the wheel preference unchanged.
+  - a small lean toward or away from the person with attention and speech. Her
+    size follows from how far off she is and from nothing else (see **Depth**)
 
   Standing VRMs use neutral ankle anchors and a two-bone solve per leg before
   hand and prop placement. The pelvis carries shared sway. Locomotion, airborne
@@ -856,25 +869,32 @@ To retire or rename a profile:
   during presentations because the overlay does not take focus. Its "busy"
   state counts only while a real window fills a display: click-through layers,
   such as the pointer of Hermes' computer-use driver, also set it.
-- **Window events and displays (Windows).** The local overlay menu offers
-  a one-minute watch on the selected eligible foreground window. Native code
-  compares positions and sizes and sends only moved, resized or lost. Focus
-  loss ends the watch. Quiet system state, dragging and explicit cancellation
-  also end it. The monitor command recomputes the next work area and moves
-  only Avatar. It is available when Windows reports multiple monitors.
-- **Window centering (Windows).** Only the local overlay settings command
-  offers a short-lived operation on the foreground window. The native menu
-  captures identity and bounds, asks for confirmation with No selected,
-  then arms one move for at most two seconds. For an animated move the
-  surface waits for the pull beat, with a 1.4 second timeout. Native code
-  checks the title, foreground, geometry, input and identity again immediately
-  before moving and verifies the observed position. Undo requires
-  a new confirmation within five minutes and matching foreground window,
-  geometry and work area. No window handle, coordinates or title pass through
-  the stage. Only verified completion can trigger a local nod, subject to
-  current activity and ownership. Refusal returns false. This operation is
-  absent from the agent settings dispatcher.
-  Existing Hermes computer use, Fabric and remote approvals run independently.
+- **Window events and displays (Windows).** She notices when the window the
+  person is in is moved, resized or closed. Native code compares positions and
+  sizes and sends only moved, resized or lost, never her own moves. She looks
+  up at most every 45 seconds. Quiet system state stops it. Next display, in the
+  Position menu when there are several monitors, moves only Avatar.
+- **Moving windows.** Avatar drags, carries and resizes the person's windows and
+  puts them back. No menu starts it and no single action asks. **Let Avatar move
+  my windows** (Settings → Character, `moveWindows` in `avatar_mode.rs`, on by
+  default) allows it, and Hobbies being on allows it too. The plugin checks this
+  natively (`WindowPermission`) at every start.
+  - **What starts it:** the person asks in chat; a teammate or her free time runs
+    `avatar motion play move-window`, `carry-window`, `resize-window` or
+    `put-window-back`; or her own mood does (`createWindowPlay` in
+    `windowGesture.ts`), about every 5 to 35 minutes while she is free. What she
+    moves for fun she puts back within a minute or so.
+  - **Which window:** native code picks the front one in plain view on her display
+    with room for it. Maximized, full-screen and mostly covered windows stay. For
+    fun she waits until the person has paused for 4 seconds, and leaves the window
+    they are in (on macOS, the app) alone until they have been away 2 minutes.
+  - **How it runs:** Windows uses Win32. macOS uses Accessibility on standard,
+    writable windows with existing access. The renderer gets only panel-relative
+    rectangles and movement state. She takes hold first, then native code
+    moves the window for 1.25 seconds and her overlay with it in the same turn. A
+    click, Escape or a change to the window stops it. The last window can be put
+    back exactly for 30 minutes unless the person has moved it. In Quiet movement
+    a window she was asked to move goes without her.
 - **Resting on an edge.** Lying on the screen's bottom edge plays a lying clip,
   then `lying.ts` lays the body on a floor: the trunk and legs decide its
   height, using how low the model's own mesh reaches as it lies; the chest
@@ -926,41 +946,67 @@ To retire or rename a profile:
   asked for while seated makes it rise, act and return to its seat. Movement waits for the renderer
   to stand, positions the standing feet contact (`standX`/`standY` in the
   geometry), and seats it with the existing `place` rules when it ends.
-  - **Energy:** the renderer sends `autonomy` in the geometry: 1 when idle,
-    less when busy, 0 for approval, error, sleep, speech, drag or reduced
-    motion.
   - **Goals:** a guidance point is sent as `goalX`/`goalY` and makes it float
     over beside it.
   - **Computer use:** `avatar drive` gives the engine an errand, the window and
     control Hermes operates. It dashes beside it, hovers there following the
     window, and returns to its seat afterwards.
   - **Renderer state:** scene events carry `motion` (ready, float, fall,
-    thrown, stand, dash, hover, trip). The renderer plays motion scripts for these unless the tray's
+    thrown, stand, dash, hover, away, there). The renderer plays motion scripts for these unless the tray's
     optional Falling or Celebrating slot holds a humanoid
     FBX (Mixamo, "In Place") or VRM Animation (`.vrma`, for example VRoid's
     official motion pack).
-  - **Depth:** the screen is the front of a deep room. The renderer decides on a
-    trip (`depth.ts`) and sends it as `trip` in the geometry; the engine picks the
-    places and flies it (`placement/locomotion/trip.rs`): up to the glass, far off,
-    round the room, or behind a window. Size is the renderer's camera (`zoom` plus
-    the close lens), so her body, hair and seat keep their own scale. Behind a
-    window nothing is masked: the overlay window itself is placed directly below
-    that window (`Overlay::stack`), and only while she is clear of its edge, so
-    Windows hides her exactly. Only windows with free room above or beside them
-    qualify. The overlay is topmost again for the rest of the trip. Large, she lets
-    clicks through, and any click sends her back.
-  - **When she goes:** `feeling()` combines her character, the mood Personality last
-    set as it wears off, what just happened, and how long nobody has minded her into
-    energy, valence and boredom. They set how often (about eight minutes apart when
-    calm, a little over one when excited), which kind, how far, and how long she
-    lies about in the air (`LINGER`). Calm, she does not cover the screen. An
-    argument, a triumph or "come here" in the conversation can bring her to the
-    glass at most every 75 seconds. The Movement menu and `avatar motion play
-    come-close`, `go-far`, `tour`, `hide` and `scold` ask for one by name.
+  - **Depth:** the screen is a window onto a deep room that the other windows
+    stand in too. She always has a place in it, X, Y and distance, and keeps it
+    until something changes. `nearness` is one over the distance: twice as far is
+    half as near and looks half as tall. The renderer's camera stands that far
+    off (`closeCamera.ts`), so her body, hair and seat keep their own size. There
+    is no separate size setting. The scroll wheel sets her usual distance.
+  - **Places:** `space.ts` decides what she is about and where that belongs, and
+    sends it as `spot` in the geometry. Native movement knows the real windows,
+    finds the exact point (`placement/locomotion/away.rs`) and takes her there on
+    one slow path. It reports `away` on the way and `there` for as long as she
+    stays.
+
+    | What she is about | Where |
+    | --- | --- |
+    | Talking | At her usual distance; she comes back if she was far off |
+    | Company | On an edge, or in empty space a little further off |
+    | Reading, research (`avatar background`) | A corner, further back |
+    | Making something | A corner, side-on |
+    | Lost in thought | Far back, drifting |
+    | Playful | Behind a window, peeking out |
+    | Wants to be noticed, or asked closer | Near the glass |
+    | Asleep | An edge |
+
+    Her own work is only acted out while it really runs. Without a reason to move
+    she stays about 5 to 20 minutes, less when lively or bored. `feeling()` combines
+    her character, the mood Personality last set as it wears off, what just
+    happened, and how long nobody has minded her.
+  - **Choosing a point:** a grid over the work area scores empty space, distance
+    from the pointer, length of the way and spots she liked before. She keeps off
+    the window in use. After three free-floating seconds she requests an open
+    spot. Native placement compares the usual projected height with 80% and
+    60% at different points, keeping at least 88 logical pixels when possible.
+    It waits six seconds for stable crowding or clearance before adjusting.
+    A maximized window changes distance in place. Gestures keep their clock
+    during these adjustments.
+  - **Behind windows:** nothing is masked. The overlay window is placed directly
+    below that window (`Overlay::stack`), and only while she is clear of its edge,
+    so Windows hides her exactly. Only windows with free room above or beside them
+    qualify. An edge further back than the front window seats her a little further
+    off. Near the glass she lets clicks through, and any click sends her back.
+  - **Glances:** now and then she looks at the pointer or the window in use for a
+    few seconds, seldom while busy. Only their positions are used, never what is
+    on the screen.
+  - **By name:** `avatar motion play come-close`, `go-far` and
+    `hide` hold a place until released or moved. With `--seconds`, she returns
+    after the visit or when addressed from far away. An argument, a triumph or "come here" in the conversation can
+    bring her to the glass at most every 75 seconds.
   - **Timing:** the overlay window moves once per displayed frame (`DwmFlush`).
   - **macOS:** the Swift controller does not move the avatar on its own, and
-    it ignores these geometry fields. A trip plays as a motion in place instead:
-    she comes nearer and goes farther, but not behind windows.
+    it ignores these geometry fields. She comes a little nearer or goes a little
+    further off where she is, but has no places and does not go behind windows.
 - **Acting out computer use (Windows).** Hermes owns `computer_use`, its driver
   and its approvals. The `assistant-status` plugin registers Hermes' public
   `pre_tool_call`, `post_tool_call` and `on_session_end` hooks and reports each
@@ -1013,7 +1059,9 @@ To retire or rename a profile:
   `avatar_free_time_finish`. A notebook in the mind file holds at most five open
   things, each with its next step. An interrupted activity stays open there and
   comes back first.
-  The profile has the `web` and `file` toolsets and Avatar's own two. Its
+  The profile has the `web` and `file` toolsets, Avatar's own two and
+  `avatar_motion`, with which she uses her body and the desktop as she likes, up
+  to 8 times a period and without approval. Its
   `pre_tool_call` hook allows only the chosen kind's tools, 12 web calls, and
   plain text or SVG files in `workspace/free-time` of that profile. Every kind
   may read that folder; explore and research may not write to it. Everything

@@ -1,3 +1,5 @@
+import { NativeCallSpeech } from "./nativeCallSpeech.js";
+import { NativeCallStream } from "./nativeCallStream.js";
 import { spokenText } from "@assistant/core/browser";
 import type { PermissionDecision } from "@assistant/adapters/browser";
 import {
@@ -18,7 +20,7 @@ import {
   type ToolResultImageRequest,
   type MarkdownReportRequest,
   type MessageSpeechRequest, type MessageSpeechBinding, speechDigest, validateMessageSpeech,
-  type CallSpeechFrame, callSpeechChunks, encodeCallSpeechPcm, CALL_SPEECH_SAMPLE_RATE, CALL_SPEECH_CHANNELS,
+  type CallSpeechFrame, CallSpeechQueue, callSpeechChunks, encodeCallSpeechPcm, CALL_SPEECH_SAMPLE_RATE, CALL_SPEECH_CHANNELS,
   type MessageSpeechVoiceStatus,
   type VoiceCallRequest, type VoiceCallState,
 } from "@assistant/core/conversation";
@@ -88,7 +90,75 @@ export class ConversationWorkspaceHostProtocol {
   private readonly prepareMessageSpeech?: ConversationWorkspaceHostProtocolOptions["prepareMessageSpeech"];
   private readonly ensureMessageSpeechVoice?: ConversationWorkspaceHostProtocolOptions["ensureMessageSpeechVoice"];
   private readonly controlVoiceCall?: ConversationWorkspaceHostProtocolOptions["controlVoiceCall"];
-  private voiceCall?: { deviceId: string; callId: string; conversationId: string };
+  private voiceCall?: { deviceId: string; callId: string; conversationId: string;
+    epoch: string; model: "pocket" | "omnivoice"; nativeAudio?: boolean; stream?: NativeCallStream; runs: Map<string, NativeCallSpeech>;
+    interrupted: AbortController; speech: Promise<void>; ahead: Promise<void>; playback: Promise<void> };
+
+  async acceptVoiceStream(deviceId: string, link: ConstructorParameters<typeof NativeCallStream>[0]) {
+    const owner = this.voiceCall;
+    if (!owner?.nativeAudio || owner.deviceId !== deviceId || owner.stream || !this.controlVoiceCall)
+      throw new Error("No matching signed call");
+    const identity = {callId: owner.callId, conversationId: owner.conversationId};
+    const stream = new NativeCallStream(link, identity, this.controlVoiceCall, async () => {
+      const device = await this.requireCurrentPairing(deviceId);
+      if (this.voiceCall !== owner || device.pairingEpoch !== owner.epoch) throw new Error("Call retired");
+    });
+    owner.stream = stream;
+    stream.onInterrupted = () => {
+      owner.runs.clear();
+      owner.interrupted.abort();
+      owner.interrupted = new AbortController();
+    };
+    try { await stream.run(); }
+    finally {
+      if (this.voiceCall === owner) {
+        this.voiceCall = undefined;
+        await this.controlVoiceCall({...identity, action: "stop"}).catch(() => {});
+      }
+    }
+  }
+
+  private queueVoiceText(runId: string, conversationId: string, messageId: string, text: string, final: boolean) {
+    const owner = this.voiceCall;
+    const stream = owner?.stream;
+    const turn = owner?.runs.get(runId);
+    if (!owner || !stream || !turn || owner.conversationId !== conversationId) return;
+    for (const phrase of turn.push(messageId, text, final)) {
+      const signal = AbortSignal.any([stream.signal, owner.interrupted.signal]);
+      const clip = new CallSpeechQueue();
+      // Generate one phrase ahead while the phone plays the preceding one.
+      const ready = Promise.all([owner.speech, owner.ahead]);
+      owner.speech = ready.then(() => this.generateCallPhrase(owner, messageId, phrase.text, clip, signal))
+        .catch(error => clip.fail(error instanceof Error ? error : new Error(String(error))));
+      owner.ahead = owner.playback;
+      owner.playback = owner.playback.then(() => stream.play(phrase, clip, signal)).catch(() => stream.close());
+    }
+  }
+
+  /** Pocket's audio is forwarded as it is generated. A voice that cannot stream sends the whole phrase. */
+  private async generateCallPhrase(owner: { callId: string; conversationId: string; model: "pocket" | "omnivoice" },
+    messageId: string, text: string, clip: CallSpeechQueue, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return;
+    const request = { requestId: crypto.randomUUID(), conversationId: owner.conversationId, messageId,
+      textDigest: await speechDigest(new TextEncoder().encode(text)), model: owner.model, speed: 1, callId: owner.callId };
+    if (owner.model === "pocket" && await this.streamCallSpeech?.(request, text, signal, async pcm => clip.append(pcm)) === "streamed") {
+      clip.complete();
+      return;
+    }
+    if (!this.renderMessageSpeech) throw new Error("Speech is unavailable.");
+    await clip.wav(await this.renderMessageSpeech(request, text, signal));
+  }
+
+  async speakCallReply(run: {runId: string; conversationId: string; assistantMessageId: string}) {
+    const owner = this.voiceCall;
+    if (!owner?.stream || owner.conversationId !== run.conversationId || !owner.runs.has(run.runId)) return;
+    try {
+      const reply = await this.service.savedReply(run.conversationId, run.assistantMessageId);
+      if (owner === this.voiceCall && reply?.role === "assistant" && reply.status === "final")
+        this.queueVoiceText(run.runId, run.conversationId, run.assistantMessageId, reply.text, true);
+    } catch { owner.stream.close(); }
+    finally { owner.runs.delete(run.runId); }
+  }
   private readonly voiceCallIds = new Set<string>();
   private speechWarming = false;
   private readonly maintainHost?: ConversationWorkspaceHostProtocolOptions["maintainHost"];
@@ -116,7 +186,7 @@ export class ConversationWorkspaceHostProtocol {
 
   /** Retire input authorization only on the native voice owner's terminal fact. */
   releaseVoiceCall(sessionId?: string): void {
-    if (sessionId && this.voiceCall?.callId === sessionId) this.voiceCall = undefined;
+    if (sessionId && this.voiceCall?.callId === sessionId) { this.voiceCall.stream?.close(); this.voiceCall = undefined; }
   }
 
   /** Native STT retains the caller's authority; never promote phone speech to
@@ -126,7 +196,8 @@ export class ConversationWorkspaceHostProtocol {
     if (!owner || owner.callId !== callId || !text.trim() || text.length > 16_000) throw new Error("The call has ended.");
     await this.requireCurrentPairing(owner.deviceId);
     if (this.voiceCall !== owner || owner.conversationId !== mainThreadId(DEFAULT_AGENT_ID)) throw new Error("The call has ended.");
-    await this.service.submitLocalTurn(owner.conversationId, text.trim());
+    const turn = await this.service.submitLocalTurn(owner.conversationId, text.trim());
+    if (owner.stream && turn) owner.runs.set(turn.runId, new NativeCallSpeech());
   }
 
   constructor(options: ConversationWorkspaceHostProtocolOptions) {
@@ -387,6 +458,8 @@ export class ConversationWorkspaceHostProtocol {
    * been sent or dropped everywhere; the turn itself must not wait for it.
    */
   async publishStream(event: ConversationStreamProjection): Promise<void> {
+    if (event.kind === "text" && event.text)
+      this.queueVoiceText(event.runId, event.conversationId, event.messageId, event.text, false);
     const watching = new Set([
       ...this.subscriptions.get(event.conversationId) ?? [],
       ...this.replicationOptions ? this.peerSubscriptions.get(event.conversationId) ?? [] : [],
@@ -477,7 +550,10 @@ export class ConversationWorkspaceHostProtocol {
         if (this.voiceCall && (this.voiceCall.deviceId !== sender.deviceId || this.voiceCall.callId !== request.callId)) {
           throw new WorkspaceProtocolError("assistant_busy", "Another device owns the call.");
         }
-        this.voiceCall = { deviceId: sender.deviceId, callId: request.callId, conversationId: request.conversationId };
+        if (this.voiceCall) throw new WorkspaceProtocolError("assistant_busy", "The call already started.");
+        this.voiceCall = { deviceId: sender.deviceId, callId: request.callId, conversationId: request.conversationId,
+          epoch: sender.pairingEpoch, model: request.model, nativeAudio: request.nativeAudio, runs: new Map(),
+          interrupted: new AbortController(), speech: Promise.resolve(), ahead: Promise.resolve(), playback: Promise.resolve() };
         this.voiceCallIds.add(request.callId);
         if (this.voiceCallIds.size > 1024) this.voiceCallIds.delete(this.voiceCallIds.values().next().value!);
       }
@@ -489,7 +565,7 @@ export class ConversationWorkspaceHostProtocol {
         const state = await this.controlVoiceCall(request);
         await this.requireCurrentPairing(sender.deviceId);
         if (!state.active) this.abortCallSpeech(request.callId);
-        if (!state.active && this.voiceCall === owner) this.voiceCall = undefined;
+        if (!state.active && this.voiceCall === owner) this.releaseVoiceCall(owner.callId);
         await this.sendPayload(sender, { kind: "voice_call_state", requestId: payload.requestId, callId: request.callId, state });
       } catch (error) {
         if (request.action === "start" && this.voiceCall === owner) this.voiceCall = undefined;

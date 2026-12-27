@@ -36,6 +36,8 @@ export function createMobileVoiceCall(options: {
   }
   return {
     getSnapshot: () => state,
+    nativeAudio: () => Boolean(call?.audio.nativeAudio && !call.ended),
+    refresh: () => call?.audio.refresh?.().catch(() => stop("Could not confirm call state.")),
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     stop,
     async start(conversationId: string, model: "pocket" | "omnivoice") {
@@ -62,7 +64,7 @@ export function createMobileVoiceCall(options: {
       update({ active: true, pending: true, status: "Preparing voice on your host…", muted: false, speaker: true, audioEnabled: true });
       current.work = (async () => {
         try {
-          const result = await options.control({ action: "start", callId: current.callId, conversationId, model });
+          const result = await options.control({ action: "start", callId: current.callId, conversationId, model, ...(current.audio.nativeAudio ? { nativeAudio: true as const } : {}) });
           if (current.ended) return;
           if (!result.active) throw new Error("Hermes could not start the call.");
           await current.audio.start(current.callId, current.microphone.push, value => {
@@ -70,7 +72,7 @@ export function createMobileVoiceCall(options: {
             if (!value.active) { void stop(value.error || undefined); return; }
             const changed = state.muted !== value.muted;
             update({ ...state, muted: value.muted, speaker: value.speaker });
-            if (changed) void options.control({ action: "mute", callId: current.callId, conversationId, enabled: value.muted }).catch(() => { void stop("Mute could not be confirmed."); });
+            if (changed && !current.audio.nativeAudio) void options.control({ action: "mute", callId: current.callId, conversationId, enabled: value.muted }).catch(() => { void stop("Mute could not be confirmed."); });
           });
           if (current.ended) { await current.audio.stop(); return; }
           update({ ...state, ...result, speaker: state.speaker, muted: state.muted, pending: false, startedAt: Date.now() });
@@ -91,13 +93,14 @@ export function createMobileVoiceCall(options: {
     async setSpeaker(enabled: boolean) {
       const current = call;
       if (!current || current.ended || state.pending) return;
-      try { await current.audio.speaker(enabled); if (call === current) update({ ...state, speaker: enabled }); }
+      try { await current.audio.speaker(enabled); if (call === current && !current.audio.nativeAudio) update({ ...state, speaker: enabled }); }
       catch (error) { update({ ...state, error: error instanceof Error ? error.message : "Could not change the audio route." }); }
     },
     /** `text` is the clause that starts; `heard` is how much of an interrupted reply was played. */
     async setPlaying(enabled: boolean, detail: { text?: string; heard?: string } = {}) {
       const current = call;
       if (!current || current.ended) return;
+      if (current.audio.nativeAudio) return;
       // A short clip may end before its start acknowledgement. Never let a
       // late start leave the host suppressing the next microphone turn.
       const send = async () => {
