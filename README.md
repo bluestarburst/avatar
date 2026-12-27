@@ -4,7 +4,7 @@ Avatar runs a Hermes assistant on your desktop. Chat with a local model, connect
 
 ## Try it
 
-Download an [official build](https://github.com/bluestarburst/openrtc-avatar-releases/releases). For local use, continue without signing in, select a [model](docs/local-models.md) and start a conversation. Hosted model providers can receive your prompts. Only enroll devices you trust.
+Download an [official build](https://github.com/bluestarburst/openrtc-assistant-releases/releases). For local use, continue without signing in, select a [model](docs/local-models.md) and start a conversation. Hosted model providers can receive your prompts. Only enroll devices you trust.
 
 ## Local or online
 
