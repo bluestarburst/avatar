@@ -19,11 +19,79 @@ final class CallControlArgs: Decodable {
     let enabled: Bool?
 }
 
+private struct VoiceArgs: Decodable {
+    let callId: UUID
+    let action: String?
+    let pcm: String?
+    let callScreen: Bool?
+}
+
 final class LocalAudioPlugin: Plugin {
-    private lazy var call = AssistantCall(audio: { [weak self] id, pcm in
-        self?.trigger("callAudio", data: ["callId": id, "pcm": pcm.base64EncodedString()])
+    private var queue: [[String: Any]] = []
+    private var waiting: Invoke?
+    private var streamId: UUID?
+
+    // The consumer is Rust, independent of WKWebView event delivery.
+    private func enqueue(_ id: String, _ packet: [String: Any]) {
+        guard let uuid = UUID(uuidString: id), streamId == uuid else { return }
+        if packet["action"] as? String == "stop" { queue.removeAll() }
+        if let pending = waiting {
+            waiting = nil
+            pending.resolve(packet)
+        } else if queue.count < 60 {
+            queue.append(packet)
+        } else {
+            call.fail(uuid, "The connection could not keep up with call audio.")
+        }
+    }
+
+    @objc public func nextCallEvent(_ invoke: Invoke) throws {
+        let args = try invoke.parseArgs(VoiceArgs.self)
+        DispatchQueue.main.async {
+            guard self.streamId == args.callId, self.waiting == nil else { invoke.reject("Stale call"); return }
+            if !self.queue.isEmpty { invoke.resolve(self.queue.removeFirst()) }
+            else if self.call.matches(args.callId) { self.waiting = invoke }
+            else { invoke.reject("Call ended") }
+        }
+    }
+
+    @objc public func callReply(_ invoke: Invoke) throws {
+        let args = try invoke.parseArgs(VoiceArgs.self)
+        guard let action = args.action, let pcm = Data(base64Encoded: args.pcm ?? "") else { invoke.reject("Invalid reply"); return }
+        DispatchQueue.main.async {
+            do { try self.call.reply(action, pcm, for: args.callId); invoke.resolve(["accepted":true]) }
+            catch { invoke.reject(error.localizedDescription) }
+        }
+    }
+
+    @objc public func failVoiceStream(_ invoke: Invoke) throws {
+        let args = try invoke.parseArgs(VoiceArgs.self)
+        DispatchQueue.main.async {
+            self.call.fail(args.callId, "The connection to the voice host ended.")
+            invoke.resolve(["accepted":true])
+        }
+    }
+
+    @objc public func startVoiceStream(_ invoke: Invoke) throws {
+        let args = try invoke.parseArgs(VoiceArgs.self)
+        DispatchQueue.main.async {
+            guard !self.recording && !self.call.active else { invoke.reject("Microphone busy"); return }
+            self.waiting?.reject("Call ended")
+            self.waiting = nil
+            self.queue.removeAll()
+            self.streamId = args.callId
+            self.call.start(args.callId, callScreen: args.callScreen ?? false) { error in
+                if let error { invoke.reject(error.localizedDescription) }
+                else { invoke.resolve(["accepted": true]) }
+            }
+        }
+    }
+    private lazy var call = AssistantCall(event: { [weak self] id, packet in
+        self?.enqueue(id, packet)
     }, state: { [weak self] id, active, muted, speaker, error in
         self?.trigger("callState", data: ["callId": id, "active": active, "muted": muted, "speaker": speaker, "error": error ?? ""])
+    }, level: { [weak self] id, input, output in
+        self?.trigger("callLevel", data: ["callId": id, "input": Double(input), "output": Double(output)])
     })
     private let engine = AVAudioEngine()
     private let pcmLock = NSLock()
@@ -34,13 +102,14 @@ final class LocalAudioPlugin: Plugin {
 
     override func load(webview: WKWebView) {
         super.load(webview: webview)
-        PlaybackAudioSession.restore()
+        if !call.active { PlaybackAudioSession.restore() }
     }
 
     /// Called from the speech tap before Web Audio starts. A live call or
     /// capture owns the session, so it is reported but never reconfigured.
     @objc public func preparePlayback(_ invoke: Invoke) {
-        DispatchQueue.main.async {
+        // A call that just ended may still be giving its session back.
+        call.whenAudioSettles {
             guard !self.recording && !self.call.active else {
                 invoke.resolve(PlaybackAudioSession.describe().merging(["configured": false]) { $1 })
                 return
@@ -62,9 +131,10 @@ final class LocalAudioPlugin: Plugin {
                 if let error { invoke.reject(error.localizedDescription) }
                 else { invoke.resolve(["accepted": true]) }
             }
-            if args.action == "start" {
-                guard !self.recording else { invoke.reject("Stop push-to-talk before calling."); return }
-                self.call.start(args.callId, completion: done)
+            if args.action == "refresh" {
+                if self.call.matches(args.callId) { self.call.refreshRoute() }
+                else { self.trigger("callState", data: ["callId":args.callId.uuidString.lowercased(), "active":false, "muted":false, "speaker":false, "error":""]) }
+                done(nil)
             } else { self.call.control(args.callId, action: args.action, enabled: args.enabled, completion: done) }
         }
     }
@@ -80,7 +150,7 @@ final class LocalAudioPlugin: Plugin {
                 invoke.reject("Microphone permission was denied.")
                 return
             }
-            DispatchQueue.main.async {
+            self.call.whenAudioSettles {
                 do {
                     guard !self.recording && !self.call.active else {
                         invoke.reject("Microphone capture is already active.")

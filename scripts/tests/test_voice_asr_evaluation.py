@@ -427,7 +427,7 @@ class EngineGuardTests(unittest.TestCase):
             lambda: ev.NemotronStreaming(self.missing),
             lambda: ev.QwenTransformersOffline(self.missing),
             lambda: ev.QwenVllmStreaming(self.missing),
-            lambda: ev.ParakeetUltraInt8(self.missing),
+            lambda: ev.ParakeetInt8(self.missing),
             lambda: ev.build_engine("nemotron-3.5-asr-streaming", _args(nemotron_dir=None)),
             lambda: ev.build_engine("qwen3-asr-transformers", _args(qwen_dir=None)),
         ]
@@ -438,10 +438,10 @@ class EngineGuardTests(unittest.TestCase):
 
     def test_parakeet_requires_the_stt_adapter_file(self):
         with self.assertRaises(FileNotFoundError):
-            ev.ParakeetUltraInt8(self.dir.name)
+            ev.ParakeetInt8(self.dir.name)
 
     def test_parakeet_load_checks_models_root_before_importing(self):
-        engine = ev.ParakeetUltraInt8(ev.REPO_STT_DIR)
+        engine = ev.ParakeetInt8(ev.REPO_STT_DIR)
         with mock.patch.dict(os.environ, clear=False):
             os.environ.pop("ASSISTANT_SPEECH_MODELS_ROOT", None)
             with self.assertRaises(RuntimeError):
@@ -456,7 +456,7 @@ class EngineGuardTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 ev.main(["run", "--manifest", "m.json", "--engine", "whisper", "--out", "o.json"])
             with self.assertRaises(SystemExit):
-                ev.main(["run", "--manifest", "m.json", "--engine", "parakeet-ultra-int8",
+                ev.main(["run", "--manifest", "m.json", "--engine", "parakeet-int8",
                          "--baseline", "qwen3-asr-transformers", "--out", "o.json"])
 
 

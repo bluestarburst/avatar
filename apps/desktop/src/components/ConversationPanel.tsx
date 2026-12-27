@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { BeautifulMessage, type MessageFailure } from "@assistant/beautiful-ui/site/BeautifulMessage";
 import { AgentDirectory } from "@assistant/beautiful-ui/site/AgentMessageMarker";
@@ -13,13 +13,15 @@ import {
   type ReplicatedMessageLike,
   type TranscriptItem,
 } from "@assistant/beautiful-ui/site/DivergenceTranscript";
+import { VoiceCallMarker } from "@assistant/beautiful-ui/site/VoiceCallMarker";
+import { voiceCallItems, voiceCallOf, withVoiceCalls } from "@assistant/beautiful-ui/site/voiceCalls";
 import { FloatingAgentScreen } from "@assistant/beautiful-ui/site/FloatingAgentScreen";
 import LoadingState from "@assistant/beautiful-ui/primitives/LoadingState";
 import type { ConversationPart } from "@assistant/ui";
 import { LiveSelectionActions } from "@assistant/beautiful-ui/primitives/SelectionActions";
 import { selectionActionDraft, useTranscriptSelection } from "@assistant/beautiful-ui/site/useTranscriptSelection";
 import { TranscriptSkeleton, useTranscriptHistory, type TranscriptHistoryLoader } from "./TranscriptHistory.js";
-import { useAgentDirectory, WorkerLinks } from "./WorkerLinks.js";
+import { useAgentDirectory, WorkerLinks, WorkerNavigation } from "./WorkerLinks.js";
 import { everyMessage, markedDeliveries, messageEntries, placeWorkers, transcriptEntries, type PlacedWorker, type WorkerLink } from "./workerThreads.js";
 import { loadNativeReport } from "../tauriBridge.js";
 import type { DesktopUiState } from "../uiState.js";
@@ -58,7 +60,7 @@ async function loadReportMarkdown(report: import("@assistant/core/conversation")
   return new TextDecoder("utf-8", { fatal: true }).decode(await loadNativeReport(report));
 }
 
-export function ConversationPanel({ topInset = 20, messages: latestMessages, streaming, loading = false, historyHasMore = false, onLoadHistoryPage, conversational = true, showThinking, showSpeechAction = true, showDiagnostics = false, screenFrame, loadToolResultImage, onOpenReport, speakingMessageId, onSpeak, onStopSpeaking, onRetry, onDeleteMessages, onRecommendationDraft, transcript, onAskAgain, workers }: {
+export function ConversationPanel({ topInset = 20, messages: latestMessages, streaming, loading = false, historyHasMore = false, onLoadHistoryPage, conversational = true, showThinking, showSpeechAction = true, showDiagnostics = false, screenFrame, loadToolResultImage, onOpenReport, speakingMessageId, onSpeak, onStopSpeaking, onRetry, onDeleteMessages, onRecommendationDraft, transcript, onAskAgain, workers, callId }: {
   topInset?: number;
   messages: readonly ConversationPanelMessage[];
   streaming: boolean;
@@ -84,12 +86,18 @@ export function ConversationPanel({ topInset = 20, messages: latestMessages, str
   onAskAgain?(message: ReplicatedMessageLike): void;
   /** Workers started from this thread, linked between its messages. */
   workers?: readonly WorkerLink[];
+  /** Show only what was said in this voice call. Without it each call is one marker. */
+  callId?: string;
 }) {
+  const navigation = useContext(WorkerNavigation);
   const divergenceSelection = useDivergenceSelection(transcript?.viewingDeviceId);
   const { regenerated, regenerateFor } = useRegenerate(latestMessages.at(-1)?.id, onRetry);
   // Worker reports (kept for placement and status), title bookkeeping and empty failed replies are not rows.
-  const shownItems = useMemo(() => transcript && withFailuresOnPrompts(withoutBookkeepingRows(transcript.items), regenerated),
-    [transcript?.items, regenerated]);
+  const shownItems = useMemo(() => {
+    if (!transcript) return undefined;
+    const rows = withoutBookkeepingRows(transcript.items);
+    return withFailuresOnPrompts(callId ? voiceCallItems(rows, callId) : withVoiceCalls(rows), regenerated);
+  }, [transcript?.items, regenerated, callId]);
   const transcriptWindow = useTranscriptWindow(shownItems);
   const history = useTranscriptHistory(latestMessages, historyHasMore, onLoadHistoryPage);
   const messages = history.messages;
@@ -197,12 +205,15 @@ export function ConversationPanel({ topInset = 20, messages: latestMessages, str
   }, [workers, transcript?.items, history.messages]);
   const agentDirectory = useAgentDirectory(workers);
   // Rows older than everything belong above the first message, not above a later page of it.
-  const leadingWorkers = (transcript ? transcriptWindow.hasOlder : historyHasMore) || !workerPlacement.leading.length
+  const leadingWorkers = callId || (transcript ? transcriptWindow.hasOlder : historyHasMore) || !workerPlacement.leading.length
     ? undefined : workerPlacement.leading;
 
   // A hidden row in paged history keeps a sliver of a row, so the pager's indexes stay true.
-  const renderBubble = (message: ConversationPanelMessage) => isBookkeepingRow(message) ? <div aria-hidden="true" className="h-px" /> : (
-    <BeautifulMessage
+  const renderBubble = (message: ConversationPanelMessage) => {
+    const call = voiceCallOf(message.id);
+    if (call?.end && !callId) return <VoiceCallMarker callId={call.callId} text={message.text}
+      onOpen={navigation ? () => navigation.openCall(call.callId, message.text) : undefined} />;
+    return isBookkeepingRow(message) || call?.end || call?.callId !== callId ? <div aria-hidden="true" className="h-px" /> : <BeautifulMessage
       conversational={conversational}
       showThinking={showThinking}
       showSpeechAction={showSpeechAction}
@@ -219,11 +230,17 @@ export function ConversationPanel({ topInset = 20, messages: latestMessages, str
       loadToolResultImage={loadToolResultImage}
       loadReport={loadReportMarkdown}
       onOpenReport={onOpenReport}
-    />
-  );
+    />;
+  };
+  /** A call's marker also carries the links of every message it stands for. */
+  const linkedAt = (placed: ReadonlyMap<string, PlacedWorker[]>, key: string) => {
+    const call = callId ? undefined : voiceCallOf(key.replace(/^msg:/, ""));
+    return call?.end ? [...placed].flatMap(([from, linked]) => voiceCallOf(from.replace(/^msg:/, ""))?.callId === call.callId ? linked : [])
+      : placed.get(key) ?? [];
+  };
   const renderMessage = (message: ConversationPanelMessage) => {
     // A failed reply shown on its prompt leaves its workers there too.
-    const linked = [message.id, message.failure?.messageId ?? ""].flatMap((id) => workerPlacement.afterMessage.get(id) ?? []);
+    const linked = [message.id, message.failure?.messageId ?? ""].flatMap((id) => linkedAt(workerPlacement.afterMessage, id));
     return linked.length ? <>{renderBubble(message)}<WorkerLinks workers={linked} /></> : renderBubble(message);
   };
 
@@ -234,16 +251,17 @@ export function ConversationPanel({ topInset = 20, messages: latestMessages, str
     onAskAgain={onAskAgain}
   />;
 
+  const awaitingReply = !history.historical && streaming && lastMessage?.role === "user" && voiceCallOf(lastMessage.id)?.callId === callId;
   const components = useMemo(() => ({
     Header: ({ context }: { context?: readonly PlacedWorker[] }) => <>
       <div aria-hidden="true" style={{ height: topInset }} />
       <WorkerLinks workers={context} />
     </>,
     Footer: () => <>
-      {!history.historical && streaming && lastMessage?.role === "user" ? <div className="mx-auto w-full max-w-[720px] px-4 py-2"><LoadingState label="Working" /></div> : null}
+      {awaitingReply ? <div className="mx-auto w-full max-w-[720px] px-4 py-2"><LoadingState label="Working" /></div> : null}
       <div aria-hidden="true" style={{ height: conversational ? "calc(var(--assistant-composer-height, 0px) + 2rem)" : 16 }} />
     </>,
-  }), [topInset, conversational, history.historical, streaming, lastMessage?.role]);
+  }), [topInset, conversational, awaitingReply]);
   return <AgentDirectory.Provider value={agentDirectory}><div ref={virtualRootRef} className="relative flex min-h-0 flex-1 flex-col" data-transcript-mode="virtualized" data-transcript-total={shownItems?.length ?? messages.length}>
     {history.error ? <p role="alert" className="absolute inset-x-4 top-2 z-10 rounded-xl bg-background/95 px-4 py-2 text-sm text-destructive-foreground shadow-sm">{history.error}</p> : null}
     {loading ? <TranscriptSkeleton /> : <Virtuoso
@@ -270,7 +288,7 @@ export function ConversationPanel({ topInset = 20, messages: latestMessages, str
         const content = "kind" in item ? renderTranscriptItem(item) : renderMessage(item);
         const failed = "kind" in item && item.kind === "message" ? item.message.failure : undefined;
         const after = ["kind" in item ? item.key : item.id, failed ? `msg:${failed.messageId}` : ""]
-          .flatMap((key) => workerPlacement.afterEntry.get(key) ?? []);
+          .flatMap((key) => linkedAt(workerPlacement.afterEntry, key));
         return after.length ? <>{content}<WorkerLinks workers={after} /></> : content;
       }}
       components={components}

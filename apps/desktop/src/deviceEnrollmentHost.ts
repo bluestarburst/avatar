@@ -1,5 +1,6 @@
 import {
   ASSISTANT_CONVERSATION_WORKSPACE_PROTOCOL_VERSION,
+  DEVICE_ACCESS_REVOKED,
   authorizedDeviceRecordFromEnrollment,
   createDeviceEnrollmentResult,
   createDeviceSigningIdentity,
@@ -30,8 +31,6 @@ export async function loadOrCreateHostDeviceIdentity(
   }
   return created;
 }
-
-const DEVICE_ACCESS_REVOKED = "Device access was revoked. On the host, open Devices and choose Allow access again.";
 
 /** The pairing rows. The native store keeps a device the account revoked as revoked, whatever is stored for it. */
 export interface PairedDeviceRepository {

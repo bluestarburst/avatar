@@ -5,6 +5,7 @@ import {
 } from "@assistant/core/conversation";
 import type { ConversationHostServiceOptions } from "../conversationHostService.js";
 import { readProfileModelConfig } from "../settings/applyModelRoute.js";
+import { voiceCallMessageId } from "@assistant/beautiful-ui/site/voiceCalls";
 
 /** The subset of the OpenRTC mesh snapshot the replication triggers read. */
 export interface SettledRouteSnapshot {
@@ -259,9 +260,10 @@ export async function createDesktopHistoryReplication(
     },
     agentShowsThinking: async profileId => (await store.profileTemplates()).some(row =>
       row.kind === "profile_template_put" && row.template.templateId === profileId && row.template.showThinking === true),
-    submitLocalTurn: async (conversationId, body) => {
-      const nodeId = globalThis.crypto.randomUUID();
-      const runId = globalThis.crypto.randomUUID();
+    submitLocalTurn: async (conversationId, body, callId) => {
+      const newId = () => callId ? voiceCallMessageId(callId) : globalThis.crypto.randomUUID();
+      const nodeId = newId();
+      const runId = newId();
       const { hostDeviceId, template } = await selectExecutor(conversationId);
       // Preserve the intended offline executor when no permitted computer is reachable.
       const executorDeviceId = hostDeviceId ?? template?.spawnDeviceIds[0];

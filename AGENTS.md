@@ -34,7 +34,9 @@ loop. Canonical gates live in `apps/desktop/src-tauri/build.rs`,
 
 ### Checklist (do in order)
 
-1. **Backup** the installed app/exe before replacing it.
+1. **Check it is idle, then back up** the installed app/exe. `avatar activity`
+   must show an empty `blocking` and `voiceActive: false` immediately before
+   the app is stopped; `avatar ui state` does not report calls.
 2. **Build release with frontend.** From the Assistant root: ensure `.env`,
    `pnpm --filter @assistant/desktop run build:workspace-deps`,
    `pnpm --filter @assistant/desktop run build:app`, then

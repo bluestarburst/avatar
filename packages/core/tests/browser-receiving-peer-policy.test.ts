@@ -262,7 +262,6 @@ it("maps native recv/send streams for verified host speech delivery and acknowle
 
 it("replies on a device's newest connection when an older one was never closed", async () => {
   const f = await fixture({ approvedConversationPeerDeviceId: "qa-sender" });
-  f.peersWait.mockResolvedValue({ settledReady: true });
   // A reloaded browser tab leaves its old connection open beside the new one.
   f.openConnection("peer-approved-old");
   f.openConnection("peer-approved-new");
@@ -278,7 +277,6 @@ it("replies on a device's newest connection when an older one was never closed",
 
 it("matches inference replies to the addressed enrolled device and request", async () => {
   const f = await fixture();
-  f.peersWait.mockResolvedValue({ settledReady: true });
   f.openConnection("peer-approved");
   await vi.waitFor(() => expect(f.onTrace).toHaveBeenCalledWith(expect.objectContaining({ kind: "native-public-connection-resolved" })));
   const request = { version: 1, type: "inference.request", requestId: "call", method: "GET", path: "/inference/v1/models" } as const;
@@ -296,12 +294,21 @@ it("matches inference replies to the addressed enrolled device and request", asy
   await stopped;
 });
 
-it("expires discovery during peer resolution without sending a late request", async () => {
+it("sends the first messages on a new route without waiting for OpenRTC's quiet window", async () => {
   const f = await fixture();
+  // OpenRTC answers this only three seconds after the route last changed.
+  f.peersWait.mockReturnValue(new Promise(() => undefined));
   f.openConnection("peer-approved");
   await vi.waitFor(() => expect(f.onTrace).toHaveBeenCalledWith(expect.objectContaining({ kind: "native-public-connection-resolved" })));
-  let settle!: (value: unknown) => void;
-  f.peersWait.mockReturnValue(new Promise(resolve => { settle = resolve; }));
+  const request = { senderDeviceId: "receiver", targetDeviceId: "qa-sender", request: { payload: "fixture", signature: "fixture" } };
+  void f.plane.sendConversationDeviceEnrollmentRequest(request).catch(() => undefined);
+  await vi.waitFor(() => expect(f.send).toHaveBeenCalledExactlyOnceWith("peer-approved",
+    { type: "device_enrollment_request", payload: request }));
+  await f.plane.stop();
+});
+
+it("expires discovery during peer resolution without sending a late request", async () => {
+  const f = await fixture();
   vi.useFakeTimers();
   try {
     const result = expect(f.plane.requestInference("qa-sender", {
@@ -309,8 +316,9 @@ it("expires discovery during peer resolution without sending a late request", as
     })).rejects.toThrow("waiting for the enrolled device");
     await vi.advanceTimersByTimeAsync(15_000);
     await result;
-    settle({ settledReady: true });
+    f.openConnection("peer-approved");
     await vi.advanceTimersByTimeAsync(1);
+    expect(f.onTrace).toHaveBeenCalledWith(expect.objectContaining({ kind: "native-public-connection-resolved" }));
     expect(f.send).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();
@@ -321,7 +329,6 @@ it("expires discovery during peer resolution without sending a late request", as
 it("distinguishes an unanswered catalog request from an unavailable peer", async () => {
   const f = await fixture();
   f.openConnection("peer-approved");
-  f.peersWait.mockResolvedValue({ settledReady: true });
   await vi.waitFor(() => expect(f.onTrace).toHaveBeenCalledWith(expect.objectContaining({ kind: "native-public-connection-resolved" })));
   vi.useFakeTimers();
   try {

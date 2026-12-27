@@ -30,6 +30,12 @@ export const signedDeviceEnrollmentRequestSchema = z.object({
   signature: z.string().min(1).max(1_024),
 }).strict();
 
+/**
+ * The refusal of a device whose access the user revoked. Any other refusal means
+ * the host could not decide, for example because it is still starting.
+ */
+export const DEVICE_ACCESS_REVOKED = "Device access was revoked. On the host, open Devices and choose Allow access again.";
+
 export const deviceEnrollmentResultPayloadSchema = z.object({
   protocolVersion: z.literal(ASSISTANT_DEVICE_ENROLLMENT_PROTOCOL_VERSION),
   requestId: id,

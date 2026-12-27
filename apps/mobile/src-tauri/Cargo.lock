@@ -34,6 +34,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "aead"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1973cfbc1a2daf9cf550e74e1f088c28e7f7d8c1e1418fb6c9dc5184b7e84c99"
+dependencies = [
+ "crypto-common 0.2.2",
+ "inout 0.2.6",
+]
+
+[[package]]
 name = "aes"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -62,12 +72,26 @@ version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "831010a0f742e1209b3bcea8fab6a8e149051ba6099432c8cb2cc117dec3ead1"
 dependencies = [
- "aead",
+ "aead 0.5.2",
  "aes 0.8.4",
  "cipher 0.4.4",
- "ctr",
- "ghash",
+ "ctr 0.9.2",
+ "ghash 0.5.1",
  "subtle",
+]
+
+[[package]]
+name = "aes-gcm"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f2b8006a0c83f52b62ba44a97b58bf76fe2f70a329e588f67f89691d93d498f"
+dependencies = [
+ "aead 0.6.1",
+ "aes 0.9.4",
+ "cipher 0.5.3",
+ "ctr 0.10.1",
+ "ctutils",
+ "ghash 0.6.0",
 ]
 
 [[package]]
@@ -274,6 +298,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "assistant-file-receiver"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "assistant-harness-fleet-store"
 version = "0.1.0"
 dependencies = [
@@ -305,12 +337,15 @@ version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
  "assistant-conversation-store",
+ "assistant-file-receiver",
  "assistant-harness-fleet-store",
  "assistant-local-speech",
  "assistant-native-transport-trust",
  "assistant-result-media-store",
+ "base64 0.22.1",
  "keyring",
  "keyring-core",
+ "openrtc",
  "openrtc-tauri-plugin",
  "serde",
  "serde_json",
@@ -322,6 +357,7 @@ dependencies = [
  "tauri-plugin-local-llm",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
+ "tokio",
  "uuid",
 ]
 
@@ -527,18 +563,6 @@ name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
-
-[[package]]
-name = "attohttpc"
-version = "0.30.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16e2cdb6d5ed835199484bb92bb8b3edd526effe995c61732580439c1a67e2e9"
-dependencies = [
- "base64 0.22.1",
- "http",
- "log",
- "url",
-]
 
 [[package]]
 name = "autocfg"
@@ -943,9 +967,9 @@ version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ae3c82e4355234767756212c570e29833699ab63e6ffd161887314cc5b43847"
 dependencies = [
- "aead",
+ "aead 0.5.2",
  "cipher 0.4.4",
- "ctr",
+ "ctr 0.9.2",
  "subtle",
 ]
 
@@ -1016,7 +1040,7 @@ version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10cd79432192d1c0f4e1a0fef9527696cc039165d729fb41b3f4f4f354c2dc35"
 dependencies = [
- "aead",
+ "aead 0.5.2",
  "chacha20 0.9.1",
  "cipher 0.4.4",
  "poly1305",
@@ -1054,6 +1078,7 @@ version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "45b4c992923b8e9b6bbf40cbc26a6e531c07c128d8baf2ec9ff67fddbfaf88b5"
 dependencies = [
+ "block-buffer 0.12.1",
  "crypto-common 0.2.2",
  "inout 0.2.6",
 ]
@@ -1447,10 +1472,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "ctutils"
-version = "0.4.6"
+name = "ctr"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe3e9d21d39e6f39ff46e03d5b621424f88ee23d8a1672c6bfc9ccc7f2da4f6a"
+checksum = "baaca1c4b237092596f64d571e9db6ce4109c4ef9742e27590f1709594461f21"
+dependencies = [
+ "cipher 0.5.3",
+]
+
+[[package]]
+name = "ctutils"
+version = "0.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46e5308b8efe0682b61acf9a49226e64aadfad52dfe9d6e21566550b0bc3ae13"
 dependencies = [
  "cmov",
  "subtle",
@@ -2522,7 +2556,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0d8a4362ccb29cb0b265253fb0a2728f592895ee6854fd9bc13f2ffda266ff1"
 dependencies = [
  "opaque-debug",
- "polyval",
+ "polyval 0.6.2",
+]
+
+[[package]]
+name = "ghash"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2eecf2d5dc9b66b732b97707a0210906b1d30523eb773193ab777c0c84b3e8d5"
+dependencies = [
+ "polyval 0.7.3",
 ]
 
 [[package]]
@@ -2927,6 +2970,7 @@ version = "0.4.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "818356c5132c1fede50f837ca96afbe78ff42413047f4abb886217845e1b6c8c"
 dependencies = [
+ "ctutils",
  "subtle",
  "typenum",
  "zeroize",
@@ -2973,7 +3017,7 @@ dependencies = [
 [[package]]
 name = "hyper-rustls"
 version = "0.27.9"
-source = "git+https://github.com/bluestarburst/iroh.git?rev=241c9521a28fb04da632ba02f2ff177d02b5cb96#241c9521a28fb04da632ba02f2ff177d02b5cb96"
+source = "git+https://github.com/bluestarburst/iroh.git?rev=1bcb905a38ad99840df7185b6f96c35329675291#1bcb905a38ad99840df7185b6f96c35329675291"
 dependencies = [
  "http",
  "hyper",
@@ -2986,21 +3030,23 @@ dependencies = [
 
 [[package]]
 name = "hyper-util"
-version = "0.1.20"
-source = "git+https://github.com/bluestarburst/iroh.git?rev=241c9521a28fb04da632ba02f2ff177d02b5cb96#241c9521a28fb04da632ba02f2ff177d02b5cb96"
+version = "0.1.22"
+source = "git+https://github.com/bluestarburst/iroh.git?rev=1bcb905a38ad99840df7185b6f96c35329675291#1bcb905a38ad99840df7185b6f96c35329675291"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "futures-channel",
  "futures-util",
  "http",
  "http-body",
+ "httparse",
  "hyper",
  "ipnet",
  "libc",
  "percent-encoding",
  "pin-project-lite",
  "socket2 0.6.4",
+ "sync_wrapper",
  "tokio",
  "tower-service",
  "tracing",
@@ -3157,11 +3203,10 @@ dependencies = [
 
 [[package]]
 name = "igd-next"
-version = "0.17.1"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de7238d487a9aff61f81b5ab41c0a841532a115a398b5fa92a2fadd0885e2581"
+checksum = "c71312255fdc5364bff7eec0adf68146bc4e72aba85075261af40d234c11be99"
 dependencies = [
- "attohttpc",
  "bytes",
  "futures",
  "http",
@@ -3170,8 +3215,10 @@ dependencies = [
  "hyper-util",
  "log",
  "rand 0.10.2",
+ "thiserror 2.0.18",
  "tokio",
  "url",
+ "xml-rs",
  "xmltree",
 ]
 
@@ -3290,8 +3337,8 @@ checksum = "d98f6fed1fde3f8c21bc40a1abb88dd75e67924f9cffc3ef95607bad8017f8e2"
 
 [[package]]
 name = "iroh"
-version = "1.4.1"
-source = "git+https://github.com/bluestarburst/iroh.git?rev=241c9521a28fb04da632ba02f2ff177d02b5cb96#241c9521a28fb04da632ba02f2ff177d02b5cb96"
+version = "1.7.0"
+source = "git+https://github.com/bluestarburst/iroh.git?rev=1bcb905a38ad99840df7185b6f96c35329675291#1bcb905a38ad99840df7185b6f96c35329675291"
 dependencies = [
  "backon",
  "blake3",
@@ -3312,7 +3359,7 @@ dependencies = [
  "n0-error",
  "n0-future",
  "n0-watcher",
- "netwatch 0.19.3 (git+https://github.com/n0-computer/net-tools.git?rev=87ad510e0749a5c21ce736478d1369449200da44)",
+ "netwatch",
  "noq",
  "noq-proto",
  "noq-udp",
@@ -3321,7 +3368,7 @@ dependencies = [
  "portable-atomic",
  "portmapper",
  "rand 0.10.2",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "rustc-hash",
  "rustls",
  "rustls-pki-types",
@@ -3339,8 +3386,8 @@ dependencies = [
 
 [[package]]
 name = "iroh-base"
-version = "1.4.1"
-source = "git+https://github.com/bluestarburst/iroh.git?rev=241c9521a28fb04da632ba02f2ff177d02b5cb96#241c9521a28fb04da632ba02f2ff177d02b5cb96"
+version = "1.7.0"
+source = "git+https://github.com/bluestarburst/iroh.git?rev=1bcb905a38ad99840df7185b6f96c35329675291#1bcb905a38ad99840df7185b6f96c35329675291"
 dependencies = [
  "curve25519-dalek 5.1.0",
  "data-encoding",
@@ -3351,14 +3398,15 @@ dependencies = [
  "n0-error",
  "rand 0.10.2",
  "serde",
+ "tracing",
  "url",
  "zeroize",
 ]
 
 [[package]]
 name = "iroh-dns"
-version = "1.4.1"
-source = "git+https://github.com/bluestarburst/iroh.git?rev=241c9521a28fb04da632ba02f2ff177d02b5cb96#241c9521a28fb04da632ba02f2ff177d02b5cb96"
+version = "1.7.0"
+source = "git+https://github.com/bluestarburst/iroh.git?rev=1bcb905a38ad99840df7185b6f96c35329675291#1bcb905a38ad99840df7185b6f96c35329675291"
 dependencies = [
  "arc-swap",
  "cfg_aliases",
@@ -3426,8 +3474,8 @@ dependencies = [
 
 [[package]]
 name = "iroh-relay"
-version = "1.4.1"
-source = "git+https://github.com/bluestarburst/iroh.git?rev=241c9521a28fb04da632ba02f2ff177d02b5cb96#241c9521a28fb04da632ba02f2ff177d02b5cb96"
+version = "1.7.0"
+source = "git+https://github.com/bluestarburst/iroh.git?rev=1bcb905a38ad99840df7185b6f96c35329675291#1bcb905a38ad99840df7185b6f96c35329675291"
 dependencies = [
  "blake3",
  "bytes",
@@ -3442,7 +3490,7 @@ dependencies = [
  "iroh-base",
  "iroh-dns",
  "iroh-metrics",
- "lru",
+ "lru 0.19.2",
  "n0-error",
  "n0-future",
  "noq",
@@ -3452,7 +3500,7 @@ dependencies = [
  "pin-project",
  "postcard",
  "rand 0.10.2",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "rustls",
  "rustls-pki-types",
  "serde",
@@ -3654,6 +3702,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "keccak"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d8f198d1db720e4940b5a493201d199d9f24f568f8f746bd13706243a2f71598"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.0",
+]
+
+[[package]]
+name = "kem"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01737161ba802849cfd486b5bd209d38ba4943494c249a8126005170c7621edd"
+dependencies = [
+ "crypto-common 0.2.2",
+ "rand_core 0.10.1",
+]
+
+[[package]]
 name = "keyboard-types"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3817,6 +3885,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lru"
+version = "0.19.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d4e2a1b977b42ee8b53a2a4adbd1183431c493f1d1960b7ccd893e2f0b9407ba"
+dependencies = [
+ "hashbrown 0.17.1",
+]
+
+[[package]]
 name = "lru-slab"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3945,6 +4022,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "ml-kem"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db23cb70644d33429056b818d723b97a1c4f830086d8240a6650c6e87331f7f1"
+dependencies = [
+ "hybrid-array",
+ "kem",
+ "module-lattice",
+ "rand_core 0.10.1",
+ "sha3",
+ "shake",
+ "zeroize",
+]
+
+[[package]]
+name = "module-lattice"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c396ab437b035a3a853cb605424c527a62400ce0388cdd6391c2167b3e1e54b4"
+dependencies = [
+ "ctutils",
+ "hybrid-array",
+ "num-traits",
+ "zeroize",
+]
+
+[[package]]
 name = "muda"
 version = "0.19.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3987,18 +4091,18 @@ dependencies = [
 
 [[package]]
 name = "n0-dns-resolver"
-version = "0.1.0"
-source = "git+https://github.com/bluestarburst/iroh.git?rev=241c9521a28fb04da632ba02f2ff177d02b5cb96#241c9521a28fb04da632ba02f2ff177d02b5cb96"
+version = "0.1.2"
+source = "git+https://github.com/bluestarburst/iroh.git?rev=1bcb905a38ad99840df7185b6f96c35329675291#1bcb905a38ad99840df7185b6f96c35329675291"
 dependencies = [
  "derive_more",
  "ipconfig",
  "jni 0.22.4",
- "lru",
+ "lru 0.18.5",
  "n0-error",
  "n0-future",
  "ndk-context",
  "rand 0.10.2",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "rustc-hash",
  "rustls",
  "simple-dns",
@@ -4053,13 +4157,14 @@ dependencies = [
 
 [[package]]
 name = "n0-watcher"
-version = "1.0.0"
+version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbc618745ad0b7414b149d0517ad8b5573b2fb4d4e2717add3d2446ce1fdd826"
+checksum = "64bf1ecb076a87e0e3f5edcf726e7d29e788c273bb0161ba30666b53f085906c"
 dependencies = [
  "derive_more",
  "n0-error",
  "n0-future",
+ "slotmap",
 ]
 
 [[package]]
@@ -4118,36 +4223,9 @@ dependencies = [
 
 [[package]]
 name = "netdev"
-version = "0.45.0"
+version = "0.48.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "569dfbdd2efd771b24ec9bb57f956e04d4fbfc72f62b2f11961723f9b3f4b020"
-dependencies = [
- "block2",
- "dispatch2",
- "dlopen2",
- "ipnet",
- "jni 0.21.1",
- "libc",
- "mac-addr",
- "ndk-context",
- "netlink-packet-core 0.8.1",
- "netlink-packet-route 0.31.0",
- "netlink-sys 0.8.8",
- "objc2",
- "objc2-core-foundation",
- "objc2-core-wlan",
- "objc2-foundation",
- "objc2-system-configuration",
- "once_cell",
- "plist",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "netdev"
-version = "0.46.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3c52c2584961c68f5a6e3356797344061f818c93b8acc9cd6d7e284795e563e"
+checksum = "f5d2d03a8549713c9017d647eeb25c7e472c3fdb5ee35da3c2060c1b604b8ae8"
 dependencies = [
  "block2",
  "dispatch2",
@@ -4196,18 +4274,6 @@ dependencies = [
 
 [[package]]
 name = "netlink-packet-route"
-version = "0.31.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2288fcb784eb3defd5fb16f4c4160d5f477de192eac730f43e1d11c24d9a007"
-dependencies = [
- "bitflags 2.13.0",
- "libc",
- "log",
- "netlink-packet-core 0.8.1",
-]
-
-[[package]]
-name = "netlink-packet-route"
 version = "0.33.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59d48ffc8b73a506e1ff0878528c72668f2bfbc3d875b6be890a96be5d0d5576"
@@ -4217,20 +4283,6 @@ dependencies = [
  "log",
  "netlink-packet-core 0.9.0",
  "zerocopy",
-]
-
-[[package]]
-name = "netlink-proto"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b65d130ee111430e47eed7896ea43ca693c387f097dd97376bffafbf25812128"
-dependencies = [
- "bytes",
- "futures",
- "log",
- "netlink-packet-core 0.8.1",
- "netlink-sys 0.8.8",
- "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -4255,10 +4307,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd6c30ed10fa69cc491d491b85cc971f6bdeb8e7367b7cde2ee6cc878d583fae"
 dependencies = [
  "bytes",
- "futures-util",
  "libc",
  "log",
- "tokio",
 ]
 
 [[package]]
@@ -4276,46 +4326,9 @@ dependencies = [
 
 [[package]]
 name = "netwatch"
-version = "0.19.3"
+version = "0.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39da9cad5f23aa43401f09497d3b280e51b5feba115d9ffbf38ca35d6ff95e96"
-dependencies = [
- "atomic-waker",
- "bytes",
- "cfg_aliases",
- "derive_more",
- "ipnet",
- "js-sys",
- "libc",
- "n0-error",
- "n0-future",
- "n0-watcher",
- "netdev 0.45.0",
- "netdev 0.46.3",
- "netlink-packet-core 0.8.1",
- "netlink-packet-route 0.31.0",
- "netlink-proto 0.12.0",
- "netlink-sys 0.8.8",
- "noq-udp",
- "objc2-core-foundation",
- "objc2-system-configuration",
- "pin-project-lite",
- "serde",
- "socket2 0.6.4",
- "time",
- "tokio",
- "tokio-util",
- "tracing",
- "web-sys",
- "windows 0.62.2",
- "windows-result 0.4.1",
- "wmi 0.18.4",
-]
-
-[[package]]
-name = "netwatch"
-version = "0.19.3"
-source = "git+https://github.com/n0-computer/net-tools.git?rev=87ad510e0749a5c21ce736478d1369449200da44#87ad510e0749a5c21ce736478d1369449200da44"
+checksum = "e3e277344dc7e07c1e91ed254bf5cbc944feb2ab523caa9a7067de21ac6a0c18"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -4328,10 +4341,10 @@ dependencies = [
  "n0-error",
  "n0-future",
  "n0-watcher",
- "netdev 0.46.3",
+ "netdev 0.48.1",
  "netlink-packet-core 0.9.0",
  "netlink-packet-route 0.33.0",
- "netlink-proto 0.13.0",
+ "netlink-proto",
  "netlink-sys 0.9.0",
  "noq-udp",
  "objc2-core-foundation",
@@ -4339,7 +4352,6 @@ dependencies = [
  "pin-project-lite",
  "serde",
  "socket2 0.6.4",
- "time",
  "tokio",
  "tokio-util",
  "tracing",
@@ -4392,8 +4404,8 @@ dependencies = [
 
 [[package]]
 name = "noq"
-version = "1.4.0"
-source = "git+https://github.com/bluestarburst/iroh.git?rev=241c9521a28fb04da632ba02f2ff177d02b5cb96#241c9521a28fb04da632ba02f2ff177d02b5cb96"
+version = "1.7.0"
+source = "git+https://github.com/bluestarburst/iroh.git?rev=1bcb905a38ad99840df7185b6f96c35329675291#1bcb905a38ad99840df7185b6f96c35329675291"
 dependencies = [
  "bytes",
  "cfg_aliases",
@@ -4413,16 +4425,17 @@ dependencies = [
 
 [[package]]
 name = "noq-proto"
-version = "1.4.0"
-source = "git+https://github.com/bluestarburst/iroh.git?rev=241c9521a28fb04da632ba02f2ff177d02b5cb96#241c9521a28fb04da632ba02f2ff177d02b5cb96"
+version = "1.7.0"
+source = "git+https://github.com/bluestarburst/iroh.git?rev=1bcb905a38ad99840df7185b6f96c35329675291#1bcb905a38ad99840df7185b6f96c35329675291"
 dependencies = [
- "aes-gcm",
+ "aes-gcm 0.11.1",
  "bytes",
  "derive_more",
  "enum-assoc",
  "getrandom 0.4.3",
  "identity-hash",
  "lru-slab",
+ "ml-kem",
  "rand 0.10.2",
  "rand_pcg",
  "ring",
@@ -4430,18 +4443,18 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "slab",
- "sorted-index-buffer",
  "thiserror 2.0.18",
  "tinyvec",
  "tracing",
  "web-time",
+ "zeroize",
 ]
 
 [[package]]
 name = "noq-udp"
-version = "1.4.0"
+version = "1.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d0160422832eea1cc11c34be04ee6d5a046452b0b46cfb14695d55a1f24c954"
+checksum = "644078bb3d5ba45fcc5319a86bef2edcfbfd513affa0ac0a4d81a0d7a9079684"
 dependencies = [
  "cfg_aliases",
  "libc",
@@ -4864,9 +4877,9 @@ dependencies = [
 
 [[package]]
 name = "openrtc"
-version = "3.4.0"
+version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7aa4412088f55d5b9277fb3c85cdde4f64278243f44d83b3826753879d4896d2"
+checksum = "573fb18eafec93862be0467a183b1e51e475ace3f0016a828cb1ff1bb672a109"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4935,7 +4948,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "280f37ef0d969ef5117067c054f222fcd6191d7520855713dc881dab1e446710"
 dependencies = [
  "aes 0.8.4",
- "aes-gcm",
+ "aes-gcm 0.10.3",
  "async-trait",
  "bytecheck",
  "byteorder",
@@ -4968,9 +4981,9 @@ dependencies = [
 
 [[package]]
 name = "openrtc-tauri-plugin"
-version = "3.4.0"
+version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "905875f3a87ce8bbd8a8954a48a3288a4db9ba54525574b76588025a807348a4"
+checksum = "b3e3f02e3ba1c1bfc3b0e6b2b086a989957edf892a32b95f40d7dbdbe48b200d"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5406,7 +5419,7 @@ checksum = "8159bd90725d2df49889a078b54f4f79e87f1f8a8444194cdca81d38f5393abf"
 dependencies = [
  "cpufeatures 0.2.17",
  "opaque-debug",
- "universal-hash",
+ "universal-hash 0.5.1",
 ]
 
 [[package]]
@@ -5418,7 +5431,18 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.2.17",
  "opaque-debug",
- "universal-hash",
+ "universal-hash 0.5.1",
+]
+
+[[package]]
+name = "polyval"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0fa31d631f2b2cb2a544d0aa321ce847a94764d701ca2becc411138b93d49cd"
+dependencies = [
+ "cpubits",
+ "cpufeatures 0.3.0",
+ "universal-hash 0.6.1",
 ]
 
 [[package]]
@@ -5432,11 +5456,10 @@ dependencies = [
 
 [[package]]
 name = "portmapper"
-version = "0.19.3"
+version = "0.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca97242f016e090a25330613bc2382aab65eb22f9149dbe84d8f8e711d49a530"
+checksum = "22ed50a148a024a1a11b0e3162ac9ddb5fd540fa43f6cc67ec21fb698dbb154a"
 dependencies = [
- "base64 0.22.1",
  "bytes",
  "derive_more",
  "hyper-util",
@@ -5445,16 +5468,14 @@ dependencies = [
  "libc",
  "n0-error",
  "n0-future",
- "netwatch 0.19.3 (registry+https://github.com/rust-lang/crates.io-index)",
+ "netwatch",
  "num_enum",
  "rand 0.10.2",
  "serde",
  "smallvec",
  "socket2 0.6.4",
- "time",
  "tokio",
  "tokio-util",
- "tower-layer",
  "tracing",
  "url",
 ]
@@ -5946,18 +5967,19 @@ dependencies = [
 
 [[package]]
 name = "reqwest"
-version = "0.13.4"
-source = "git+https://github.com/bluestarburst/iroh.git?rev=241c9521a28fb04da632ba02f2ff177d02b5cb96#241c9521a28fb04da632ba02f2ff177d02b5cb96"
+version = "0.13.5"
+source = "git+https://github.com/bluestarburst/iroh.git?rev=1bcb905a38ad99840df7185b6f96c35329675291#1bcb905a38ad99840df7185b6f96c35329675291"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "futures-core",
  "futures-util",
+ "h2",
  "http",
  "http-body",
  "http-body-util",
  "hyper",
- "hyper-rustls 0.27.9 (git+https://github.com/bluestarburst/iroh.git?rev=241c9521a28fb04da632ba02f2ff177d02b5cb96)",
+ "hyper-rustls 0.27.9 (git+https://github.com/bluestarburst/iroh.git?rev=1bcb905a38ad99840df7185b6f96c35329675291)",
  "hyper-util",
  "js-sys",
  "log",
@@ -6698,6 +6720,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha3"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc9bad02c26382724b2d2692c6f179285e4b54eeecd7968f52a50059c3c11759"
+dependencies = [
+ "digest 0.11.3",
+ "keccak",
+ "sponge-cursor",
+]
+
+[[package]]
+name = "shake"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09057cb2149ad4cbd2da1e26b351f9a4c354219421229c69c3063e6f61947c4a"
+dependencies = [
+ "digest 0.11.3",
+ "keccak",
+ "sponge-cursor",
+]
+
+[[package]]
 name = "sharded-slab"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6789,9 +6833,9 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "simple-dns"
-version = "0.12.0"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b6f884fa9a8d48101774bfbd3aeb81e968dd22cffd19a372da69f183db22c1a"
+checksum = "8aea2b78df6bbe38fb98d2c8140ada65fb63a314246a0c38626140dd21c69ff7"
 dependencies = [
  "bitflags 2.13.0",
 ]
@@ -6807,6 +6851,15 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+
+[[package]]
+name = "slotmap"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bdd58c3c93c3d278ca835519292445cb4b0d4dc59ccfdf7ceadaab3f8aeb4038"
+dependencies = [
+ "version_check",
+]
 
 [[package]]
 name = "smallvec"
@@ -6870,12 +6923,6 @@ dependencies = [
  "web-sys",
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "sorted-index-buffer"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea06cc588e43c632923a55450401b8f25e628131571d4e1baea1bdfdb2b5ed06"
 
 [[package]]
 name = "soup3"
@@ -6948,6 +6995,12 @@ dependencies = [
  "base64ct",
  "der 0.8.0",
 ]
+
+[[package]]
+name = "sponge-cursor"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
 
 [[package]]
 name = "stable_deref_trait"
@@ -7239,7 +7292,7 @@ dependencies = [
  "percent-encoding",
  "plist",
  "raw-window-handle",
- "reqwest 0.13.4",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "serde_repr",
@@ -8185,6 +8238,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "universal-hash"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4987bdc12753382e0bec4a65c50738ffaabc998b9cdd1f952fb5f39b0048a96"
+dependencies = [
+ "crypto-common 0.2.2",
+ "ctutils",
+]
+
+[[package]]
 name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8623,12 +8686,12 @@ version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e437f74b04f42049192e25cbb33c21c86be308875e6afe14cf8e28d1ffa35ac"
 dependencies = [
- "aead",
+ "aead 0.5.2",
  "aes 0.8.4",
- "aes-gcm",
+ "aes-gcm 0.10.3",
  "byteorder",
  "bytes",
- "ctr",
+ "ctr 0.9.2",
  "hmac 0.12.1",
  "log",
  "rtcp",

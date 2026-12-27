@@ -40,7 +40,7 @@ pub struct Status {
 
 /// Accepts only the managed Ollama endpoint on this machine. A remote or
 /// external-provider runtime cannot be shared through this gateway.
-fn ollama_target() -> Result<url::Url, String> {
+pub(crate) fn ollama_target() -> Result<url::Url, String> {
     shareable_endpoint(&crate::llm_backend::ollama_endpoint())
 }
 

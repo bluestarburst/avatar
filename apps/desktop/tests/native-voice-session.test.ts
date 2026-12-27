@@ -154,7 +154,7 @@ it("delivers successive native transcripts to the same main chat without rearmin
     session.applyEvent({ type: "voice.transcript", sessionId: id, payload: { text } });
     session.applyEvent({ type: "voice.status", sessionId: id, payload: { state: "listening" } });
   }
-  expect(sendPrompt.mock.calls).toEqual([["Hello Teto", "main-companion"], ["Continue our conversation", "main-companion"]]);
+  expect(sendPrompt.mock.calls).toEqual([["Hello Teto", "main-companion", { callId: expect.any(String), remote: false }], ["Continue our conversation", "main-companion", { callId: expect.any(String), remote: false }]]);
   expect(control.mock.calls).toEqual([[{ action: "start", model: "pocket", session_id: id }]]);
   expect(session.getSnapshot()).toMatchObject({ active: true, status: "Listening…" });
   session.applyEvent({ type: "voice.transcript", sessionId: id, payload: { stop_phrase: true, text: "stop" } });
@@ -222,4 +222,22 @@ it("stops native capture on delivery failure rather than listening without a wor
   await vi.waitFor(() => expect(session.getSnapshot().active).toBe(false));
   expect(control).toHaveBeenLastCalledWith({ action: "stop", session_id: id });
   expect(session.getSnapshot().error).toContain("Chat unavailable");
+});
+
+it.each(["stop", "idle"] as const)("reports a call's length once its last words are handed over, when it ends by %s", async how => {
+  const control = vi.fn(async (params: Record<string, unknown>) => ({ active: params.action === "start" }));
+  const onEnded = vi.fn();
+  let handedOver!: () => void;
+  const session = createNativeVoiceSession({ control, ensureConversation: async () => ({ conversationId: "main" }), onEnded,
+    sendPrompt: () => new Promise<void>(resolve => { handedOver = resolve; }), stopPresentationSpeech() {}, createMicrophone: silentMicrophone });
+  await session.start("pocket", { sessionId: "silent-call" });
+  await session.stop();
+  await session.start("pocket", { sessionId: "call" });
+  session.applyEvent({ type: "voice.transcript", sessionId: "call", payload: { text: "Goodbye" } });
+  if (how === "stop") await session.stop();
+  else session.applyEvent({ type: "voice.status", sessionId: "call", payload: { state: "idle" } });
+  expect(session.getSnapshot().active).toBe(false);
+  expect(onEnded).not.toHaveBeenCalled();
+  handedOver();
+  await vi.waitFor(() => expect(onEnded).toHaveBeenCalledExactlyOnceWith({ callId: "call", conversationId: "main", durationMs: expect.any(Number) }));
 });

@@ -52,3 +52,19 @@ export type PairingIdentity = DeviceSigningIdentity;
 export type PairedDeviceRecord = AuthorizedDeviceRecord;
 /** @deprecated Use createDeviceSigningIdentity. */
 export const createPairingIdentity = createDeviceSigningIdentity;
+
+const P256 = { name: "ECDSA", namedCurve: "P-256" } as const;
+
+/** A base64url signature of `text`. */
+export async function signText(privateKey: JsonWebKey, text: string): Promise<string> {
+  const key = await crypto.subtle.importKey("jwk", privateKey, P256, false, ["sign"]);
+  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(text));
+  return btoa(String.fromCharCode(...new Uint8Array(signature))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
+}
+
+export async function verifyText(publicKey: JsonWebKey, text: string, signature: string): Promise<boolean> {
+  if (!/^[A-Za-z0-9_-]+$/u.test(signature)) return false;
+  const key = await crypto.subtle.importKey("jwk", publicKey, P256, false, ["verify"]);
+  const bytes = Uint8Array.from(atob(signature.replaceAll("-", "+").replaceAll("_", "/")), character => character.charCodeAt(0));
+  return crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, bytes, new TextEncoder().encode(text));
+}

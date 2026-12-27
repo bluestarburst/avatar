@@ -1,5 +1,6 @@
 //! Avatar mode: one native-owned preference for the merged Assistant app.
 //! Off (default): no overlay. On: the desktop avatar overlay.
+//! Beside it: whether she may move the person's windows. One setting instead of a question each time.
 //! The mode's character is not applied here: the app writes it into the saved
 //! Avatar profile, which alone writes the character into Hermes.
 use serde::{Deserialize, Serialize};
@@ -26,13 +27,21 @@ const AVATAR_WINDOW: &str = "avatar";
 struct Stored {
     version: u8,
     enabled: bool,
+    #[serde(default = "yes")]
+    move_windows: bool,
 }
+
+fn yes() -> bool { true }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     enabled: bool,
     overlay_supported: bool,
+    /// The person's choice for her moving their windows.
+    move_windows: bool,
+    /// With hobbies on here she may, whatever that choice says.
+    hobbies: bool,
 }
 
 static OWNER: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
@@ -41,20 +50,26 @@ fn path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     app.path().app_data_dir().map(|dir| dir.join(FILE)).map_err(|_| "App storage is unavailable.".into())
 }
 
-/// Missing or unreadable preferences mean the default: Avatar mode off.
-pub fn enabled(app: &tauri::AppHandle) -> bool {
-    let Ok(path) = path(app) else { return false };
-    let Ok(bytes) = fs::read(path) else { return false };
-    if bytes.len() > 4096 { return false; }
-    serde_json::from_slice::<Stored>(&bytes).is_ok_and(|stored| stored.version == 1 && stored.enabled)
+/// Missing or unreadable preferences mean the defaults: Avatar mode off.
+fn stored(app: &tauri::AppHandle) -> Stored {
+    path(app).ok().and_then(|path| fs::read(path).ok()).filter(|bytes| bytes.len() <= 4096)
+        .and_then(|bytes| serde_json::from_slice::<Stored>(&bytes).ok()).filter(|stored| stored.version == 1)
+        .unwrap_or(Stored { version: 1, enabled: DEFAULT_ENABLED, move_windows: true })
 }
 
-fn write(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
+pub fn enabled(app: &tauri::AppHandle) -> bool { stored(app).enabled }
+
+/// Whether she may move the person's windows: asked to, or for fun. The overlay asks before each time.
+pub fn may_move_windows(app: &tauri::AppHandle) -> bool {
+    crate::hermes_backend::hobbies_on() || stored(app).move_windows
+}
+
+fn write(app: &tauri::AppHandle, value: &Stored) -> Result<(), String> {
     let path = path(app)?;
     let dir = path.parent().ok_or("App storage is unavailable.")?;
     fs::create_dir_all(dir).map_err(|_| "App storage is unavailable.")?;
     let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|_| "Avatar mode could not be saved.")?;
-    file.write_all(&serde_json::to_vec(&Stored { version: 1, enabled }).map_err(|e| e.to_string())?)
+    file.write_all(&serde_json::to_vec(value).map_err(|e| e.to_string())?)
         .and_then(|_| file.as_file().sync_all())
         .map_err(|_| "Avatar mode could not be saved.")?;
     file.persist(&path).map_err(|_| "Avatar mode could not be saved.")?;
@@ -117,7 +132,8 @@ pub fn restore(app: &tauri::AppHandle) {
 }
 
 pub fn status(app: &tauri::AppHandle) -> Status {
-    Status { enabled: enabled(app), overlay_supported: OVERLAY_SUPPORTED }
+    let stored = stored(app);
+    Status { enabled: stored.enabled, overlay_supported: OVERLAY_SUPPORTED, move_windows: stored.move_windows, hobbies: crate::hermes_backend::hobbies_on() }
 }
 
 /// She is on one of the person's computers at a time; the main window decides which
@@ -131,11 +147,16 @@ pub async fn set_here(app: tauri::AppHandle, here: bool) -> Result<Status, Strin
 
 pub async fn set(app: tauri::AppHandle, on: bool) -> Result<Status, String> {
     let _owner = OWNER.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
-    write(&app, on)?;
+    write(&app, &Stored { enabled: on, ..stored(&app) })?;
     let overlay_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || present(&overlay_app, on))
         .await.map_err(|_| "The avatar overlay change stopped unexpectedly.".to_string())??;
-    Ok(Status { enabled: on, overlay_supported: OVERLAY_SUPPORTED })
+    Ok(status(&app))
+}
+
+pub async fn set_move_windows(app: &tauri::AppHandle, on: bool) -> Result<(), String> {
+    let _owner = OWNER.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
+    write(app, &Stored { move_windows: on, ..stored(app) })
 }
 
 #[cfg(test)]
@@ -144,7 +165,8 @@ mod tests {
 
     #[test]
     fn stored_preference_rejects_unknown_shapes() {
-        assert!(serde_json::from_str::<Stored>(r#"{"version":1,"enabled":true}"#).is_ok());
+        assert!(serde_json::from_str::<Stored>(r#"{"version":1,"enabled":true}"#).is_ok_and(|stored| stored.move_windows));
+        assert!(serde_json::from_str::<Stored>(r#"{"version":1,"enabled":true,"move_windows":false}"#).is_ok_and(|stored| !stored.move_windows));
         assert!(serde_json::from_str::<Stored>(r#"{"version":1,"enabled":true,"x":1}"#).is_err());
         assert!(serde_json::from_str::<Stored>(r#"{"enabled":true}"#).is_err());
     }

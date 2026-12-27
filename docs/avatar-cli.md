@@ -49,6 +49,20 @@ Build with `cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --bin 
   - `history remove <conversation> <message-id>...` (agents: needs approval):
     removes 1–64 messages from that conversation on every device. It records
     one `message_removed` event; Hermes' session and memories are unchanged.
+- **Files on the person's computers** (each off until turned on in Settings, This computer):
+  - `files find <request> [--on <computer>]`: finds files for a request in the
+    person's own words, through Fabric on every enrolled computer in reach, or on the
+    one named ("my laptop", its name, "here"). Read-only. Returns `text`: names, folders and dates, never
+    what a file says.
+  - `files change <json|->`: `{"action":"copy"|"move","files":[…],"folder":"…"}`,
+    `{"action":"rename","file":"…","name":"…"}`, `{"action":"delete","files":[…]}` or
+    `{"action":"send","files":[…],"to":"<computer>"}`, with up to 25 files named as
+    search shows them, and `"computer":"…"` when they are on another one. Moving,
+    renaming and deleting wait for approval of the exact files, whoever asks. Nothing is replaced, and deleted files
+    go to the system trash.
+  - `files provider <endpoint>`, `files read <path>` and
+    `files picture <path> <pixels>` are started by Fabric and the app. The last
+    two open one file with limited memory and need no running app.
 - **Local Ollama residency**:
   - `ollama residency get`, `ollama residency set <on|off>`.
 - **Local engines** (this computer's Hermes built-in llama.cpp runtime):
@@ -124,6 +138,9 @@ Build with `cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --bin 
     `<appData>/avatar-motions/<name>.json` (64 KiB each, 200 at most) so later
     calls can play it by name. Built-in names cannot be saved over. A motion
     that needs it standing makes it get up, act and sit back down.
+  - `motion play move-window|carry-window|resize-window|put-window-back`: she
+    does it to the front window in plain view, and the command returns when it is
+    done or says why not. It needs **Let Avatar move my windows** or Hobbies.
   - `motion stop`, `motion remove <name>`.
   - `drive <json|->`: shows one step of computer use that Hermes is doing
     (Windows). `{"stage":"aim","action":"click","pid":123,"screen":[x,y,w,h]}`,
@@ -202,6 +219,11 @@ profiles it touches.
 Use `avatar activity` to inspect local idle time and blockers. Hermes pre-run
 scripts use `avatar activity admit <curiosity|personality> --idle <seconds>`
 and `avatar activity release <curiosity|personality> <run-id>` to reserve and release work.
+During free time (**Hobbies** in settings) the `curiosity` profile's plugin runs `avatar mind offer <run-id>`,
+`avatar mind choose <json|->` and `avatar mind finish <json|->`, and
+`avatar activity doing curiosity <run-id> <word>` to show the kind of step. The word is
+`choosing`, `searching`, `reading`, `writing`, `tinkering`, `stuck`, `pleased` or `again`;
+anything else is refused, and so is a run that no longer holds its claim.
 Use `avatar profiles status` (and the `avatar_profiles_status` Hermes tool on
 every profile) for live per-profile busy state; do not infer it from
 `config read` or the settings card.
@@ -209,7 +231,8 @@ Use `avatar mind` for the local review queue, `avatar mind context` for the
 conversation summary and `avatar mind interests` for topics. Owner operations
 include `avatar mind accept <id>`, `avatar mind reject <id>`,
 `avatar mind forget <id>` and `avatar mind reset <scope>`. Reset scopes are
-`mood`, `interests`, `discoveries`, `learned` and `all`.
+`mood`, `interests`, `hobbies`, `learned` and `all`. `hobbies` erases every activity,
+the notebook, the files and their Hermes sessions.
 
 Admission returns a unique `runId`. The Personality gate passes it to
 `avatar mind conversation <run-id>`. Result tools must include the same

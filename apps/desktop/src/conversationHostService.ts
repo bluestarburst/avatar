@@ -37,6 +37,7 @@ import { approvalSummaries, approvalSummary, decideApprovalRegister, savedApprov
 import { computerApprovalAction, unavailableComputerCapture, UNAVAILABLE_COMPUTER_CAPTURE } from "./hermesComputerUsePresentation.js";
 import { ModelRouteUnavailableError } from "./settings/applyModelRoute.js";
 import { observeTurn } from "./settings/routeState.js";
+import { voiceCallEndId, voiceCallEndText, voiceCallOf } from "@assistant/beautiful-ui/site/voiceCalls";
 
 export interface ConversationStreamProjection {
   conversationId: string;
@@ -127,8 +128,8 @@ export interface ConversationHostServiceOptions {
     recordCompletion?(conversationId: string, messageId: string, text: string, resultReports: MarkdownReport[]): Promise<void>;
     /** The logged transcript of a thread; null while this device holds no log for it. */
     transcript?(conversationId: string): Promise<ReplicatedTranscript | null>;
-    /** Write a prompt typed or spoken on this device into the log; the executor admits it from there. */
-    submitLocalTurn(conversationId: string, text: string): Promise<{ nodeId: string; runId: string }>;
+    /** Write a prompt typed or spoken on this device into the log; the executor admits it from there. `callId` marks it as said in a voice call. */
+    submitLocalTurn(conversationId: string, text: string, callId?: string): Promise<{ nodeId: string; runId: string }>;
     /** Takes messages out of the thread on every device. */
     removeMessages(conversationId: string, messageIds: readonly string[]): Promise<void>;
     /** Durable replica state, read before the harness is contacted. */
@@ -203,6 +204,9 @@ interface PreparedTurn {
   work: Promise<{ route: string | null; sessionId: string; inputs?: string } | undefined>;
 }
 
+/** Something Avatar itself waits for the person to allow, such as moving their files. */
+export interface OwnerApproval { id: string; title: string; description: string; command: string }
+
 export class ConversationHostService {
   private readonly replicatedExecution?: ConversationHostServiceOptions["replicatedExecution"];
   private readonly repository: ExecutorStore;
@@ -229,6 +233,7 @@ export class ConversationHostService {
   private readonly conversationQueues = new Map<string, Promise<void>>();
   /** Decisions on one approval are applied one at a time, so the first one wins. */
   private readonly approvalQueues = new Map<string, Promise<unknown>>();
+  private readonly ownerApprovals = new Map<string, { conversationId: string; answer(allow: boolean): Promise<void> }>();
   private admissions: Promise<void> = Promise.resolve();
   private unsubscribeReplica?: () => void;
   private readonly activeControllers = new Map<string, AbortController>();
@@ -511,12 +516,40 @@ export class ConversationHostService {
    * thread like any other turn and admitted from the log: the log is the only
    * input to execution.
    */
-  async submitLocalTurn(conversationId: string, text: string): Promise<{ nodeId: string; runId: string }> {
+  async submitLocalTurn(conversationId: string, text: string, callId?: string): Promise<{ nodeId: string; runId: string }> {
     this.requireReady();
     if (this.appMaintenance) throw new Error("The host is restarting. Reconnect before sending another message.");
     const execution = this.replicatedExecution;
     if (!execution) throw new Error("This device cannot write history until it is enrolled again.");
-    return execution.submitLocalTurn(conversationId, text);
+    return execution.submitLocalTurn(conversationId, text, callId);
+  }
+
+  /** The row a finished voice call leaves in its conversation. */
+  async recordVoiceCallEnd(conversationId: string, callId: string, durationMs: number): Promise<void> {
+    const execution = this.replicatedExecution;
+    if (!execution?.recordCompletion) throw new Error("This device cannot write history until it is enrolled again.");
+    await execution.recordCompletion(conversationId, voiceCallEndId(callId), voiceCallEndText(durationMs), []);
+    await this.notifyCommitted(conversationId);
+  }
+
+  /** Ends the calls this host was running when it last stopped, at the last thing said. `liveCallId` is still running. */
+  async recordUnfinishedVoiceCalls(conversationId: string, liveCallId?: string): Promise<void> {
+    const transcript = await this.replicatedExecution?.transcript?.(conversationId);
+    if (!transcript) return;
+    const ended = new Set(transcript.removedMessageIds);
+    const calls = new Map<string, { hosted: boolean; from: number; to: number }>();
+    for (const message of transcriptMessages(transcript.items)) {
+      const call = voiceCallOf(message.messageId);
+      if (!call) continue;
+      if (call.end) { ended.add(message.messageId); continue; }
+      const at = Date.parse(message.createdAt);
+      const seen = calls.get(call.callId) ?? { hosted: false, from: at, to: at };
+      // The host of a call writes down what the caller said.
+      calls.set(call.callId, { hosted: seen.hosted || (message.role === "user" && message.authorDeviceId === this.hostDeviceId),
+        from: Math.min(seen.from, at), to: Math.max(seen.to, at) });
+    }
+    for (const [callId, { hosted, from, to }] of calls)
+      if (hosted && callId !== liveCallId && !ended.has(voiceCallEndId(callId))) await this.recordVoiceCallEnd(conversationId, callId, to - from);
   }
 
   async removeMessages(conversationId: string, messageIds: readonly string[]): Promise<void> {
@@ -702,13 +735,44 @@ export class ConversationHostService {
       && [selected, input.decision].some(choice => choice === "allow_session" || choice === "allow_always")) {
       throw new Error("The permission response does not match its recorded scope.");
     }
-    const next = (this.approvalQueues.get(input.permissionRequestId) ?? Promise.resolve())
-      .catch(() => undefined).then(() => this.applyDecision(input, decision));
-    this.approvalQueues.set(input.permissionRequestId, next);
+    return this.approvalTurn(input.permissionRequestId, () => this.applyDecision(input, decision));
+  }
+
+  private async approvalTurn<T>(permissionRequestId: string, work: () => Promise<T>): Promise<T> {
+    const next = (this.approvalQueues.get(permissionRequestId) ?? Promise.resolve()).catch(() => undefined).then(work);
+    this.approvalQueues.set(permissionRequestId, next);
     try {
       return await next;
     } finally {
-      if (this.approvalQueues.get(input.permissionRequestId) === next) this.approvalQueues.delete(input.permissionRequestId);
+      if (this.approvalQueues.get(permissionRequestId) === next) this.approvalQueues.delete(permissionRequestId);
+    }
+  }
+
+  /**
+   * Shows Avatar's own approvals with the running reply, so the person can answer on the phone they
+   * are asking from. The first answer counts, and one that is no longer waiting closes everywhere.
+   */
+  async shareOwnerApprovals(waiting: readonly OwnerApproval[], answer: (id: string, allow: boolean) => Promise<void>): Promise<void> {
+    if (this.disposed || !this.metadata || (!waiting.length && !this.ownerApprovals.size)) return;
+    const running = (await this.repository.listRecoverableRuns()).filter(run => run.state === "running");
+    const run = running.find(value => this.assistantIdentity(value.conversationId)) ?? running[0];
+    for (const { id, ...shown } of waiting) {
+      if (!run || this.ownerApprovals.has(id)) continue;
+      const subject = { permissionRequestId: id, conversationId: run.conversationId, runId: run.runId, toolCallId: id, ...shown };
+      await this.approvalTurn(id, async () => {
+        if (this.ownerApprovals.has(id)) return;
+        await this.writeApproval({ ...subject, approvalSubjectDigest: await conversationWorkspaceValueDigest(subject), allowSession: false, allowAlways: false,
+          requestedAtMs: Date.now(), status: "pending", decidedAtMs: null, decidedByDeviceId: null, decisionCommandId: null, decisionDigest: null });
+        this.ownerApprovals.set(id, { conversationId: run.conversationId, answer: allow => answer(id, allow) });
+      });
+    }
+    for (const [id, { conversationId }] of this.ownerApprovals) {
+      if (waiting.some(approval => approval.id === id)) continue;
+      await this.approvalTurn(id, async () => {
+        const register = await this.approvalRegister(conversationId, id);
+        if (register?.status === "pending") await this.writeApproval({ ...register, status: "expired" });
+        this.ownerApprovals.delete(id);
+      });
     }
   }
 
@@ -731,8 +795,13 @@ export class ConversationHostService {
       permissionRequestId: input.permissionRequestId, approval: approvalSummary(state),
     });
     if (decided.status === "applied") return result(decided);
-    if (!replay) await this.writeApproval(decided);
-    await this.harness.respondToPermission(input.permissionRequestId, decision);
+    const owner = this.ownerApprovals.get(input.permissionRequestId);
+    if (owner) {
+      await owner.answer(input.decision === "allow_once");
+    } else {
+      if (!replay) await this.writeApproval(decided);
+      await this.harness.respondToPermission(input.permissionRequestId, decision);
+    }
     const applied: ApprovalStateEvent = { ...decided, status: "applied" };
     await this.writeApproval(applied);
     return result(applied);

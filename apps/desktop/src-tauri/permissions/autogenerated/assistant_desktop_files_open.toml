@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-files-open"
+description = "Enables the assistant_desktop_files_open command without any pre-configured scope."
+commands.allow = ["assistant_desktop_files_open"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-files-open"
+description = "Denies the assistant_desktop_files_open command without any pre-configured scope."
+commands.deny = ["assistant_desktop_files_open"]

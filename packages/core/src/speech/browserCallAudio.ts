@@ -1,5 +1,11 @@
 /** A call's microphone. `audio` receives base64 PCM16 mono at 16 kHz. */
 export interface CallAudioSource {
+  /** How loud each side is, 0 to 1, about ten times a second. */
+  onLevel?: (level: number, side: "input" | "output") => void;
+  /** The native layer owns capture and playback, so no PCM crosses the web view. */
+  nativeAudio?: boolean;
+  /** Reads the native call state again, after the page was suspended. */
+  refresh?(): Promise<void>;
   start(callId: string, audio: (pcm: string) => void, state: (value: { active: boolean; muted: boolean; speaker: boolean; error?: string }) => void): Promise<void>;
   stop(): Promise<void>;
   mute(enabled: boolean): Promise<void>;
@@ -14,6 +20,7 @@ export interface CallAudioSource {
 export class BrowserCallAudio implements CallAudioSource {
   /** Each app passes its own bundled `callPcmWorklet.js`: the app CSP allows no inline script. */
   constructor(private readonly workletUrl: string) {}
+  onLevel?: CallAudioSource["onLevel"];
   private stream?: MediaStream;
   private context?: AudioContext;
   private processor?: AudioWorkletNode;
@@ -48,6 +55,10 @@ export class BrowserCallAudio implements CallAudioSource {
     processor.port.onmessage = event => {
       if (this.ended) return;
       const bytes = new Uint8Array(event.data as ArrayBuffer);
+      if (this.onLevel) {
+        const samples = new Int16Array(event.data as ArrayBuffer);
+        this.onLevel(Math.sqrt(Math.min(1, Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length) / 4000)), "input");
+      }
       audio(btoa(String.fromCharCode(...bytes)));
     };
     const silent = context.createGain(); silent.gain.value = 0;

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-desktop-files-receive"
+description = "Enables the assistant_desktop_files_receive command without any pre-configured scope."
+commands.allow = ["assistant_desktop_files_receive"]
+
+[[permission]]
+identifier = "deny-assistant-desktop-files-receive"
+description = "Denies the assistant_desktop_files_receive command without any pre-configured scope."
+commands.deny = ["assistant_desktop_files_receive"]

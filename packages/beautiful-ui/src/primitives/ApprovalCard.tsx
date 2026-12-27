@@ -172,7 +172,7 @@ function Ico({ path, size = 14, sw = 2 }: { path: React.ReactNode; size?: number
 export function ApprovalSummaryList({ summary }: { summary: readonly ApprovalSummaryRow[] }) {
   if (summary.length === 0) return null;
   return (
-    <dl className="divide-y divide-line overflow-hidden rounded-control border border-line bg-inset/60">
+    <dl className="max-h-64 divide-y divide-line overflow-y-auto rounded-control border border-line bg-inset/60">
       {summary.map((row, index) => {
         const changed = row.previousValue !== undefined && row.previousValue !== row.value;
         return (

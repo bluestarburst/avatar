@@ -1,14 +1,17 @@
 import { AccountDeviceRoster, HostUpdatesSettings, AssistantCallPanel, ChatDiagnosticsBar, reachableDeviceIds, resolveChatDiagnostics, useAccountDeviceLedger, useForgottenDevices, useModelConfigs, useProfileTemplates } from "@assistant/ui";
 import { lastAccountEntitlementDenial, subscribeAccountEntitlementDenial } from "@assistant/core/auth";
 import { callVoiceModel, createMobileVoiceCall } from "./mobileVoiceCall.js";
-import { createCallAudio } from "./callAudio.js";
+import { isNativeShell } from "./nativeShell.js";
+import { createCallAudio, readLockKeepsCall, writeLockKeepsCall } from "./callAudio.js";
 import { ResponseSpeech, type SpeechSentence } from "@assistant/core/browser";
 import { CallSpeechQueue } from "@assistant/core/conversation";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode, type UIEvent } from "react";
 import { ChevronDown, ChevronLeft, Search, Settings2, ShieldCheck, X } from "lucide-react";
 import IceCreamHarness from "@assistant/beautiful-ui/site/IceCreamHarness";
 import type { ToolResultImageLoader } from "@assistant/beautiful-ui/primitives/useToolResultImages";
-import { BeautifulMessage, type BeautifulMessageMetrics } from "@assistant/beautiful-ui/site/BeautifulMessage";
+import { BeautifulMessage, type BeautifulMessageMetrics, type MessageFailure } from "@assistant/beautiful-ui/site/BeautifulMessage";
+import { VoiceCallMarker } from "@assistant/beautiful-ui/site/VoiceCallMarker";
+import { voiceCallItems, voiceCallOf, withVoiceCalls } from "@assistant/beautiful-ui/site/voiceCalls";
 import { AgentDirectory, agentStatus, type AgentDelivery, type AgentRecipient } from "@assistant/beautiful-ui/site/AgentMessageMarker";
 import {
   isBookkeepingRow,
@@ -84,16 +87,20 @@ import type {
   MemoryRecordSummary,
   ApprovalChoice,
 } from "@assistant/core/conversation";
-import { DEFAULT_AGENT_ID, mainThreadId, transcriptMessages, withLiveReplies } from "@assistant/core/conversation";
+import { DEFAULT_AGENT_ID, mainThreadId, transcriptMessages, withLiveReplies, type ReplicatedTranscript } from "@assistant/core/conversation";
 import type { AssistantOpenRtcSession } from "@assistant/core/auth";
 import { hostedAccountPlatform, setAccountDeviceProfile } from "@assistant/core/auth";
 import { visibleConversationMessages, type MessageSpeechVoiceStatus } from "@assistant/core/conversation";
 import { emitE2eEvent, isE2eEnabled } from "./e2e.js";
+import { MobileFileActions } from "./fileActions.js";
+import { ConnectionProgress, connectionProgress, useSteadyProgress } from "./connectionProgress.js";
+import { ARRIVED_AFTER_MS, glideFrom, MESSAGE_ENTER_CLASS, useMessageEntrances, visibleMessageIds } from "./messageMotion.js";
 import { createMobileBrowserMeshChatFromEnv, type MobileBrowserMeshChat } from "./browserMeshChat.js";
 import { deviceDebugErrorCode, emitDeviceDebugEvent } from "./deviceDebug.js";
 import { initialMobileUiState, projectMobileUiFromMesh, type MobileUiState } from "./uiState.js";
 import { checkPocketResources, clientVoiceReference, preparePlaybackOutput, saveClientVoiceReference } from "./clientTts.js";
 import { MobileLocalSpeechEngine } from "./localSpeechEngine.js";
+import { WARM_HISTORY_MAX_TURNS } from "./warmHistory.js";
 import { readCachedTranscript, writeCachedTranscript } from "./transcriptCache.js";
 import { useMobileKeyboardViewport } from "./useMobileKeyboardViewport.js";
 import type { HarnessDescriptor } from "@assistant/core/harness-fleet";
@@ -210,7 +217,10 @@ export function MobileApp({
       if (!meshChatRef.current) return Promise.reject(new Error("Connect to your host to start a call."));
       return meshChatRef.current.controlVoiceCall(request);
     },
-    createAudio: createCallAudio,
+    createAudio: () => createCallAudio(async () => {
+      if (!meshChatRef.current) throw new Error("Connect to your voice host.");
+      return meshChatRef.current.nativeVoiceRoute();
+    }),
     stopSpeech: () => stopSpeaking(),
     onFloor: floor => {
       if (floor !== "stop") { ttsEngineRef.current.setFloor(floor); return; }
@@ -467,6 +477,7 @@ export function MobileApp({
     ? workspace?.drafts[activeConversationId] ?? ""
     : unsentDraft;
   const syncState = conversationSyncState(meshView.workspaceStatus, activeOutbox);
+  const progress = useSteadyProgress(connectionProgress(meshView));
   const workspaceNotice = conversationWorkspaceNotice(
     workspace,
     meshView.workspaceStatus,
@@ -546,16 +557,19 @@ export function MobileApp({
   useEffect(() => {
     const cancelOnBackground = () => {
       if (document.visibilityState === "hidden") {
-        // The current JS product protocol is foreground-only. Release native
-        // CallKit audio rather than showing an ongoing call with no transport.
-        void voiceCall.stop();
+        if (!voiceCall.nativeAudio()) void voiceCall.stop();
         void speechEngineRef.current.cancel();
         void ttsEngineRef.current.stop();
         setSpeechPhase("idle");
       }
     };
+    const refresh = () => {
+      if (document.visibilityState === "visible" && voiceCall.nativeAudio()) void voiceCall.refresh();
+    };
+    document.addEventListener("visibilitychange", refresh);
     document.addEventListener("visibilitychange", cancelOnBackground);
     return () => {
+      document.removeEventListener("visibilitychange", refresh);
       document.removeEventListener("visibilitychange", cancelOnBackground);
       void speechEngineRef.current.cancel();
       void voiceCall.stop();
@@ -614,7 +628,7 @@ export function MobileApp({
   async function startCall() {
     if (!activeConversationId || !composerReady) return;
     voiceError.clear();
-    ttsEngineRef.current.activate(); // Unlock output in the original call-button gesture.
+    if (!("__TAURI_INTERNALS__" in globalThis)) ttsEngineRef.current.activate();
     await speechEngineRef.current.cancel();
     setSpeechPhase("idle");
     const mesh = meshChatRef.current;
@@ -642,6 +656,9 @@ export function MobileApp({
     setThreadReturnId(activeConversationId ?? null);
     void selectConversation(conversationId);
   }
+
+  /** The voice call shown over the conversation it was made in. */
+  const [openCall, setOpenCall] = useState<{ conversationId: string | undefined; callId: string; title: string } | null>(null);
 
   function closeAgentThread(): void {
     const target = threadReturnId;
@@ -709,6 +726,15 @@ export function MobileApp({
     }
   }
 
+  async function deleteMessages(conversationId: string, messageIds: string[]): Promise<void> {
+    try {
+      setWorkspaceActionError("");
+      await meshChatRef.current?.deleteConversationMessages(conversationId, messageIds);
+    } catch {
+      setWorkspaceActionError("The message was not deleted. Try again.");
+    }
+  }
+
   async function retryConversationMessage(messageId: string): Promise<void> {
     const current = meshChatRef.current;
     if (!current || !activeConversationId) {
@@ -730,6 +756,12 @@ export function MobileApp({
   }
 
   useEffect(() => {
+    const engine = ttsEngineRef.current;
+    engine.onSpeech = cue => { if (!("envelope" in cue)) voiceCall.reportLevel("level" in cue ? Math.sqrt(cue.level) : 0, "output"); };
+    return () => { engine.onSpeech = undefined; };
+  }, [voiceCall]);
+
+  useEffect(() => {
     stopSpeaking();
   }, [speechThread, meshView.enrolledHostDeviceId, authSession?.principalId, ttsSource, ttsModel, ttsHostModel, ttsAutoRead]);
   useEffect(() => {
@@ -749,7 +781,7 @@ export function MobileApp({
       return;
     }
     responseSpeechRef.current.observe(speechProjection?.messages ?? [],
-      (ttsAutoRead || callState.active && Boolean(callState.startedAt))
+      !voiceCall.nativeAudio() && (ttsAutoRead || callState.active && Boolean(callState.startedAt))
         && (!callState.active || "__TAURI_INTERNALS__" in globalThis || callState.speaker !== false)
         && (!callState.active || callState.audioEnabled !== false)
         && meshView.workspaceStatus === "current" && document.visibilityState !== "hidden",
@@ -942,6 +974,43 @@ export function MobileApp({
       />
     ) : null}
   </>;
+  /** What the conversation and a voice call opened from it both show. */
+  const conversation: Parameters<typeof MobileConversation>[0] = {
+    onOpenAgentThread: openAgentThread,
+    messages: workspaceMessages,
+    showThinking: profileTemplates.get(activeConversation?.task?.profileId ?? activeConversationId ?? "")?.showThinking ?? false,
+    showDiagnostics: showChatDiagnostics,
+    projections: workspace?.projections,
+    transcript: shownTranscript
+      ? { items: withLiveReplies(shownTranscript.items, activeProjection?.streaming ?? []), viewingDeviceId } : undefined,
+    screenFrame: visibleScreenFrame,
+    loadToolResultImage: meshChat?.loadToolResultImage,
+    onOpenReport: meshChat?.openReport,
+    busy: activeRunBusy,
+    hasActiveConversation: activeConversation?.conversationMode === "assistant" || agentThreadOpen || Boolean(shownTranscript),
+    speakingMessageId,
+    speechPreparing: ttsState.phase === "generating" || ttsState.phase === "loading" || ttsState.phase === "downloading",
+    onSpeak: (messageId, text) => void speakMessage(messageId, text),
+    onStopSpeaking: stopSpeaking,
+    onRetry: activeRunBusy
+      ? undefined
+      : retryConversationMessage,
+    onAskAgain: activeRunBusy || activeConversation?.archivedAt
+      ? undefined
+      : askAgain,
+    onRecommendationDraft: activeConversationId && !activeConversation?.archivedAt
+      ? (suggestedDraft) => {
+        const current = meshChatRef.current;
+        if (!current) throw new Error("Conversation sync is not ready.");
+        const existingDraft = current.view().workspace?.drafts[activeConversationId]?.trimEnd() ?? "";
+        current.setConversationDraft(
+          activeConversationId,
+          [existingDraft, suggestedDraft].filter(Boolean).join("\n\n"),
+        );
+      } : undefined,
+    // A run may still be writing to the thread.
+    onDeleteMessages: activeRunBusy || !shownTranscript || !activeConversationId ? undefined : (messageIds) => deleteMessages(activeConversationId, messageIds),
+  };
   const recording = speechPhase === "recording";
   const chatComposer = <LivePromptBar
     value={composerValue}
@@ -972,13 +1041,14 @@ export function MobileApp({
       data-controller-ready={controllerSnapshot.chatReady ? "true" : "false"}
       data-controller-enrollment={controllerSnapshot.enrollmentStatus}
     >
-      <ConversationHeader className="mobile-beautiful-header" title={activeConversation ? activeConversationTitle : "Avatar"} syncState={syncState}
+      <ConversationHeader className="mobile-beautiful-header" title={activeConversation ? activeConversationTitle : "Avatar"}
+        // The chat itself says so while the phone is still reconnecting.
+        syncState={progress ? undefined : syncState}
         leading={threadReturnId && threadReturnId !== activeConversationId
           ? <Button variant="ghost" size="icon" aria-label="Back to conversation" onClick={closeAgentThread}><ChevronLeft className="size-5" aria-hidden="true" /></Button>
           : undefined}
         actions={<Button variant="ghost" size="icon" aria-label="Avatar preferences" onClick={() => setDeviceSettingsOpen(true)}><Settings2 className="size-5" aria-hidden="true" /></Button>} />
-      {callState.active ? <div className="assistant-call-dock"><AssistantCallPanel state={{ ...callState, error: undefined }}
-        detail={callState.active ? "Keep Avatar open during this call." : undefined}
+      {callState.active ? <div className="assistant-call-dock"><AssistantCallPanel touchFriendly state={{ ...callState, error: undefined }} level={voiceCall.subscribeLevel}
         audioLabel={"__TAURI_INTERNALS__" in globalThis ? "Speaker" : "Audio"}
         onHangUp={() => void voiceCall.stop()} onMute={() => void voiceCall.setMuted(!callState.muted)}
         onSpeaker={() => { if (!("__TAURI_INTERNALS__" in globalThis)) stopSpeaking(); void voiceCall.setSpeaker(callState.speaker === false); }} /></div> : null}
@@ -1066,48 +1136,22 @@ export function MobileApp({
               onOpenTimeline={() => setDeviceSettingsOpen(true)}
               timelineLabel="Open Avatar settings →"
               notice={chatStageMode === "history" ? undefined : chatNotice}
-              empty={(
+              empty={progress ? <div className="grid min-h-0 flex-1 place-items-center"><ConnectionProgress label={progress} /></div> : (
                 <ConversationEmptyState
                   title="Your Avatar"
                   description="Send a message to start your conversation."
                 />
               )}
             >
-              <MobileConversation
-                onOpenAgentThread={openAgentThread}
-                messages={workspaceMessages}
-                showThinking={profileTemplates.get(activeConversation?.task?.profileId ?? activeConversationId ?? "")?.showThinking ?? false}
-                showDiagnostics={showChatDiagnostics}
-                projections={workspace?.projections}
-                transcript={shownTranscript
-                  ? { items: withLiveReplies(shownTranscript.items, activeProjection?.streaming ?? []), viewingDeviceId } : undefined}
-                screenFrame={visibleScreenFrame}
-                loadToolResultImage={meshChat?.loadToolResultImage}
-                onOpenReport={meshChat?.openReport}
-                notice={chatNotice}
-                busy={activeRunBusy}
-                hasActiveConversation={activeConversation?.conversationMode === "assistant" || agentThreadOpen || Boolean(shownTranscript)}
-                speakingMessageId={speakingMessageId}
-                speechPreparing={ttsState.phase === "generating" || ttsState.phase === "loading" || ttsState.phase === "downloading"}
-                onSpeak={(messageId, text) => void speakMessage(messageId, text)}
-                onStopSpeaking={stopSpeaking}
-                onRetry={activeRunBusy
-                  ? undefined
-                  : retryConversationMessage}
-                onAskAgain={activeRunBusy || activeConversation?.archivedAt
-                  ? undefined
-                  : askAgain}
-                onRecommendationDraft={activeConversationId && !activeConversation?.archivedAt
-                  ? (suggestedDraft) => {
-                    const current = meshChatRef.current;
-                    if (!current) throw new Error("Conversation sync is not ready.");
-                    const existingDraft = current.view().workspace?.drafts[activeConversationId]?.trimEnd() ?? "";
-                    current.setConversationDraft(
-                      activeConversationId,
-                      [existingDraft, suggestedDraft].filter(Boolean).join("\n\n"),
-                    );
-                  } : undefined}
-              />
+              <MobileFileActions files={meshChat?.files} computers={(meshView.conversationHosts ?? []).map(computer => computer.deviceId).join("\n")}>
+              <MobileConversation {...conversation} notice={chatNotice} progress={progress}
+                onOpenVoiceCall={(callId, title) => setOpenCall({ conversationId: activeConversationId, callId, title })} />
+              {openCall && openCall.conversationId === activeConversationId ? (
+                <MobileVoiceCall title={openCall.title} onBack={() => setOpenCall(null)}>
+                  <MobileConversation key={openCall.callId} {...conversation} callId={openCall.callId} />
+                </MobileVoiceCall>
+              ) : null}
+              </MobileFileActions>
             </AssistantChatStage>
           )}
         </IceCreamHarness>
@@ -1344,6 +1388,17 @@ export function MobileApprovalCenter({
   );
 }
 
+/** One voice call's messages over the conversation, which keeps its place underneath. */
+export function MobileVoiceCall({ title, onBack, children }: { title: string; onBack(): void; children: ReactNode }) {
+  return <section aria-label={title} className="mobile-voice-call">
+    <header>
+      <Button variant="ghost" size="icon" aria-label="Back to conversation" onClick={onBack}><ChevronLeft className="size-5" aria-hidden="true" /></Button>
+      <h2>{title}</h2>
+    </header>
+    {children}
+  </section>;
+}
+
 export type MobileConversationMessage = {
   id: string;
   role: "user" | "assistant" | "system";
@@ -1353,6 +1408,7 @@ export type MobileConversationMessage = {
   route?: string | null;
   executorDeviceName?: string | null;
   metrics?: BeautifulMessageMetrics | null;
+  failure?: MessageFailure;
 };
 
 export function MobileConversation({
@@ -1362,6 +1418,7 @@ export function MobileConversation({
   projections,
   screenFrame,
   notice,
+  progress,
   busy,
   hasActiveConversation,
   showThinking,
@@ -1375,7 +1432,15 @@ export function MobileConversation({
   transcript: allTranscript,
   onAskAgain,
   onOpenAgentThread,
+  onDeleteMessages,
+  callId,
+  onOpenVoiceCall,
 }: {
+  /** Remove recorded messages from the conversation on every device. */
+  onDeleteMessages?(messageIds: string[]): void | Promise<void>;
+  /** Show only what was said in this voice call. Without it each call is one marker. */
+  callId?: string;
+  onOpenVoiceCall?(callId: string, title: string): void;
   /** Opens the chat of a teammate the agent messaged. */
   onOpenAgentThread?(conversationId: string): void;
   /** The replicated threads, read for the status of workers the agent messaged. */
@@ -1385,6 +1450,8 @@ export function MobileConversation({
   messages: MobileConversationMessage[];
   screenFrame?: AgentScreenFrame;
   notice?: ReactNode;
+  /** What the phone is doing to get up to date, shown after the last message. */
+  progress?: string;
   busy: boolean;
   hasActiveConversation: boolean;
   showThinking?: boolean;
@@ -1400,11 +1467,16 @@ export function MobileConversation({
   onAskAgain?(message: ReplicatedMessageLike): void;
 }) {
   // Bookkeeping rows stay in history, but the conversation shows only what the agent says.
-  const messages = allMessages.filter((message) => !isBookkeepingRow(message));
+  const messages = allMessages.filter((message) => {
+    const call = voiceCallOf(message.id);
+    return !isBookkeepingRow(message) && (callId ? call?.callId === callId && !call.end : !call || call.end);
+  });
   const { regenerated, regenerateFor } = useRegenerate(messages.at(-1)?.id, onRetry);
-  const transcript = useMemo(() => allTranscript && { ...allTranscript,
-    items: withFailuresOnPrompts(withoutBookkeepingRows(allTranscript.items), regenerated) },
-    [allTranscript?.items, allTranscript?.viewingDeviceId, regenerated]);
+  const transcript = useMemo(() => {
+    if (!allTranscript) return undefined;
+    const rows = withoutBookkeepingRows(allTranscript.items);
+    return { ...allTranscript, items: withFailuresOnPrompts(callId ? voiceCallItems(rows, callId) : withVoiceCalls(rows), regenerated) };
+  }, [allTranscript?.items, allTranscript?.viewingDeviceId, regenerated, callId]);
   const agentDirectory = useCallback((delivery: AgentDelivery) => messagedAgent(projections, delivery, onOpenAgentThread),
     [projections, onOpenAgentThread]);
   const divergenceSelection = useDivergenceSelection(transcript?.viewingDeviceId);
@@ -1420,7 +1492,22 @@ export function MobileConversation({
   // threshold does not depend on which branch is selected.
   const messageCount = transcript ? transcriptMessageCount(transcript.items) : messages.length;
   const virtualized = messageCount > MOBILE_VIRTUALIZATION_THRESHOLD;
-  const transcriptMode = virtualized ? "virtualized" : "regular";
+  // A long history opens on its newest rows, drawn plainly. The virtual list measures itself behind
+  // them and takes their place once its own newest row rests at the same spot, so nothing blinks.
+  const [fullList, setFullList] = useState<"off" | "measuring" | "shown">("off");
+  if (!virtualized && fullList !== "off") setFullList("off");
+  const virtualShown = virtualized && fullList === "shown";
+  const items = (transcript?.items ?? messages) as readonly (MobileConversationMessage | TranscriptItem<ReplicatedMessageLike>)[];
+  const itemKey = (item: (typeof items)[number]) => "kind" in item ? item.key : item.id;
+  /** The first row drawn plainly. It stays the first while rows arrive, or a chat grows long, so nothing above moves. */
+  const plainFrom = useRef<string | undefined>(undefined);
+  let plainStart = 0;
+  if (virtualized && !virtualShown) {
+    plainStart = items.findIndex((item) => itemKey(item) === plainFrom.current);
+    if (plainStart < 0) plainStart = Math.max(0, items.length - WARM_HISTORY_MAX_TURNS);
+  }
+  plainFrom.current = items[plainStart] && itemKey(items[plainStart]!);
+  const transcriptMode = virtualShown ? "virtualized" : "regular";
   const { selection, dismiss } = useTranscriptSelection(
     transcriptMode === "virtualized" ? virtualContainerRef : scrollRef,
     Boolean(onRecommendationDraft) && hasActiveConversation,
@@ -1436,18 +1523,110 @@ export function MobileConversation({
       touchFriendly
     />
   ) : null;
-  const contentSignature = `${messageCount}:${transcript?.items.at(-1)?.key ?? ""}:${lastMessage?.id ?? ""}:${lastMessage?.text.length ?? 0}:${lastMessage?.parts?.map((part) => `${part.partId}:${part.status}:${"text" in part ? part.text.length : ""}`).join(",") ?? ""}:${busy}:${screenFrame?.captureId ?? ""}`;
+  const messageIds = useMemo(() => transcript ? visibleMessageIds(transcript.items as ReplicatedTranscript["items"])
+    : messages.filter((message) => message.role !== "assistant" || message.text || message.parts?.length).map((message) => message.id),
+  [transcript?.items, transcript ? undefined : allMessages]);
+  const entrances = useMessageEntrances(messageIds);
+  /** Who spoke before each message, for the space between turns. Rows of a virtual list are not siblings, so CSS cannot see it. */
+  const spokeBefore = useMemo(() => {
+    const rows = transcript ? transcriptMessages(transcript.items as ReplicatedTranscript["items"]).map((message) => ({ id: message.messageId, role: message.role })) : messages;
+    return new Map(rows.map((message, index) => [message.id, rows[index - 1]?.role]));
+  }, [transcript?.items, transcript ? undefined : allMessages]);
+  const thinking = busy && lastMessage?.role === "user";
+  /** Changes when a row comes or goes, not when a reply grows. */
+  const rowsSignature = `${entrances.arrivals}:${thinking}:${progress ?? ""}`;
+  const contentSignature = `${rowsSignature}:${messageCount}:${transcript?.items.at(-1)?.key ?? ""}:${lastMessage?.id ?? ""}:${lastMessage?.text.length ?? 0}:${lastMessage?.parts?.map((part) => `${part.partId}:${part.status}:${"text" in part ? part.text.length : ""}`).join(",") ?? ""}:${busy}:${screenFrame?.captureId ?? ""}`;
 
   const previousCount = useRef(messageCount);
+  const virtualScrollerRef = useRef<HTMLElement | null>(null);
+  /** Where the last row rested, and until when a change of its place is a row coming or going. */
+  const rested = useRef<{ rows: string; until: number; row?: Element; top: number }>({ rows: rowsSignature, until: 0, top: 0 });
+  /** Keeps the end in view while pinned, and lets the rows glide there when one came or went. */
+  const rest = () => {
+    const virtual = virtualScrollerRef.current;
+    const scroller = scrollRef.current ?? virtual;
+    if (!scroller) return;
+    if (pinnedRef.current) scroller.scrollTop = scroller.scrollHeight;
+    const offset = (row: Element) => row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    const { until, row, top } = rested.current;
+    if (pinnedRef.current && !reducedMotion && row?.isConnected && performance.now() < until) glideFrom(scroller, top - offset(row));
+    const last = [...scroller.querySelectorAll("[data-role]")].at(-1);
+    rested.current = { ...rested.current, row: last, top: last ? offset(last) : 0 };
+    if (virtual && scroller !== virtual) takeOver(scroller, virtual);
+  };
+  /** Puts the measured list in place of the plain rows once the row being read rests at the same spot in both. */
+  const takeOver = (plain: HTMLElement, virtual: HTMLElement) => {
+    const pinned = pinnedRef.current;
+    // While following the end, wait for a still moment. A reader further up needs it only near the first plain row.
+    if (pinned ? performance.now() < rested.current.until : plain.scrollTop > plain.clientHeight / 2) return;
+    const edge = plain.getBoundingClientRect().top;
+    const rows = [...plain.querySelectorAll("[data-message-id]")];
+    const read = pinned ? rows.at(-1) : rows.find((row) => row.getBoundingClientRect().bottom > edge);
+    if (!read) return;
+    const id = read.getAttribute("data-message-id");
+    if (pinned) virtual.scrollTop = virtual.scrollHeight;
+    const same = [...virtual.querySelectorAll("[data-message-id]")].find((row) => row.getAttribute("data-message-id") === id);
+    if (!same) {
+      const index = items.findIndex((item) => "kind" in item ? transcriptMessageIds(item).includes(id!) : item.id === id);
+      if (!pinned && index >= 0) virtualRef.current?.scrollToIndex({ index, align: "start" });
+      return;
+    }
+    const shift = same.getBoundingClientRect().top - read.getBoundingClientRect().top;
+    if (Math.abs(shift) >= ROUNDING_PX) {
+      if (!pinned) virtual.scrollTop += shift;
+      return;
+    }
+    rested.current = { ...rested.current, row: undefined };
+    setFullList("shown");
+  };
+  const restRef = useRef(rest);
+  restRef.current = rest;
   useLayoutEffect(() => {
-    const scroll = scrollRef.current;
     const firstPopulation = previousCount.current === 0 && messageCount > 0;
     previousCount.current = messageCount;
-    if (firstPopulation || pinnedRef.current) {
-      if (scroll) scroll.scrollTop = scroll.scrollHeight;
-      else if (virtualized) virtualRef.current?.scrollToIndex({ index: "LAST", align: "end" });
+    if (firstPopulation) pinnedRef.current = true;
+    if (rested.current.rows !== rowsSignature) rested.current = { ...rested.current, rows: rowsSignature, until: performance.now() + ARRIVED_AFTER_MS };
+    restRef.current();
+  }, [contentSignature, rowsSignature, virtualShown, messageCount, transcript?.items]);
+  useEffect(() => {
+    if (!virtualized || fullList === "shown") return;
+    if (fullList === "measuring") {
+      const timer = setInterval(() => restRef.current(), 50);
+      return () => clearInterval(timer);
     }
-  }, [contentSignature, virtualized, messageCount, transcript?.items]);
+    const timer = setTimeout(() => setFullList("measuring"), ARRIVED_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [virtualized, fullList, entrances.arrivals]);
+  const readerMoved = useRef(false);
+  const markReader = () => { readerMoved.current = true; };
+  const scrolledTo = useRef({ top: 0, height: 0 });
+  /** Rows that settle late move the end away as well, and that must not stop the chat from following it. Only a
+   * reader moves up through a chat whose height stays the same, by touch, VoiceOver or a tap on the status bar. */
+  const leftByReader = (node: HTMLElement) => {
+    const { top, height } = scrolledTo.current;
+    scrolledTo.current = { top: node.scrollTop, height: node.scrollHeight };
+    if (node.scrollHeight === height && node.scrollTop < top - 1) markReader();
+    return readerMoved.current;
+  };
+  const onVirtualHeight = () => restRef.current();
+  /** The reader's own scroll decides at once; the list reports its end only after measuring again. */
+  const onVirtualScroll = (event: UIEvent<HTMLElement>) => {
+    const node = event.currentTarget;
+    if (!virtualShown || node !== event.target || !leftByReader(node)) return;
+    if (node.scrollHeight - node.scrollTop - node.clientHeight <= MOBILE_TRANSCRIPT_END_TOLERANCE) return;
+    pinnedRef.current = false;
+    setAwayFromEnd(true);
+  };
+  const onVirtualEnd = (atEnd: boolean) => {
+    if (!virtualShown) return;
+    if (!atEnd && pinnedRef.current && !readerMoved.current) {
+      restRef.current();
+      return;
+    }
+    if (atEnd) readerMoved.current = false;
+    pinnedRef.current = atEnd;
+    setAwayFromEnd(!atEnd);
+  };
   useEffect(() => {
     const scroll = scrollRef.current;
     const virtualContainer = virtualContainerRef.current;
@@ -1482,10 +1661,11 @@ export function MobileConversation({
       contentObserver.disconnect();
       document.removeEventListener("focusin", onFocus);
     };
-  }, [virtualized, hasActiveConversation]);
+  }, [virtualShown, hasActiveConversation]);
 
   const scrollToEnd = () => {
     pinnedRef.current = true;
+    readerMoved.current = false;
     setAwayFromEnd(false);
     const behavior = reducedMotion ? "auto" : "smooth";
     const scroll = scrollRef.current;
@@ -1498,8 +1678,10 @@ export function MobileConversation({
     </button>
   ) : null;
 
-  const renderMessage = (message: MobileConversationMessage) => <div key={message.id} data-role={message.role}>
-    <AgentDirectory.Provider value={agentDirectory}><BeautifulMessage
+  const renderMessage = (message: MobileConversationMessage) => <div key={message.id} data-role={message.role} data-after={spokeBefore.get(message.id)} data-message-id={message.id} {...entrances.of(message.id)}>
+    {voiceCallOf(message.id)?.end ? <VoiceCallMarker callId={voiceCallOf(message.id)!.callId} text={message.text} touchFriendly
+      onOpen={onOpenVoiceCall ? () => onOpenVoiceCall(voiceCallOf(message.id)!.callId, message.text) : undefined} />
+    : <AgentDirectory.Provider value={agentDirectory}><BeautifulMessage
       conversational
       foldLongUserText
       actionsWhenSettled
@@ -1515,8 +1697,9 @@ export function MobileConversation({
       onStopSpeaking={onStopSpeaking}
       onRetry={regenerateFor(message)}
       onRecommendationDraft={onRecommendationDraft}
+      onDelete={onDeleteMessages ? () => onDeleteMessages([message.id, ...(message.failure ? [message.failure.messageId] : [])]) : undefined}
       touchFriendly
-    /></AgentDirectory.Provider>
+    /></AgentDirectory.Provider>}
   </div>;
   const renderItem = (item: TranscriptItem<ReplicatedMessageLike>) => <TranscriptItemView
     key={item.key}
@@ -1525,52 +1708,69 @@ export function MobileConversation({
     renderMessage={(message) => renderMessage(toBeautifulMessage(message))}
     onAskAgain={onAskAgain}
   />;
-  const pendingAssistant = busy && lastMessage?.role === "user"
-    ? <div className="mx-auto w-full max-w-[720px] px-4 py-3 sm:px-6"><ThinkingState live={{ text: "", status: "pending" }} /></div>
-    : null;
+  const footer = <>
+    {progress ? <ConnectionProgress label={progress} /> : null}
+    {thinking ? <div className={`${MESSAGE_ENTER_CLASS} mx-auto w-full max-w-[720px] px-4 py-3 sm:px-6`}><ThinkingState live={{ text: "", status: "pending" }} /></div> : null}
+  </>;
 
+  const renderRow = (item: (typeof items)[number]) => "kind" in item ? renderItem(item) : renderMessage(item);
+  const plain = virtualShown ? null : (
+    <div key="plain" ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain" aria-live="polite"
+      {...(virtualized ? {} : { role: "region", "aria-label": "Messages" })} onTouchMove={markReader} onWheel={markReader} onKeyDown={markReader} onScroll={(event) => {
+        const node = event.currentTarget;
+        const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight <= MOBILE_TRANSCRIPT_END_TOLERANCE;
+        const byReader = leftByReader(node);
+        if (atEnd) readerMoved.current = false;
+        else if (pinnedRef.current && !byReader) return;
+        pinnedRef.current = atEnd;
+        setAwayFromEnd(!atEnd);
+        // The reader is about to run out of plain rows, so the rest of the history has to be there.
+        if (virtualized && fullList === "off" && !atEnd && node.scrollTop < node.clientHeight / 2) setFullList("measuring");
+      }}>
+      {/* A short history rests on the composer, as a chat does, rather than under the header. */}
+      <div className="mobile-chat-transcript-content flex min-h-full flex-col justify-end" style={{ paddingBottom: "calc(var(--assistant-composer-height, 0px) + 1rem)" }}>
+        {notice}
+        {items.slice(plainStart).map(renderRow)}
+        {footer}
+      </div>
+      {selectionActions}
+      {screenFrame ? <FloatingAgentScreen anchor={scrollRef} {...screenFrame} /> : null}
+    </div>
+  );
   if (virtualized) {
     return <div ref={virtualContainerRef} className="relative flex min-h-0 flex-1 flex-col" role="region" aria-label="Messages" data-transcript-mode="virtualized" data-transcript-total={messageCount}>
-      <Virtuoso
-        ref={virtualRef}
-        className="min-h-0 flex-1 overscroll-contain overflow-x-hidden!"
-        data={(transcript?.items ?? messages) as readonly (MobileConversationMessage | TranscriptItem<ReplicatedMessageLike>)[]}
-        computeItemKey={(_index, item) => "kind" in item ? item.key : item.id}
-        initialItemCount={12}
-        initialTopMostItemIndex={(transcript?.items.length ?? messages.length) - 1}
-        alignToBottom
-        increaseViewportBy={MOBILE_TRANSCRIPT_OVERSCAN}
-        atBottomThreshold={MOBILE_TRANSCRIPT_END_TOLERANCE}
-        followOutput="auto"
-        atBottomStateChange={(atBottom) => { pinnedRef.current = atBottom; setAwayFromEnd(!atBottom); }}
-        itemContent={(_index, item) => "kind" in item ? renderItem(item) : renderMessage(item)}
-        components={{
-          Header: () => <><div className="mobile-chat-top-spacer" aria-hidden="true" />{notice}</>,
-          Footer: () => <>{pendingAssistant}<div aria-hidden="true" style={{ height: "calc(var(--assistant-composer-height, 0px) + 1rem)" }} /></>,
-        }}
-      />
-      {selectionActions}
+      {plain}
+      {fullList === "off" ? null : <div key="full" className={virtualShown ? "flex min-h-0 flex-1 flex-col" : "invisible absolute inset-0 flex flex-col"}>
+        <Virtuoso
+          ref={virtualRef}
+          scrollerRef={(element) => { virtualScrollerRef.current = element instanceof HTMLElement ? element : null; }}
+          totalListHeightChanged={onVirtualHeight}
+          onScroll={onVirtualScroll}
+          onTouchMove={markReader}
+          onWheel={markReader}
+          onKeyDown={markReader}
+          className="min-h-0 flex-1 overscroll-contain overflow-x-hidden!"
+          data={items}
+          computeItemKey={(_index, item) => itemKey(item)}
+          initialItemCount={12}
+          initialTopMostItemIndex={items.length - 1}
+          alignToBottom
+          increaseViewportBy={MOBILE_TRANSCRIPT_OVERSCAN}
+          atBottomThreshold={MOBILE_TRANSCRIPT_END_TOLERANCE}
+          atBottomStateChange={onVirtualEnd}
+          itemContent={(_index, item) => renderRow(item)}
+          context={{ notice, footer }}
+          components={VIRTUAL_EDGES}
+        />
+      </div>}
+      {virtualShown ? selectionActions : null}
       {scrollToEndButton}
-      {screenFrame ? <FloatingAgentScreen anchor={virtualContainerRef} {...screenFrame} /> : null}
+      {virtualShown && screenFrame ? <FloatingAgentScreen anchor={virtualContainerRef} {...screenFrame} /> : null}
     </div>;
   }
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain" aria-label="Messages" role="region" aria-live="polite" onScroll={(event) => {
-        const node = event.currentTarget;
-        const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight <= MOBILE_TRANSCRIPT_END_TOLERANCE;
-        pinnedRef.current = atEnd;
-        setAwayFromEnd(!atEnd);
-      }}>
-        {/* A short history rests on the composer, as a chat does, rather than under the header. */}
-        <div className="mobile-chat-transcript-content flex min-h-full flex-col justify-end" style={{ paddingBottom: "calc(var(--assistant-composer-height, 0px) + 1rem)" }}>
-          {notice}
-          {transcript ? transcript.items.map(renderItem) : messages.map(renderMessage)}
-          {pendingAssistant}
-        </div>
-        {selectionActions}
-        {screenFrame ? <FloatingAgentScreen anchor={scrollRef} {...screenFrame} /> : null}
-      </div>
+      {plain}
       {scrollToEndButton}
     </div>
   );
@@ -1599,7 +1799,15 @@ function messagedAgent(
   };
 }
 
+/** Kept outside the component: a new component each render would mount the edges again and restart their motion. */
+const VIRTUAL_EDGES = {
+  Header: ({ context }: { context?: { notice?: ReactNode } }) => <><div className="mobile-chat-top-spacer" aria-hidden="true" />{context?.notice}</>,
+  Footer: ({ context }: { context?: { footer?: ReactNode } }) => <>{context?.footer}<div aria-hidden="true" style={{ height: "calc(var(--assistant-composer-height, 0px) + 1rem)" }} /></>,
+};
+
 export const MOBILE_VIRTUALIZATION_THRESHOLD = 200;
+/** Rows with fractional heights round their scroll position by up to a pixel in each list. */
+const ROUNDING_PX = 2;
 /** How close to the end still counts as at the end. Following resumes only there. */
 const MOBILE_TRANSCRIPT_END_TOLERANCE = 8;
 /** Rows rendered beyond each edge of the viewport, so a fling does not show blank space. */
@@ -1615,6 +1823,11 @@ function usePrefersReducedMotion(): boolean {
     () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false,
     () => false,
   );
+}
+
+function transcriptMessageIds(item: TranscriptItem<ReplicatedMessageLike>): string[] {
+  return item.kind === "message" ? [item.message.messageId]
+    : item.divergence.branches.flatMap((branch) => branch.items.flatMap(transcriptMessageIds));
 }
 
 /** Messages in a replicated transcript, including every branch of every divergence. */
@@ -1696,6 +1909,7 @@ function ClientSettings({
   onPreviewClientVoice(): Promise<void>;
   onStopClientVoice(): void;
 }) {
+  const [lockKeepsCall, setLockKeepsCall] = useState(readLockKeepsCall);
   const [hostCatalog, setHostCatalog] = useState<DeviceModelCatalog>();
   const enrolledHostDevice = enrolledHostDeviceId
     ? state.devices.find((device) => device.id === enrolledHostDeviceId)
@@ -1814,6 +2028,9 @@ function ClientSettings({
       <SettingsRow title="Speed"
         control={<SelectControl label="Speed" value={String(tts.speed)} onChange={speed => onTtsSpeedChange(Number(speed))} options={[0.75, 1, 1.25, 1.5].map(speed => ({ id: String(speed), label: `${speed}×` }))} />} />
       <ToggleField label="Read replies as they arrive" selected={tts.autoRead} onChange={onTtsAutoReadChange} />
+      {isNativeShell() ? <ToggleField label="Keep calls going when I lock my iPhone" selected={lockKeepsCall}
+        description="The side button locks your iPhone without hanging up. Turn off to use the iPhone call screen and its lock-screen controls. Applies to your next call."
+        onChange={enabled => { writeLockKeepsCall(enabled); setLockKeepsCall(enabled); }} /> : null}
       {tts.state.phase !== "idle" ? (
         <div role={tts.state.phase === "error" ? "alert" : "status"} className="space-y-2 text-xs text-muted-foreground">
           <p>{tts.state.message}</p>

@@ -78,7 +78,10 @@ class SyntheticSttFixtures(unittest.TestCase):
             self.assertEqual(engine.transcribe_file(path), 'hello')
             actual_rate, samples = stream.accept_waveform.call_args.args
             self.assertEqual(actual_rate, rate)
-            self.assertEqual(len(samples), rate // 5)
+            # The word keeps its own length, with the silence Parakeet needs around it.
+            lead = int(rate * 0.3)
+            self.assertEqual(len(samples), rate // 5 + 2 * lead)
+            self.assertFalse(samples[:lead].any() or samples[-lead:].any())
             self.assertAlmostEqual(float(samples.mean()), 0, places=5)
             self.assertGreater(float(samples.max()), 0.04)
 
@@ -119,11 +122,11 @@ class LiveUtterance(unittest.TestCase):
         def read(samples):
             self.reads.append(round(len(samples) / 16000, 2))
             return f'text {len(self.reads)}'
-        self.live = stt.LiveUtterance(read, on_speech=lambda: self.starts.append(1), on_pause=self.pauses.append)
+        self.live = stt.LiveUtterance(read, lambda: self.voiced, on_speech=lambda: self.starts.append(1), on_pause=self.pauses.append)
 
     def push(self, *spans):
         for seconds, loud in spans:
-            data = frames(seconds, loud)
+            data, self.voiced = frames(seconds, loud), bool(loud)
             for start in range(0, len(data), 3200):
                 self.live.push(data[start:start + 3200])
 
@@ -136,11 +139,11 @@ class LiveUtterance(unittest.TestCase):
     def test_speech_after_the_pause_is_read_again_and_quiet_words_are_not_lost(self):
         self.push((.6, 3000), (.4, 0), (.6, 3000), (.3, 0))
         self.assertEqual(self.pauses, ['text 1', 'text 3'])
-        self.push((.3, 150))  # Below Hermes' speech level, but not silence.
+        self.push((.1, 90))  # A whispered last word.
         self.assertEqual(self.live.finish(), 'text 4')
 
-    def test_a_click_is_not_speech_and_silence_is_never_read(self):
-        self.push((2, 0), (.1, 9000), (3, 0))
+    def test_silence_is_never_read(self):
+        self.push((5, 0))
         self.assertEqual((self.reads, self.starts, self.live.finish() if not self.live._first else ''), ([], [], ''))
 
     def test_long_speech_is_closed_at_a_pause_so_each_reading_stays_short(self):

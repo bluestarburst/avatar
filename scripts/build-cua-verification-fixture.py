@@ -16,7 +16,7 @@ if app.suffix != '.app' or app.exists():
     parser.error('Choose a new .app output path; existing artifacts are preserved.')
 if args.receipt and (args.receipt.exists() or not args.receipt.resolve().parent.is_dir()):
     parser.error('Choose a fresh receipt path with an existing parent directory.')
-source = Path(__file__).resolve().parents[1] / 'experiments/avatar-feasibility/tests/cua-verification-fixture.swift'
+source = Path(__file__).resolve().parents[1] / 'packages/avatar-presentation/tests/cua-verification-fixture.swift'
 contents = app / 'Contents'
 macos = contents / 'MacOS'
 macos.mkdir(parents=True)

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { nextSpeechSentence, ResponseSpeech } from "../src/speech/responseSpeech.js";
+import { nextSpeechSentence, ResponseSpeech, spokenText } from "../src/speech/responseSpeech.js";
 import type { CanonicalConversationMessage } from "../src/conversation/workspaceProtocol.js";
 
 afterEach(() => vi.useRealTimers());
@@ -175,3 +175,10 @@ it("skips only a clause whose playback fails, so the reply's later clauses still
   owner.observe([finished], true);
   await vi.waitFor(() => expect(spoken).toEqual(["One.", "Three."]));
 });
+
+it.each([
+  ["Saved to C:\\Users\\sam\\Documents\\plan.txt and /home/sam/notes.md today.", "Saved to plan.txt and notes.md today."],
+  ["Great news! 🎉👍🏽", "Great news!"],
+  ["It is worth $500B, up from 1.8T.", "It is worth 500 billion dollars, up from 1.8 trillion."],
+  ["Choose and/or 3/4 at 5 KB.", "Choose and/or 3/4 at 5 KB."],
+])("says %j the way a person would", (text, spoken) => expect(spokenText(text)).toBe(spoken));

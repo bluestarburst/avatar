@@ -4,7 +4,7 @@ import { Check, ChevronRight, CircleAlert, CircleSlash, Split, TriangleAlert } f
 import { Spinner, cn } from "../design/index.js";
 import type { PlacedWorker, WorkerLink, WorkerStatus } from "./workerThreads.js";
 
-export type WorkerNavigationValue = { openThreadId?: string; open(worker: WorkerLink): void };
+export type WorkerNavigationValue = { openThreadId?: string; open(worker: WorkerLink): void; openCall(callId: string, title: string): void };
 
 export const WorkerNavigation = createContext<WorkerNavigationValue | null>(null);
 

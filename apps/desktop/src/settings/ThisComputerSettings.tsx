@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { DeviceRuntimeSnapshot } from "@assistant/core/browser";
 import { type NativeReplicationStore } from "@assistant/core/conversation";
 import { DEFAULT_MAX_VRAM_PERCENT, cappedGpuBytes, effectiveMaxVramPercent } from "@assistant/core/harness-fleet";
+import { FileSearchSettings } from "../components/FileSearchSettings.js";
 import { InferenceHostingSettings } from "../components/InferenceHostingSettings.js";
 import { LaunchAtLoginSettings } from "../components/LaunchAtLoginSettings.js";
 import { RuntimeInstallationsSettings } from "../components/RuntimeInstallationsSettings.js";
@@ -109,6 +110,7 @@ export function ThisComputerSettings({ client, replica, onSaved, onOpenProviders
           {snapshot && replica ? <DeviceMemoryMeter deviceId={client.deviceId} view={snapshot} replica={replica} /> : null}
         </SettingsSection>
         <OpenCodeSettings client={client} runtime={snapshot} onSnapshot={saveSnapshot} />
+        {client.local ? <FileSearchSettings /> : null}
         {client.local ? <LaunchAtLoginSettings /> : null}
         {client.local ? <InferenceHostingSettings client={client}
           enabled={snapshot?.inferenceHostingEnabled ?? false} /> : null}

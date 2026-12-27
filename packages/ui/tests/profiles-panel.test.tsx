@@ -65,7 +65,7 @@ describe("ProfilesPanel", () => {
     });
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /^Curiosity/ }));
-    expect(await screen.findByText(/Explores topics on its own/)).toBeTruthy();
+    expect(await screen.findByText(/makes small things of its own/)).toBeTruthy();
     // A background profile picks one computer, not a set of switches.
     expect(screen.queryByRole("switch", { name: "Travel laptop" })).toBeNull();
     await user.click(screen.getByRole("switch", { name: "Run in the background" }));

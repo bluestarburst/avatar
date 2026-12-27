@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { moodWeight, setPersonality } from "../../../experiments/avatar-feasibility/src/personality.js";
+import { moodWeight, setPersonality } from "../../../packages/avatar-presentation/src/personality.js";
 
 it("fades only the matching facial expression to neutral at expiry", () => {
   setPersonality({ gestureFrequency: .5, movementEnergy: .5, expressiveness: 1,

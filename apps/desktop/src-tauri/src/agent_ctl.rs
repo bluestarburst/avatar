@@ -9,7 +9,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 /// Hermes sets this in every process it launches, so `avatar` run by an
 /// agent identifies itself. The owner's own terminal does not carry it.
-pub(crate) use protocol::{CALLER_AGENT, CALLER_ENV};
+pub(crate) use protocol::{endpoint, CALLER_AGENT, CALLER_ENV};
 
 const COMMAND_DISPLAY_LIMIT: usize = 600;
 
@@ -270,7 +270,7 @@ fn approval_view(request: &ControlRequest) -> Option<ApprovalView> {
         ),
         ControlRequest::MindForget { id } => (
             "Make Avatar forget this?".to_string(),
-            "Removes a learned item, interest or discovery from Avatar's personality state.".to_string(),
+            "Removes a learned item, an interest, or something from Avatar's hobbies with its files.".to_string(),
             format!("avatar mind forget {id}"),
             vec![row("Item", id.clone())],
         ),
@@ -347,6 +347,8 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
                 "profiles list",
                 "profiles put",
                 "profiles remove",
+                "files find <request>",
+                "files change <json|->",
                 "history list <conversation> [--limit N]",
                 "history remove <conversation> <message-id>...",
                 "model-configs list",
@@ -387,19 +389,24 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
                 "mind",
                 "mind conversation",
                 "mind propose <json|->",
-                "mind discovery <json|->",
-                "mind interests",
+                "mind offer <run-id>",
+                "mind choose <json|->",
+                "mind finish <json|->",
                 "mind context",
                 "mind memory-saved <text> [--removed]",
                 "mind accept|reject <id>",
                 "mind forget <id>",
-                "mind reset <mood|interests|discoveries|learned|all>",
+                "mind reset <mood|interests|hobbies|learned|all>",
                 "capabilities"
             ]
         })),
         ControlRequest::ConfigRead { hosts_only } => {
             crate::self_config::config_read(&app, hosts_only).await
         }
+        ControlRequest::FilesFind { request, computer } => crate::file_search::find(&app, &request, computer.as_deref()).await,
+        // Asks for approval itself, once it knows every exact file.
+        ControlRequest::FilesChange { change } => crate::file_changes::change(&app, change).await,
+        ControlRequest::FilesProvide { tool, input } => crate::file_search::provide(&app, &tool, input).await,
         ControlRequest::ModelConfigsList => crate::self_config::model_configs_list(&app).await,
         ControlRequest::SkillsStatus => crate::hermes_backend::skills_status(&app),
         ControlRequest::SkillsReset { name } => crate::hermes_backend::skills_reset(&app, name.as_deref()),
@@ -423,19 +430,21 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
         }
         ControlRequest::Activity => crate::avatar_activity::snapshot(&app).await,
         ControlRequest::ActivityAdmit { profile, idle_seconds } => crate::avatar_activity::admit(&app, &profile, idle_seconds).await,
+        ControlRequest::ActivityDoing { profile, run_id, word } => crate::avatar_activity::doing(&app, &profile, &run_id, &word).await,
         ControlRequest::ActivityRelease { profile, run_id } => crate::avatar_activity::release(&app, &profile, &run_id).await,
-        ControlRequest::MindRead => crate::avatar_mind::read(&app).map(|mind| mind.public(crate::avatar_mind::now_ms())),
+        ControlRequest::MindRead => crate::avatar_mind::public(&app),
         ControlRequest::MindConversation { run_id } => crate::avatar_mind::conversation(&app, &run_id).await,
         ControlRequest::MindPropose { proposal } => crate::avatar_activity::commit_result("personality", proposal["runId"].as_str().unwrap_or_default(), || crate::avatar_mind::propose(&app, &proposal)),
-        ControlRequest::MindDiscovery { discovery } => crate::avatar_activity::commit_result("curiosity", discovery["runId"].as_str().unwrap_or_default(), || crate::avatar_mind::update(&app, |mind, now| mind.record_discovery(&discovery, now))),
-        ControlRequest::MindInterests => crate::avatar_mind::interests(&app),
+        ControlRequest::MindOffer { run_id } => crate::avatar_activity::commit_result("curiosity", &run_id, || crate::avatar_mind::offer(&app, &run_id)),
+        ControlRequest::MindChoose { choice } => crate::avatar_activity::commit_claimed("curiosity", choice["runId"].as_str().unwrap_or_default(), |until| crate::avatar_mind::choose(&app, &choice, until)),
+        ControlRequest::MindFinish { result } => crate::avatar_activity::commit_result("curiosity", result["runId"].as_str().unwrap_or_default(), || crate::avatar_mind::finish(&app, &result)),
         ControlRequest::MindContext => crate::avatar_mind::read(&app).map(|mind| json!({ "context": mind.context(crate::avatar_mind::now_ms(), crate::hermes_backend::background_extras_on()) })),
         ControlRequest::MindMemorySaved { text, removed } => {
             crate::avatar_mind::update(&app, |mind, _| Ok(json!({ "matched": mind.memory_receipt(&text, removed) })))
         }
-        ControlRequest::MindReview { id, accept } => crate::avatar_mind::owner_change(&app, &json!({ "action": "review", "id": id, "accept": accept })),
-        ControlRequest::MindForget { id } => crate::avatar_mind::owner_change(&app, &json!({ "action": "forget", "id": id })),
-        ControlRequest::MindReset { scope } => crate::avatar_mind::owner_change(&app, &json!({ "action": "reset", "scope": scope })),
+        ControlRequest::MindReview { id, accept } => crate::avatar_mind::owner_change(&app, &json!({ "action": "review", "id": id, "accept": accept })).await,
+        ControlRequest::MindForget { id } => crate::avatar_mind::owner_change(&app, &json!({ "action": "forget", "id": id })).await,
+        ControlRequest::MindReset { scope } => crate::avatar_mind::owner_change(&app, &json!({ "action": "reset", "scope": scope })).await,
         ControlRequest::ModelConfigsPut { config } => {
             crate::self_config::model_configs_put(&app, config).await
         }
@@ -871,6 +880,7 @@ mod tests {
         r#"{"command":"skills_status"}"#,
         r#"{"command":"ui_actions"}"#,
         r#"{"command":"history_list","conversation_id":"assistant-companion","limit":20}"#,
+        r#"{"command":"files_find","request":"my lease"}"#,
     ];
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]

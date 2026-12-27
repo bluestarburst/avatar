@@ -1,6 +1,6 @@
 import { HoverPopover, type ConversationPart } from "@assistant/ui";
-import { Check, CircleAlert, Clipboard, FileText, LoaderCircle, RotateCcw, Square, Trash2, Volume2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Check, CircleAlert, Copy, FileText, LoaderCircle, RotateCcw, Square, Trash2, Volume2, X } from "lucide-react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { Button } from "../atoms/Button.js";
 import StreamingText from "../primitives/StreamingText.js";
 import LoadingState from "../primitives/LoadingState.js";
@@ -31,6 +31,7 @@ import { parseSettingsForm } from "./parseSettingsForm.js";
 import { parseApprovalPrompt } from "./parseApprovalPrompt.js";
 import { BeautifulFineTune } from "./BeautifulFineTune.js";
 import { BeautifulSettingsForm } from "./BeautifulSettingsForm.js";
+import { FileResults } from "./FileResults.js";
 import { BeautifulApprovalSummary } from "./BeautifulApprovalPrompt.js";
 
 export interface BeautifulMessageMetrics {
@@ -263,13 +264,12 @@ export function ReportLinks({ reports, load, open }: { reports: readonly ReportR
 }
 
 /** A failed message is marked by one icon; the reason and Regenerate are behind it. */
-function FailureMark({ failure, onRegenerate, onPrompt, touchFriendly }: {
+function FailureMark({ failure, onRegenerate, touchFriendly }: {
   failure: MessageFailure;
   onRegenerate?: () => void | Promise<void>;
-  onPrompt: boolean;
   touchFriendly: boolean;
 }) {
-  return <HoverPopover label="Message failed" triggerClassName={`message-failure text-red ${touchFriendly ? "size-11" : "size-8"} ${onPrompt ? "-mx-2" : "-me-3"}`}
+  return <HoverPopover label="Message failed" triggerClassName={`message-failure text-red ${touchFriendly ? "size-11" : "size-8"} -mx-2`}
     trigger={<CircleAlert size={16} aria-hidden="true" />}>
     {(close) => <div className="flex flex-col items-start gap-2">
       <p className="whitespace-pre-line">{failure.text}</p>
@@ -322,18 +322,32 @@ export function BeautifulMessage({ message, pending, speaking, speechPreparing =
     ? parts.filter((part): part is Extract<ConversationPart, { kind: "reasoning" }> => part.kind === "reasoning" && Boolean(part.text))
     : [];
   const segments = timelineSegments(parts.filter(part => part.kind !== "reasoning"));
-  const actionClassName = `${touchFriendly ? "size-11 min-h-11" : "size-8"} p-0 rounded-control text-ink-2 hover:text-ink`;
+  // Beside plain words the actions sit right after them. Anything richer lays itself out over the full column.
+  const plain = segments.every((segment) => segment.kind === "part" && segment.part.kind === "text") && !/```|^\s*\||!\[/m.test(text);
   const diagnostics = showDiagnostics && !isUser ? formatMessageDiagnostics(message) : null;
   const failure = message.failure ?? replyFailure(message);
-  const failureMark = failure ? <FailureMark failure={failure} onRegenerate={onRetry} onPrompt={isUser} touchFriendly={touchFriendly} /> : null;
+  const failureMark = failure ? <FailureMark failure={failure} onRegenerate={onRetry} touchFriendly={touchFriendly} /> : null;
   const showActions = !actionsWhenSettled || (!pending && message.status !== "streaming" && message.status !== "pending");
-  const deleteAction = onDelete && showActions && !pending ? confirmDelete
-    ? <span className="flex items-center gap-1 text-[12px]">
-      <Button variant="quiet" type="button" onClick={() => { setConfirmDelete(false); void onDelete(); }} aria-label="Confirm delete message" className={`${touchFriendly ? "min-h-11" : "h-8"} px-2 text-red`}>Delete</Button>
-      <Button variant="quiet" type="button" onClick={() => setConfirmDelete(false)} aria-label="Keep message" className={`${touchFriendly ? "min-h-11" : "h-8"} px-2`}>Keep</Button>
-    </span>
-    : <Button variant="quiet" type="button" onClick={() => setConfirmDelete(true)} aria-label="Delete message" className={actionClassName}><Trash2 size={14} /></Button>
-    : null;
+  const canAct = showActions && !pending;
+  const canSpeak = canAct && Boolean(text) && message.role === "assistant" && showSpeechAction;
+  const articleRef = useRef<HTMLElement>(null);
+  // Without a pointer to hover with, a tap on the message shows its actions and a tap elsewhere puts them away.
+  const [tapped, setTapped] = useState(false);
+  useEffect(() => {
+    if (!tapped) return;
+    const away = (event: PointerEvent) => {
+      if (event.target instanceof Node && articleRef.current?.contains(event.target)) return;
+      setTapped(false);
+      setConfirmDelete(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [tapped]);
+  const tap = (event: MouseEvent) => {
+    if (event.target instanceof Element && event.target.closest("a, button, input, textarea, select, summary, [role=button]")) return;
+    if (window.getSelection()?.toString()) return;
+    setTapped((shown) => !shown);
+  };
 
   async function copy() {
     if (!text) return;
@@ -346,15 +360,36 @@ export function BeautifulMessage({ message, pending, speaking, speechPreparing =
     }
   }
 
+  const actionClassName = `${touchFriendly ? "size-11" : "size-7"} p-0 rounded-control text-ink-3 hover:text-ink`;
+  const revealed = confirmDelete || speaking || tapped;
+  // A row with nothing to read, such as a marker, keeps its place in the middle.
+  const floating = touchFriendly || !text;
+  const actions = canAct && (text || onDelete) ? <div role="group" aria-label="Message actions"
+    className={`message-actions flex shrink-0 items-center transition-opacity focus-within:opacity-100 ${floating ? `absolute top-1/2 z-10 -translate-y-1/2 ${isUser ? "left-0" : "right-0"}` : isUser ? "" : "min-w-[84px]"} ${touchFriendly
+      ? `rounded-full bg-surface shadow-overlay ${revealed ? "" : "pointer-events-none opacity-0"}`
+      : `group-hover/message:opacity-100 [@media(hover:none)]:opacity-100 ${revealed ? "" : "opacity-0"}`}`}>
+    {confirmDelete && onDelete ? <>
+      <Button variant="quiet" type="button" onClick={() => { setConfirmDelete(false); void onDelete(); }} aria-label="Confirm delete message" className={`${touchFriendly ? "h-11 px-3" : "h-7 px-2"} text-[12px] text-red`}>Delete</Button>
+      <Button variant="quiet" type="button" onClick={() => setConfirmDelete(false)} aria-label="Keep message" className={actionClassName}><X size={14} /></Button>
+    </> : <>
+      {text ? <Button variant="quiet" type="button" onClick={() => void copy()} aria-label={copied ? "Copied" : message.role === "assistant" ? "Copy response" : "Copy message"} className={actionClassName}>{copied ? <Check size={14} /> : <Copy size={14} />}</Button> : null}
+      {canSpeak ? <Button variant="quiet" type="button" onClick={() => speaking ? onStopSpeaking() : onSpeak(text)} aria-label={speaking ? speechPreparing ? "Cancel speech preparation" : "Stop speech playback" : "Read message aloud"} className={actionClassName}>{speechPreparing && speaking ? <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" /> : speaking ? <Square size={14} /> : <Volume2 size={14} />}</Button> : null}
+      {onDelete ? <Button variant="quiet" type="button" onClick={() => setConfirmDelete(true)} aria-label="Delete message" className={actionClassName}><Trash2 size={14} /></Button> : null}
+    </>}
+  </div> : null;
+
   return (
-    <article className={`beautiful-message group/message mx-auto flex w-full max-w-[720px] flex-col px-4 py-3 sm:px-6 ${isUser ? "items-end" : "items-start"}`} aria-label={`${message.role} message`} data-route={!isUser && message.role === "assistant" && message.route ? message.route : undefined}>
-      <div className="flex w-full items-center gap-1"><div className={`flex min-w-0 flex-1 flex-col gap-3 ${isUser ? "items-end" : "items-start"}`}>
+    <article ref={articleRef} onClick={touchFriendly && actions ? tap : undefined}
+      className={`beautiful-message group/message mx-auto flex w-full max-w-[720px] flex-col px-4 sm:px-6 ${isUser ? "items-end pb-1 pt-4" : "items-start py-1"}`} aria-label={`${message.role} message`} data-route={!isUser && message.role === "assistant" && message.route ? message.route : undefined}>
+      {/* A prompt rests on the right edge, so its actions are on its other side. */}
+      <div className={`relative flex w-full items-center gap-1 ${isUser ? "justify-end" : ""}`}>{isUser ? actions : null}<div className={`flex min-w-0 flex-col gap-3 ${isUser ? "max-w-[85%] items-end" : `items-start ${plain ? "" : "flex-1"}`}`}>
         {reasoning.map(part => <ThinkingState key={part.partId} live={{ text: part.text, status: terminalStatus ?? part.status }} />)}
         {pending && !terminalStatus && !text && !(conversational && activeTools.length > 0) && reasoning.length === 0
           ? <LoadingState label={showThinking ? "Thinking" : "Responding"} variant="Dots" /> : null}
         {conversational && activeTools.length > 0 ? <p role="status" className="text-sm text-ink-2">{activeTools.some(tool => tool.toolStatus === "approval_required") ? "Your approval is needed." : "Working on your request…"}</p> : null}
         {segments.map((segment) => {
           if (segment.kind === "settings") return <div key={segment.key} className="w-full"><BeautifulSettingsForm data={segment.data} touchFriendly={touchFriendly} /></div>;
+          if (segment.kind === "files") return <FileResults key={segment.key} data={segment.data} touchFriendly={touchFriendly} />;
           if (segment.kind === "agents") return <AgentMessageMarker key={segment.key} calls={segment.tools} touchFriendly={touchFriendly} />;
           if (segment.kind === "tools") return <div key={segment.key} className="flex w-full flex-col gap-2">
             <ToolActivity tools={segment.tools} streaming={message.status === "streaming"} hideTitles={conversational} touchFriendly={touchFriendly} />
@@ -362,7 +397,7 @@ export function BeautifulMessage({ message, pending, speaking, speechPreparing =
             {segment.tools.map((tool) => tool.resultImages?.length ? <ConversationImage key={tool.toolCallId} part={tool} load={loadToolResultImage} resultVersion={message.status} /> : null)}
           </div>;
           const { part } = segment;
-          if (part.kind === "text") return <div key={part.partId} className={isUser ? "max-w-[85%] rounded-card bg-field px-3.5 py-2 text-ink shadow-hairline" : "flex w-full flex-col gap-3 text-ink"}>
+          if (part.kind === "text") return <div key={part.partId} className={isUser ? "rounded-card bg-field px-3.5 py-2 text-ink shadow-hairline" : "flex w-full flex-col gap-3 text-ink"}>
             {isUser && foldLongUserText ? <CollapsibleUserText text={part.text} />
               : <BeautifulText text={part.text} status={terminalStatus ?? part.status} onRecommendationDraft={message.role === "assistant" ? onRecommendationDraft : undefined} touchFriendly={touchFriendly} />}
             {part.resultReports?.length ? <ReportLinks reports={part.resultReports} load={loadReport} open={onOpenReport} /> : null}
@@ -374,22 +409,13 @@ export function BeautifulMessage({ message, pending, speaking, speechPreparing =
           if (part.kind === "status") return <p key={part.partId} className="text-[12px] text-ink-2">{part.statusLabel}</p>;
           return null;
         })}
-        {!hasText && text ? <div className={isUser ? "max-w-[85%] rounded-card bg-field px-3.5 py-2 text-ink shadow-hairline" : "w-full text-ink"}>{isUser && foldLongUserText ? <CollapsibleUserText text={text} />
+        {!hasText && text ? <div className={isUser ? "rounded-card bg-field px-3.5 py-2 text-ink shadow-hairline" : "w-full text-ink"}>{isUser && foldLongUserText ? <CollapsibleUserText text={text} />
           : <BeautifulText text={text} status={message.status ?? (pending ? "streaming" : "final")} onRecommendationDraft={message.role === "assistant" ? onRecommendationDraft : undefined} touchFriendly={touchFriendly} />}</div> : null}
-      </div>{isUser ? failureMark : null}</div>
-      {message.role !== "assistant" && deleteAction ? <div className={`message-actions mt-1 flex gap-1 transition-opacity focus-within:opacity-100 group-hover/message:opacity-100 ${confirmDelete ? "opacity-100" : touchFriendly ? "opacity-70" : "opacity-0"}`}>{deleteAction}</div> : null}
-      {!isUser && message.role === "assistant" && (failureMark || (showActions && (text || deleteAction)) || diagnostics) ? <div className="message-actions mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-        {failureMark}
-        {showActions && (text || deleteAction) ? <div className="flex gap-1 opacity-70 transition-opacity group-hover/message:opacity-100">
-          {text ? <Button variant="quiet" type="button" onClick={() => void copy()} aria-label={copied ? "Copied" : "Copy response"} className={actionClassName}>{copied ? <Check size={14} /> : <Clipboard size={14} />}</Button> : null}
-          {text && showSpeechAction ? <Button variant="quiet" type="button" onClick={() => speaking ? onStopSpeaking() : onSpeak(text)} aria-label={speaking ? speechPreparing ? "Cancel speech preparation" : "Stop speech playback" : "Read message aloud"} className={actionClassName}>{speechPreparing && speaking ? <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" /> : speaking ? <Square size={14} /> : <Volume2 size={14} />}</Button> : null}
-          {deleteAction}
-        </div> : null}
-        {diagnostics ? <div data-slot="message-diagnostics" className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] leading-4 text-ink-2">
-          {diagnostics.speed ? <span title={diagnostics.speedTitle}>{diagnostics.speed}</span> : null}
-          {diagnostics.speed && diagnostics.routeText ? <span aria-hidden="true">·</span> : null}
-          {diagnostics.routeText ? <span className="break-all">{diagnostics.routeText}</span> : null}
-        </div> : null}
+      </div>{failureMark}{isUser ? null : actions}</div>
+      {diagnostics ? <div data-slot="message-diagnostics" className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] leading-4 text-ink-2">
+        {diagnostics.speed ? <span title={diagnostics.speedTitle}>{diagnostics.speed}</span> : null}
+        {diagnostics.speed && diagnostics.routeText ? <span aria-hidden="true">·</span> : null}
+        {diagnostics.routeText ? <span className="break-all">{diagnostics.routeText}</span> : null}
       </div> : null}
     </article>
   );

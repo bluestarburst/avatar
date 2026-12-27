@@ -30,6 +30,8 @@ export interface WorkerLink {
   /** The parent user turn the worker was handed from, when it was recorded. */
   parentTurnId: string | null;
   startedAt?: string;
+  /** Set for a voice call shown on its own: its messages are part of `threadId`. */
+  callId?: string;
 }
 
 const BUILT_IN_PROFILE_NAMES: Record<string, string> = {

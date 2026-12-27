@@ -153,13 +153,83 @@ export function patchIosCallInfo(source, microphoneUsage = IOS_MICROPHONE_USAGE)
   return next.replace(
     versionLine,
     `${versionLine}        NSMicrophoneUsageDescription: ${JSON.stringify(microphoneUsage)}\n`
-      + "        UIBackgroundModes:\n          - voip\n",
+      + "        UIBackgroundModes:\n          - voip\n          - audio\n",
   );
+}
+
+/** Files brought from a computer land in the app's folder, which the Files app shows with these keys. */
+export function patchIosFilesInfo(source) {
+  const next = source.replace(/^        (?:UIFileSharingEnabled|LSSupportsOpeningDocumentsInPlace):[^\n]*\n/gm, "");
+  const versionLine = next.match(/^        CFBundleVersion: [^\n]+\n/m)?.[0];
+  if (!versionLine) throw new Error("The generated iOS project no longer has the expected Info.plist properties.");
+  return next.replace(versionLine, `${versionLine}        UIFileSharingEnabled: true\n        LSSupportsOpeningDocumentsInPlace: true\n`);
+}
+
+/** OpenRTC's network stack uses libresolv, which Tauri's `frameworks` setting cannot name. */
+export function patchIosSystemLibraries(source) {
+  const next = source.replace(/^      - sdk: libresolv\.tbd\n/gm, "");
+  const marker = "      - sdk: Security.framework\n";
+  if (!next.includes(marker)) throw new Error("The generated iOS project no longer has the expected system framework list.");
+  return next.replace(marker, `${marker}      - sdk: libresolv.tbd\n`);
+}
+
+export const IOS_CALL_ACTIVITY = "AvatarCallActivity";
+
+/**
+ * The call panel (apps/mobile/ios/call-activity) is a Live Activity: its views
+ * live in a widget extension, and its types are compiled into the app as well.
+ */
+export function patchIosCallActivity(source) {
+  const start = source.indexOf(`  ${IOS_CALL_ACTIVITY}:\n`);
+  let next = (start < 0 ? source : source.slice(0, start))
+    .replace(/^      - path: CallActivity\/(?:App|Shared)\n/gm, "")
+    .replace(/^        NSSupportsLiveActivities:[^\n]*\n/gm, "")
+    .replace(/^      - target: AvatarCallActivity\n/gm, "");
+  // Tauri's unused target template lists the same sources above the app target.
+  const targets = next.search(/^targets:\n/m);
+  const sources = "      - path: Sources\n", libraries = "      - sdk: Security.framework\n";
+  const short = next.match(/^        CFBundleShortVersionString: [^\n]+\n/m)?.[0];
+  const version = next.match(/^        CFBundleVersion: [^\n]+\n/m)?.[0];
+  const bundleId = next.match(/^      PRODUCT_BUNDLE_IDENTIFIER: ([^\s]+)\n/m)?.[1];
+  if (targets < 0 || !next.includes(sources, targets) || !next.includes(libraries) || !short || !version || !bundleId) {
+    throw new Error("The generated iOS project no longer has the layout the call panel needs.");
+  }
+  next = (next.slice(0, targets) + next.slice(targets)
+    .replace(sources, `${sources}      - path: CallActivity/App\n      - path: CallActivity/Shared\n`))
+    .replace(libraries, `${libraries}      - target: ${IOS_CALL_ACTIVITY}\n`)
+    .replace(version, `${version}        NSSupportsLiveActivities: true\n`);
+  // A team set on the app target must also sign the extension.
+  const team = next.match(/^        DEVELOPMENT_TEAM: [^\n]+\n/m)?.[0] ?? "";
+  return `${next.replace(/\n*$/, "\n")}  ${IOS_CALL_ACTIVITY}:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: CallActivity/Shared
+      - path: CallActivity/Widget
+    info:
+      path: CallActivity/Info.plist
+      properties:
+        CFBundleDisplayName: Avatar
+${short}${version}        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      groups: [app]
+      base:
+        PRODUCT_NAME: ${IOS_CALL_ACTIVITY}
+        PRODUCT_BUNDLE_IDENTIFIER: ${bundleId}.call
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+        VALID_ARCHS: arm64
+${team}`;
 }
 
 /** Splice the committed tao scene workaround into Tauri's generated main.mm. */
 export function patchIosMainSource(source, workaround) {
-  const block = workaroundBegin + workaround.replace(/\n*$/, "\n") + workaroundEnd;
+  source = source.replace("\tffi::start_app();", "\tavatar_call_activity_start();\n\tffi::start_app();")
+    .replace("\tavatar_call_activity_start();\n\tavatar_call_activity_start();\n", "\tavatar_call_activity_start();\n");
+  const block = workaroundBegin + 'extern "C" void avatar_call_activity_start(void);\n' + workaround.replace(/\n*$/, "\n") + workaroundEnd;
   const existing = source.indexOf(workaroundBegin);
   if (existing >= 0) {
     const end = source.indexOf(workaroundEnd, existing);

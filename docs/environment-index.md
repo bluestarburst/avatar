@@ -15,11 +15,11 @@ Static references include optional flags, test fixtures, SDK constants and names
 | `ASSISTANT_AUTH_CALLBACK_HOST` | local review | packages/core/src/authProvider.ts |
 | `ASSISTANT_AUTH_CALLBACK_SCHEME` | local review | apps/desktop/src/providerAuth.ts |
 | `ASSISTANT_AVATAR_GUIDANCE_VERSION` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
-| `ASSISTANT_AVATAR_INITIAL_IDLE_ALT_PATH` | local review | experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/tray.rs |
-| `ASSISTANT_AVATAR_INITIAL_IDLE_PATH` | local review | experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/tray.rs |
-| `ASSISTANT_AVATAR_INITIAL_MODEL_PATH` | local review | experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/tray.rs |
-| `ASSISTANT_AVATAR_INITIAL_THINKING_PATH` | local review | experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/tray.rs |
-| `ASSISTANT_AVATAR_INITIAL_WAVE_PATH` | local review | experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/tray.rs |
+| `ASSISTANT_AVATAR_INITIAL_IDLE_ALT_PATH` | local review | packages/avatar-presentation/native/tauri-plugin-assistant-avatar-overlay/src/tray.rs |
+| `ASSISTANT_AVATAR_INITIAL_IDLE_PATH` | local review | packages/avatar-presentation/native/tauri-plugin-assistant-avatar-overlay/src/tray.rs |
+| `ASSISTANT_AVATAR_INITIAL_MODEL_PATH` | local review | packages/avatar-presentation/native/tauri-plugin-assistant-avatar-overlay/src/tray.rs |
+| `ASSISTANT_AVATAR_INITIAL_THINKING_PATH` | local review | packages/avatar-presentation/native/tauri-plugin-assistant-avatar-overlay/src/tray.rs |
+| `ASSISTANT_AVATAR_INITIAL_WAVE_PATH` | local review | packages/avatar-presentation/native/tauri-plugin-assistant-avatar-overlay/src/tray.rs |
 | `ASSISTANT_AVATAR_MODE` | local review | apps/desktop/src-tauri/src/hermes_companion.py |
 | `ASSISTANT_AVATAR_MOTION_SKILL` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `ASSISTANT_BUNDLED_SKILLS_DIR` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
@@ -48,7 +48,7 @@ Static references include optional flags, test fixtures, SDK constants and names
 | `ASSISTANT_CONVERSATION_SNAPSHOT_MAX_TOTAL_BYTES` | local review | packages/core/src/conversation/workspaceProtocol.ts |
 | `ASSISTANT_CONVERSATION_TARGET_PAGE_BYTES` | local review | packages/core/src/conversation/workspaceProtocol.ts |
 | `ASSISTANT_CONVERSATION_WORKSPACE_PROTOCOL_VERSION` | local review | apps/desktop/src/conversationWorkspaceHostProtocol.ts |
-| `ASSISTANT_CORE_SOURCE_ROOT` | local review | experiments/avatar-feasibility/README.md |
+| `ASSISTANT_CORE_SOURCE_ROOT` | local review | packages/avatar-presentation/README.md |
 | `ASSISTANT_CREDENTIAL_STORE` | restricted | apps/desktop/src-tauri/src/pairing_identity.rs |
 | `ASSISTANT_CTL_APPROVAL_TTL_SECS` | local review | apps/desktop/src-tauri/src/self_config_approval.rs |
 | `ASSISTANT_CTL_CALLER` | local review | ARCHITECTURE.md |
@@ -75,7 +75,8 @@ Static references include optional flags, test fixtures, SDK constants and names
 | `ASSISTANT_FABRIC_CALLER_PUBLIC_KEY` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `ASSISTANT_FABRIC_MCP_SERVERS` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `ASSISTANT_FABRIC_PATH` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
-| `ASSISTANT_GOAL_BOOKMARK_CONTRACT` | local review | experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/src/guidance_goal.rs |
+| `ASSISTANT_FILE_SEARCH_IDLE_SECONDS` | local review | apps/desktop/src-tauri/src/file_search.rs |
+| `ASSISTANT_GOAL_BOOKMARK_CONTRACT` | local review | packages/avatar-presentation/native/tauri-plugin-assistant-avatar-overlay/src/guidance_goal.rs |
 | `ASSISTANT_HARNESS_CHANNEL_DESCRIPTOR` | local review | packages/core/src/browser.ts |
 | `ASSISTANT_HARNESS_CHANNEL_ID` | local review | packages/core/src/browser.ts |
 | `ASSISTANT_HARNESS_CHANNEL_SCOPE` | local review | packages/core/src/harness-fleet/channel.ts |
@@ -185,12 +186,12 @@ Static references include optional flags, test fixtures, SDK constants and names
 | `AVATAR_BACKEND` | local review | apps/desktop/src-tauri/src/fast_llama.rs |
 | `AVATAR_BACKGROUND` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `AVATAR_BINDING` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
-| `AVATAR_CHAT_TEST_SOURCE` | local review | experiments/avatar-feasibility/tests/avatar-chat-scroll.test.mjs |
-| `AVATAR_CORE_OK_20261003` | local review | experiments/avatar-feasibility/tests/avatar-chat-scroll.test.mjs |
+| `AVATAR_CHAT_TEST_SOURCE` | local review | packages/avatar-presentation/tests/avatar-chat-scroll.test.mjs |
+| `AVATAR_CORE_OK_20261003` | local review | packages/avatar-presentation/tests/avatar-chat-scroll.test.mjs |
 | `AVATAR_DELIVERY_ID` | local review | scripts/hermes-avatar-handoffs.py |
 | `AVATAR_DOCTOR` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
-| `AVATAR_FLOATING_TEST_SOURCE` | local review | experiments/avatar-feasibility/tests/floating-panel.test.mjs |
-| `AVATAR_FRONTEND_TEST_SOURCE` | local review | experiments/avatar-feasibility/tests/avatar-frontend.test.mjs |
+| `AVATAR_FLOATING_TEST_SOURCE` | local review | packages/avatar-presentation/tests/floating-panel.test.mjs |
+| `AVATAR_FRONTEND_TEST_SOURCE` | local review | packages/avatar-presentation/tests/avatar-frontend.test.mjs |
 | `AVATAR_HANDOFF_HERMES_SOURCE` | local review | scripts/tests/test_hermes_avatar_handoffs.py |
 | `AVATAR_HERMES_SOURCE` | local review | scripts/hermes-avatar-handoffs.py |
 | `AVATAR_IOS_GOOGLE_CLIENT_ID` | operator review | scripts/prepare-avatar-ios.mjs |
@@ -213,9 +214,9 @@ Static references include optional flags, test fixtures, SDK constants and names
 | `AVATAR_RESEARCHERS_TEST_RUN` | local review | apps/desktop/src-tauri/examples/temporary_researchers_host.rs |
 | `AVATAR_SETTINGS_CATALOG` | local review | packages/ui/src/avatarSettingsCatalog.ts |
 | `AVATAR_WINDOW` | local review | apps/desktop/src-tauri/src/avatar_mode.rs |
-| `AVATAR_WINDOW_LABEL` | local review | experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/source-contract.test.mjs |
+| `AVATAR_WINDOW_LABEL` | local review | packages/avatar-presentation/native/tauri-plugin-assistant-avatar-overlay/source-contract.test.mjs |
 | `CALLBACK_SCHEME` | local review | apps/desktop/src/providerAuth.ts |
-| `CARGO_CFG_TARGET_ENV` | local review | experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/build.rs |
+| `CARGO_CFG_TARGET_ENV` | local review | packages/avatar-presentation/native/tauri-plugin-assistant-avatar-overlay/build.rs |
 | `CARGO_CFG_TARGET_OS` | local review | apps/desktop/src-tauri/build.rs |
 | `CARGO_MANIFEST_DIR` | local review | apps/desktop/src-tauri/build.rs |
 | `CHAT_SEARCH_MOTION` | local review | packages/beautiful-ui/src/primitives/SidebarNav.tsx |
@@ -230,7 +231,7 @@ Static references include optional flags, test fixtures, SDK constants and names
 | `CUDA_VISIBLE_DEVICES` | local review | scripts/hermes-avatar-qualification.py |
 | `DEFAULT_AGENT_ID` | local review | apps/desktop/src/conversationHostService.ts |
 | `DEFAULT_DEVICE_PORT` | local review | scripts/ios-device-debug.mjs |
-| `DEV` | local review | experiments/avatar-feasibility/src/main.ts |
+| `DEV` | local review | packages/avatar-presentation/src/main.ts |
 | `DEVELOPER_API_TEST_MODEL` | local review | crates/developer-api/tests/live_ollama.rs |
 | `DEVELOPER_API_TEST_OLLAMA` | local review | crates/developer-api/tests/live_ollama.rs |
 | `DICTATION` | local review | packages/beautiful-ui/src/primitives/PromptBar.tsx |
@@ -294,7 +295,7 @@ Static references include optional flags, test fixtures, SDK constants and names
 | `GEMINI_API_KEY` | restricted | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `GIT_CEILING_DIRECTORIES` | local review | apps/desktop/src-tauri/src/hermes_runtime_repair.py |
 | `GOOGLE_API_KEY` | restricted | apps/desktop/src-tauri/src/hermes_backend.rs |
-| `HAND_ANCHORS` | local review | experiments/avatar-feasibility/src/motionScript.mjs |
+| `HAND_ANCHORS` | local review | packages/avatar-presentation/src/motionScript.mjs |
 | `HEADER_SEARCH_PATHS` | local review | scripts/tests/ios-device-debug-build.test.mjs |
 | `HERMES_ACP_LIFECYCLE_SOURCE` | local review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `HERMES_ACP_SKIP_CONFIGURED_MCP` | local review | scripts/hermes-avatar-handoffs.py |
@@ -453,7 +454,7 @@ Static references include optional flags, test fixtures, SDK constants and names
 | `OPENRTC_KEY` | restricted | scripts/lib/desktop-install-guard.mjs |
 | `OPENRTC_PROJECT_ID` | local review | scripts/lib/hosted-openrtc-env.mjs |
 | `OPENRTC_SECRET_KEY` | restricted | AGENTS.md |
-| `OUT_DIR` | local review | experiments/avatar-feasibility/native/tauri-plugin-assistant-avatar-overlay/build.rs |
+| `OUT_DIR` | local review | packages/avatar-presentation/native/tauri-plugin-assistant-avatar-overlay/build.rs |
 | `PACKAGE_NAME` | local review | scripts/swift-ios-xcode27-shim.sh |
 | `PATH` | operator review | apps/desktop/src-tauri/src/hermes_backend.rs |
 | `PI_ACP_PI_COMMAND` | local review | apps/desktop/src-tauri/src/t3_acp.py |

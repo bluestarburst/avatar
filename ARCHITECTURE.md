@@ -14,7 +14,7 @@ are in [docs/testing-strategy.md](docs/testing-strategy.md).
   `apps/desktop/src/settings/defaultProfileTemplates.ts`: **Avatar**
   (protected), **Research** (`researcher`), **Builder** (`builder`) and
   **Orchestrator** (`orchestrator`).
-- **Optional extras.** The desktop character, **Personality** and **Curiosity**
+- **Optional extras.** The desktop character, **Personality** and **Hobbies**
   are off for new users and live in Settings → Character. The two background
   profiles are created only when the user first turns one on
   (`setBackgroundExtra`). While the character is off, Hermes does not offer
@@ -113,7 +113,12 @@ and updater registration. Official release builds require the production identit
   reads and writes every stream. Revocation cuts apply on ingest and on relay.
   Each desktop enrolls every connected desktop it has not paired
   (`desktopsToEnroll` in `apps/desktop/src/deviceEnrollmentHost.ts`), and a
-  phone re-confirms its enrollment whenever its host comes online. The pairing
+  phone re-confirms its enrollment whenever its host comes online. Its sync
+  starts at the same moment and does not wait for the answer, because the host
+  checks its own pairing row on every request. If the answer is that the device
+  was revoked (`DEVICE_ACCESS_REVOKED`), the phone stops syncing, keeps what it
+  had saved, and asks again when the host next comes online. Any other refusal
+  means the host could not decide yet and stops nothing. The pairing
   epoch is derived from both signing keys at every enrollment. Desktops also
   correct their stored epochs at startup (`refreshPairingEpochs`), because
   paired desktops never enroll again by themselves and an epoch from an earlier
@@ -132,12 +137,22 @@ and updater registration. Official release builds require the production identit
   divergence branches included, and lists them as `removedMessageIds`; the
   turn spine is kept. The host service treats a removed id as recorded, so a
   deleted worker result or Hermes reply is never written again. Four edges
-  author it: the message Delete action in the chat, Regenerate on the newest
+  author it: the message Delete action in the chat on a desktop or the phone, Regenerate on the newest
   failed message, `avatar history remove` (approval-gated for agents) and the
   companion's `avatar_history_remove` tool. Regenerate writes the prompt again as
   a new turn, then removes the failed prompt and reply. A failed reply with no
   answer in it is not a row: its prompt shows one error mark, with the reason and
   Regenerate behind it (`withFailuresOnPrompts` in `DivergenceTranscript.tsx`). Hermes' own session and memories are not changed.
+- **Voice calls.** What is said in a call is part of the main thread, so Avatar
+  keeps its context, and is marked by id: turns and runs are `call:<callId>:…`,
+  and the desktop that hosts the call writes a `call-end:<callId>` system turn
+  with its length when the call ends, however it ends (`onEnded` in
+  `nativeVoiceSession.ts`). The chat shows one "Voice call lasted …" line in
+  their place, which opens the call's own messages (`voiceCalls.ts` in
+  `packages/beautiful-ui`; `WorkerStage` on desktop, `MobileVoiceCall` on the
+  phone). A call cut off by its host stopping says only "Voice call" until that
+  host starts again and ends it at the last thing said
+  (`recordUnfinishedVoiceCalls`).
 - **Offline.** Devices may write while disconnected, so threads can diverge.
   When peers reconnect they converge. `replica_projection.rs` computes the
   projection deterministically, and the UI shows divergence notices.
@@ -467,17 +482,25 @@ To retire or rename a profile:
   Mobile/web `ClientSettings` uses the same section ids with controller content
   (client voice, remote host updates).
 - **Controller cold start.** A signed-in phone or web controller never shows
-  the sign-in card or a loading state. `FirebaseAssistantAuthController`
+  the sign-in card or a loading screen. `FirebaseAssistantAuthController`
   remembers the signed-in account in `assistant.auth.account.v1:<projectId>`
   and starts `ready` from it. Its OpenRTC session waits for Firebase to restore
   the same user before it mints an assertion. A restore with no user forgets the
   account and signs out. `AccountGate` remounts its children when one principal
   replaces another. `MobileApp` paints the last main-thread transcript from
   `assistant.mobile.transcript.v1:<accountId>` (`transcriptCache.ts`, newest
-  120 items) before the replica opens. The live replicated transcript replaces
+  40 turns) before the replica opens. The live replicated transcript replaces
   it as soon as it is available. In SDK-identity mode `MobileBrowserMeshChat`
   loads the saved device identity before `devices.start`, so replicated history
   opens without waiting for OpenRTC.
+- **Phone chat motion.** While the phone reconnects or syncs, one line with a
+  spinner follows the last message (`connectionProgress.tsx`). It only words
+  OpenRTC's own mesh status and roster, so it stops when the computer is off or
+  OpenRTC parks. Messages fade in and rise on launch, when sent and when synced
+  (`messageMotion.ts`), and the chat glides up to make room. Older history and
+  rows scrolled back to never play again. A history above 200 messages opens on
+  its newest rows, and the virtual list takes their place once its rows rest at
+  the same spot. `mobile-preview.html?scenario=reconnect` (`&long`) plays it all.
 - **Controller onboarding.** Phone/web first-run is a short checklist (enrolled
   host, voice prefs) stored in `assistant.mobile.onboarding.v1`. It never runs
   Hermes install, local model auto-setup, Character, or Developer API — those stay
@@ -485,8 +508,31 @@ To retire or rename a profile:
 - **iOS calling keys.** xcodegen writes the app's Info.plist from the generated
   `project.yml`, so both iOS prepare scripts apply `patchIosCallInfo`
   (`scripts/ios-generated-project.mjs`): the microphone purpose string and the
-  `voip` background mode CallKit requires for the call provider. The iOS
-  Simulator has no in-call UI host, so CallKit ends outgoing calls there.
+  `voip` and `audio` background modes. The signed start authorizes one
+  `assistant_voice_v1` stream on the enrolled OpenRTC devices connection.
+  Native Rust moves ordered microphone frames and 24 kHz reply audio between
+  the stream and Swift. By default the call is background audio, so the side
+  button only locks the phone; Swift then owns the audio session, and a phone
+  call holds the call until it ends or, if iOS suspends Avatar, disconnects it.
+  Turning off **Keep calls going when I lock my iPhone** makes the next call a
+  CallKit call with the system call screen, where the side button hangs up and
+  CallKit controls activation, hold and mute.
+  Opening the microphone can take a second, so one serial queue in
+  `AssistantCall.swift` configures the session and starts and stops the engine;
+  call state stays on the main thread, which never waits for it.
+  A background-audio call shows a Live Activity (`apps/mobile/ios/call-activity`,
+  iOS 17 or later) on the lock screen and in the Dynamic Island, with audio
+  output, mute and hang-up buttons. Its button intents run in the app and reach
+  `AssistantCall.swift` through NotificationCenter. `patchIosCallActivity` adds
+  its widget extension to the generated project. The desktop speaks complete phrases from this call's reply
+  text as they arrive, forwarding Pocket's audio while it is generated and
+  preparing one phrase ahead of playback. Microphone frames that wait for
+  Hermes are merged. When the caller talks over a reply, Hermes' floor decision
+  lowers, pauses or clears it on the phone. Hermes keeps
+  the measured 900 ms default pause for call turns unless configured otherwise.
+  Browser calls end on hide. An iPhone call survives screen lock and app
+  switches. A held call expires after ten minutes. The iOS
+  Simulator has no in-call UI host, so calls with the system call screen end there.
   The production archive and device debug build both install the Tao scene
   manifest and main.mm workaround before XcodeGen for iOS 27.
 - **AI providers.** Settings → AI providers opens with one statement of what
@@ -780,10 +826,8 @@ To retire or rename a profile:
   - body turns toward the pointer, the travel direction or an approval card,
     which it also briefly points at
   - hair and clothing spring bones pushed by the overlay window's movement
-  - standing scale changes with attention, speech and activity. Invited wide
-    presentations allow up to 55% growth within the model and viewport limits.
-    A narrow seat can reduce scale to 55% of the wheel setting. Seated scaling
-    pivots near the pelvis and leaves the wheel preference unchanged.
+  - a small lean toward or away from the person with attention and speech. Her
+    size follows from how far off she is and from nothing else (see **Depth**)
 
   Standing VRMs use neutral ankle anchors and a two-bone solve per leg before
   hand and prop placement. The pelvis carries shared sway. Locomotion, airborne
@@ -843,25 +887,32 @@ To retire or rename a profile:
   during presentations because the overlay does not take focus. Its "busy"
   state counts only while a real window fills a display: click-through layers,
   such as the pointer of Hermes' computer-use driver, also set it.
-- **Window events and displays (Windows).** The local overlay menu offers
-  a one-minute watch on the selected eligible foreground window. Native code
-  compares positions and sizes and sends only moved, resized or lost. Focus
-  loss ends the watch. Quiet system state, dragging and explicit cancellation
-  also end it. The monitor command recomputes the next work area and moves
-  only Avatar. It is available when Windows reports multiple monitors.
-- **Window centering (Windows).** Only the local overlay settings command
-  offers a short-lived operation on the foreground window. The native menu
-  captures identity and bounds, asks for confirmation with No selected,
-  then arms one move for at most two seconds. For an animated move the
-  surface waits for the pull beat, with a 1.4 second timeout. Native code
-  checks the title, foreground, geometry, input and identity again immediately
-  before moving and verifies the observed position. Undo requires
-  a new confirmation within five minutes and matching foreground window,
-  geometry and work area. No window handle, coordinates or title pass through
-  the stage. Only verified completion can trigger a local nod, subject to
-  current activity and ownership. Refusal returns false. This operation is
-  absent from the agent settings dispatcher.
-  Existing Hermes computer use, Fabric and remote approvals run independently.
+- **Window events and displays (Windows).** She notices when the window the
+  person is in is moved, resized or closed. Native code compares positions and
+  sizes and sends only moved, resized or lost, never her own moves. She looks
+  up at most every 45 seconds. Quiet system state stops it. Next display, in the
+  Position menu when there are several monitors, moves only Avatar.
+- **Moving windows.** Avatar drags, carries and resizes the person's windows and
+  puts them back. No menu starts it and no single action asks. **Let Avatar move
+  my windows** (Settings → Character, `moveWindows` in `avatar_mode.rs`, on by
+  default) allows it, and Hobbies being on allows it too. The plugin checks this
+  natively (`WindowPermission`) at every start.
+  - **What starts it:** the person asks in chat; a teammate or her free time runs
+    `avatar motion play move-window`, `carry-window`, `resize-window` or
+    `put-window-back`; or her own mood does (`createWindowPlay` in
+    `windowGesture.ts`), about every 5 to 35 minutes while she is free. What she
+    moves for fun she puts back within a minute or so.
+  - **Which window:** native code picks the front one in plain view on her display
+    with room for it. Maximized, full-screen and mostly covered windows stay. For
+    fun she waits until the person has paused for 4 seconds, and leaves the window
+    they are in (on macOS, the app) alone until they have been away 2 minutes.
+  - **How it runs:** Windows uses Win32. macOS uses Accessibility on standard,
+    writable windows with existing access. The renderer gets only panel-relative
+    rectangles and movement state. She takes hold first, then native code
+    moves the window for 1.25 seconds and her overlay with it in the same turn. A
+    click, Escape or a change to the window stops it. The last window can be put
+    back exactly for 30 minutes unless the person has moved it. In Quiet movement
+    a window she was asked to move goes without her.
 - **Resting on an edge.** Lying on the screen's bottom edge plays a lying clip,
   then `lying.ts` lays the body on a floor: the trunk and legs decide its
   height, using how low the model's own mesh reaches as it lies; the chest
@@ -913,41 +964,67 @@ To retire or rename a profile:
   asked for while seated makes it rise, act and return to its seat. Movement waits for the renderer
   to stand, positions the standing feet contact (`standX`/`standY` in the
   geometry), and seats it with the existing `place` rules when it ends.
-  - **Energy:** the renderer sends `autonomy` in the geometry: 1 when idle,
-    less when busy, 0 for approval, error, sleep, speech, drag or reduced
-    motion.
   - **Goals:** a guidance point is sent as `goalX`/`goalY` and makes it float
     over beside it.
   - **Computer use:** `avatar drive` gives the engine an errand, the window and
     control Hermes operates. It dashes beside it, hovers there following the
     window, and returns to its seat afterwards.
   - **Renderer state:** scene events carry `motion` (ready, float, fall,
-    thrown, stand, dash, hover, trip). The renderer plays motion scripts for these unless the tray's
+    thrown, stand, dash, hover, away, there). The renderer plays motion scripts for these unless the tray's
     optional Falling or Celebrating slot holds a humanoid
     FBX (Mixamo, "In Place") or VRM Animation (`.vrma`, for example VRoid's
     official motion pack).
-  - **Depth:** the screen is the front of a deep room. The renderer decides on a
-    trip (`depth.ts`) and sends it as `trip` in the geometry; the engine picks the
-    places and flies it (`placement/locomotion/trip.rs`): up to the glass, far off,
-    round the room, or behind a window. Size is the renderer's camera (`zoom` plus
-    the close lens), so her body, hair and seat keep their own scale. Behind a
-    window nothing is masked: the overlay window itself is placed directly below
-    that window (`Overlay::stack`), and only while she is clear of its edge, so
-    Windows hides her exactly. Only windows with free room above or beside them
-    qualify. The overlay is topmost again for the rest of the trip. Large, she lets
-    clicks through, and any click sends her back.
-  - **When she goes:** `feeling()` combines her character, the mood Personality last
-    set as it wears off, what just happened, and how long nobody has minded her into
-    energy, valence and boredom. They set how often (about eight minutes apart when
-    calm, a little over one when excited), which kind, how far, and how long she
-    lies about in the air (`LINGER`). Calm, she does not cover the screen. An
-    argument, a triumph or "come here" in the conversation can bring her to the
-    glass at most every 75 seconds. The Movement menu and `avatar motion play
-    come-close`, `go-far`, `tour`, `hide` and `scold` ask for one by name.
+  - **Depth:** the screen is a window onto a deep room that the other windows
+    stand in too. She always has a place in it, X, Y and distance, and keeps it
+    until something changes. `nearness` is one over the distance: twice as far is
+    half as near and looks half as tall. The renderer's camera stands that far
+    off (`closeCamera.ts`), so her body, hair and seat keep their own size. There
+    is no separate size setting. The scroll wheel sets her usual distance.
+  - **Places:** `space.ts` decides what she is about and where that belongs, and
+    sends it as `spot` in the geometry. Native movement knows the real windows,
+    finds the exact point (`placement/locomotion/away.rs`) and takes her there on
+    one slow path. It reports `away` on the way and `there` for as long as she
+    stays.
+
+    | What she is about | Where |
+    | --- | --- |
+    | Talking | At her usual distance; she comes back if she was far off |
+    | Company | On an edge, or in empty space a little further off |
+    | Reading, research (`avatar background`) | A corner, further back |
+    | Making something | A corner, side-on |
+    | Lost in thought | Far back, drifting |
+    | Playful | Behind a window, peeking out |
+    | Wants to be noticed, or asked closer | Near the glass |
+    | Asleep | An edge |
+
+    Her own work is only acted out while it really runs. Without a reason to move
+    she stays about 5 to 20 minutes, less when lively or bored. `feeling()` combines
+    her character, the mood Personality last set as it wears off, what just
+    happened, and how long nobody has minded her.
+  - **Choosing a point:** a grid over the work area scores empty space, distance
+    from the pointer, length of the way and spots she liked before. She keeps off
+    the window in use. After three free-floating seconds she requests an open
+    spot. Native placement compares the usual projected height with 80% and
+    60% at different points, keeping at least 88 logical pixels when possible.
+    It waits six seconds for stable crowding or clearance before adjusting.
+    A maximized window changes distance in place. Gestures keep their clock
+    during these adjustments.
+  - **Behind windows:** nothing is masked. The overlay window is placed directly
+    below that window (`Overlay::stack`), and only while she is clear of its edge,
+    so Windows hides her exactly. Only windows with free room above or beside them
+    qualify. An edge further back than the front window seats her a little further
+    off. Near the glass she lets clicks through, and any click sends her back.
+  - **Glances:** now and then she looks at the pointer or the window in use for a
+    few seconds, seldom while busy. Only their positions are used, never what is
+    on the screen.
+  - **By name:** `avatar motion play come-close`, `go-far` and
+    `hide` hold a place until released or moved. With `--seconds`, she returns
+    after the visit or when addressed from far away. An argument, a triumph or "come here" in the conversation can
+    bring her to the glass at most every 75 seconds.
   - **Timing:** the overlay window moves once per displayed frame (`DwmFlush`).
   - **macOS:** the Swift controller does not move the avatar on its own, and
-    it ignores these geometry fields. A trip plays as a motion in place instead:
-    she comes nearer and goes farther, but not behind windows.
+    it ignores these geometry fields. She comes a little nearer or goes a little
+    further off where she is, but has no places and does not go behind windows.
 - **Acting out computer use (Windows).** Hermes owns `computer_use`, its driver
   and its approvals. The `assistant-status` plugin registers Hermes' public
   `pre_tool_call`, `post_tool_call` and `on_session_end` hooks and reports each
@@ -970,7 +1047,7 @@ To retire or rename a profile:
   end it. When Avatar changes this plugin it asks a running gateway to reload
   the profile's plugins (`reload_running_gateway`), which reads them only once.
   It injects no input.
-- **Background profiles.** Curiosity and Personality are optional extras. Each
+- **Background profiles.** Hobbies (the `curiosity` profile) and Personality are optional extras. Each
   template selects one desktop, an interval and a quiet period. Hermes cron
   runs a preflight script that checks Avatar activity, including projected
   runs, streaming replies, voice, approvals and local interaction. Missing
@@ -985,13 +1062,39 @@ To retire or rename a profile:
   It only removes a day-old offline delegation from this desktop's idle
   checks. It preserves signed history and never asserts cancellation.
   Returning executors, live streams and approvals still block idle work.
-  Curiosity keeps discoveries in the local journal. Only recent entries
-  marked worth sharing enter ordinary chat context. Personality reviews final user and
+  Personality reviews final user and
   assistant messages and proposes changes. A failed or cancelled review
   leaves its messages available until a proposal commits. Avatar memory shows the owner's
   local review queue. Mood and interests can update immediately. Lasting
   suggestions require acceptance. The overlay reads bounded style values.
   Launch at login starts the desktop with its main window hidden.
+- **Hobbies.** The code and her own instructions call it free time. Each free period is one Hermes cron run of the `curiosity`
+  profile and one activity: explore, research, learn, play, make, test or rest.
+  Avatar offers three kinds (`avatar_free_time.rs`), weighed by mood, hour and
+  what she did lately, with her interests listed beside them. A kind that fills
+  three of the last nine activities is left out, and a notebook entry that does
+  rests too. She picks one with `avatar_free_time_choose` and ends with
+  `avatar_free_time_finish`. A notebook in the mind file holds at most five open
+  things, each with its next step. An interrupted activity stays open there and
+  comes back first.
+  The profile has the `web` and `file` toolsets, Avatar's own two and
+  `avatar_motion`, with which she uses her body and the desktop as she likes, up
+  to 8 times a period and without approval. Its
+  `pre_tool_call` hook allows only the chosen kind's tools, 12 web calls, and
+  plain text or SVG files in `workspace/free-time` of that profile. Every kind
+  may read that folder; explore and research may not write to it. Everything
+  else is blocked, not asked about. SVG with scripts, links or outside images
+  is refused, and web calls that hold the person's name, contact details or a
+  local path are not sent.
+  `pre_tool_call` and `post_tool_call` also tell the body the kind of step with
+  `avatar activity doing`: one word from a fixed list, accepted only while that
+  run holds its claim. No text, title or file name is sent. `motionScript.mjs`
+  (`OWN_WORK`, `OWN_MOMENTS`) maps words to motions.
+  Settings → Character lists every activity, the notebook and the files. Erasing
+  removes the entry, its files and its Hermes session (`DELETE
+  /api/sessions/{id}`); a session that cannot be deleted yet is retried. Hermes
+  keeps the latest cron report until the next run replaces it. Only recent
+  finds marked worth sharing, at most one in four, enter ordinary chat context.
 - **Avatar lip sync.** Speech sends `assistant-avatar-speech` cues to the
   avatar window. Native OmniVoice/Pocket playback emits each WAV's loudness
   envelope (`local_tts.rs`) and a stop cue. Browser playback routes through an
@@ -1029,6 +1132,79 @@ To retire or rename a profile:
   written and saved by a teammate with a shell. `avatar_history_read` and `avatar_history_remove` run `avatar history
   list|remove assistant-companion` when the person asks Avatar to delete chat
   messages; the removal waits for the owner's approval card.
+- **File search on a computer.** Off until the person turns it on for a
+  computer and chooses its folders in Settings, This computer.
+  `crates/file-finder` owns the rules, the index and the search: names, kinds,
+  dates, folders and the words inside text, PDF, Office, OpenDocument and EPUB
+  files. Password stores, keys, app data and hidden folders stay out even inside a
+  chosen folder, and every rule is checked again before a result is shown or
+  opened. Files that exist only in the cloud are found by name and never
+  downloaded. The index is `file-search/` in the app's local data; turning the
+  feature off deletes it. It is built while the computer, every profile and the
+  voice are idle (`avatar_activity::quiet`), and stops when any of them is needed.
+  Each document and picture is opened by `avatar files read|picture`, a separate
+  process with a time and memory limit.
+  A request goes from the companion's `avatar_files_find` tool, in the
+  `assistant-settings` plugin (Hermes' public `PluginContext.register_tool`), to
+  `avatar files find`, then through Fabric (`fabric_tools.rs`) to the provider that
+  the same command runs as (`avatar files provider`, `--upstream-config`), which
+  asks the app. Fabric discovers, routes and records the call; Avatar has no second
+  way to run a file tool. The request is read by rules, without a model.
+  The conversation's model gets names, folders and dates, cleaned and quoted, and
+  never the text inside a file; with an online model those names go to its
+  provider. Fabric's local database keeps each request and its result, names
+  included, for its own retention time.
+  Pictures are described once every document has been read, one at a time and only
+  while the computer is idle, and are then found by what they show
+  (`file_vision.rs`). A model has to name two plain colours before it is trusted to
+  see. Windows and Linux use the loaded local model or the smallest installed Ollama
+  vision model; a Mac runs none and asks an enrolled host over
+  `assistant.inference.v1`, marked as background work, which a host that is in use
+  declines or stops; it is then asked again a minute later. Models that run in the cloud are never asked. Only a picture of
+  at most 640 pixels is sent, and descriptions stay in the index of the computer that
+  holds the picture. Without a vision model Avatar says so and searches pictures by
+  name, date and folder.
+  The app shows the files from the tool's own
+  result (`filesCard.ts`), never from a reply. Previews load on screen only, and a
+  program or script is shown in its folder instead of being started.
+- **Changing files.** `avatar_files_change` copies, moves, renames
+  or deletes files that search covers, through `avatar files change` and the Fabric
+  tools `avatar.files.copy|move|rename|delete`. `Finder::plan` first names every
+  exact file and destination. A move, a rename and a deletion then wait for the same
+  approval card as other changes by an agent (`self_config_approval.rs`), which lists
+  the full paths; the answer counts for that plan only. `file_changes.rs` asks where
+  Fabric's call arrives, so a call from any other agent waits too. Those three tools
+  give Fabric no destructive hint, because its own approval could not name the files.
+  Just before its turn each file is checked again, and one that changed is left
+  alone. No file is ever replaced: the system refuses the rename, and a copy gets a
+  free name. Deleting uses the system trash and is refused on a drive without one.
+- **Files on the person's other computers.** A search asks this computer and every
+  other enrolled one at once, or the one the person names, and a computer that is
+  offline, has file search off or does not answer is named as not searched
+  (`file_devices.rs`). Questions and answers use the application channel
+  `assistant_files` on Avatar's existing OpenRTC connection
+  (`packages/core/src/files`). Each question is signed with the asking device's
+  enrollment key, for one device and one use. The computer that has the files checks
+  the signature against the key it saved at enrollment, and Rust checks again before
+  every answer and every piece of a file that the device is still enrolled and file
+  search is on. It then runs the file tool through its own Fabric. Its index,
+  descriptions and file contents stay there; names, folders and dates go to the
+  device that asked, and so to the model of that conversation.
+  A file is brought by the device that wants it, when the person presses Save, with
+  the published `openrtc-file-transfer` on the channel `assistant_file_bytes`. Only a
+  transfer this device asked that computer for is accepted. Both ends work piece by
+  piece, `crates/file-receiver` keeps an unfinished file for seven days, and pressing
+  Save again goes on where it stopped. The file gets a free name only once its
+  SHA-256 is right: in Downloads on a computer, in Avatar's folder in the Files app
+  on an iPhone. Avatar has no retry timer for this. The fifth file tool,
+  `avatar.files.send`, asks another computer to bring a file in the same way. A phone
+  has no files to search and is never sent one; the person presses Save there.
+  To change files on another computer, that computer plans the change and names the
+  exact files, the person approves them where they are asking, and the plan runs once
+  there if it still names the same files. The desktop shows its own approvals and
+  also records file approvals with the running reply
+  (`ConversationHostService.shareOwnerApprovals`), so the person can answer on the
+  phone. The first answer counts.
 - **Cross-profile status.** Every Hermes profile home enables the
   `assistant-status` plugin and its `assistant_status` toolset. The
   `avatar_profiles_status` tool runs `avatar profiles status`, which composes
@@ -1091,12 +1267,14 @@ To retire or rename a profile:
   own `once`, `session`, and `always` choices (computer control stays one-use);
   timed approval grants and their private wrappers are removed. Computer use
   runs through Hermes' own tool and driver with no duplicate capture driver.
-  **Continuous voice STT (Parakeet Ultra).** Hands-free and Discord voice calls
+  **Continuous voice STT (Parakeet).** Hands-free and Discord voice calls
   transcribe through Hermes' continuous recorder with a host-managed Parakeet
-  Ultra INT8 model and Silero VAD under `{app_data}/speech-models/` (composer
+  Unified English INT8 model and Silero VAD under `{app_data}/speech-models/` (composer
   push-to-talk keeps Moonshine in `assistant-local-speech`). Parakeet is a
   Hermes streaming transcription provider (`open_stream_session`), so words are
   read during speech and little is left to do when the turn ends.
+  Silero, not loudness, decides what is speech, and quiet audio is raised for it
+  first, so whispers and one-word answers count and room noise does not.
   Calls default to 0.9 seconds of trailing silence unless Hermes has an explicit
   setting. Parakeet receives the original sample rate for resampling.
   **Full-duplex calls.** Every call is client audio: the phone or the desktop
@@ -1107,7 +1285,7 @@ To retire or rename a profile:
   and speaker. While a reply plays, `hermes_voice_duplex.py` holds the caller's
   audio with a 1.2 s lead-in, counted in samples rather than clock time. The
   `floor` in each `audio` and `playback` answer tells the speaker to `duck`
-  after 0.2 s of speech, `pause` after 0.5 s, and `play` or `stop` once the held
+  after 0.3 s of speech, `pause` after 0.6 s, and `play` or `stop` once the held
   words are read. Listening words ("mm hmm", "okay") and the reply's own echo
   resume it, except that "yeah" answers a question it just asked. An
   interruption hands every held word to Hermes, and `voice.barge_in` cancels the
@@ -1187,6 +1365,11 @@ To retire or rename a profile:
   emitting `plugin.assistant-voice-meter.level` via `broadcast_plugin_event`
   (the recorder instance on `hermes_cli.voice` is its single private read, with
   no monkey-patching).
+  Every in-app call control is one pill (`AssistantCallPanel` in `packages/ui`):
+  a waveform of both sides, then mute, audio and hang-up. The desktop and overlay
+  draw the caller from that meter and Avatar from the page's speech cues
+  (`voiceLevel.ts`). An iPhone call reports both levels from `AssistantCall.swift`
+  as `callLevel` while the app is on screen.
 
 - **OpenCode (optional).** Computer & runtimes can install a managed or
   existing OpenCode CLI (a managed install gets 2.6.7) beside Hermes and Ollama.
@@ -1225,7 +1408,7 @@ To retire or rename a profile:
 | --- | --- | --- |
 | Hermes (on each computer) | Agent loop, profiles, sessions, memory, skills, cron, wake word, voice, computer use, built-in tools, model providers | Integrates through its public edges; does not rebuild any of these. Each Hermes gateway stays on the computer that owns it. |
 | OpenRTC | Transport between devices, device discovery, authenticated carriage, connection lifecycle, retry and reconnection, including coordination-gateway grant minting and WebSocket handshake classification (HTTP 429 admission waits, non-retryable 402) | Names the target device and sends conversation and management commands over OpenRTC. Calls `devices.start` once per mesh host generation and remeshes only on an explicit user Retry. Same-principal auth refresh updates assertions in place and must not tear down the mesh owner. Adds no retry timers, connection state or route selection. Rate-limit Retry UI presents OpenRTC's wait; it does not schedule remesh. |
-| Fabric | Extra and remote MCP tools, routing, leases, policy, audit | Connects Hermes to Fabric. Fabric uses its own `fabric.capability.v1` channel, and Assistant does not advertise Fabric tools in presence. |
+| Fabric | Extra and remote MCP tools, routing, leases, policy, audit | Connects Hermes to Fabric and offers this computer's file tools as a Fabric provider. Fabric uses its own `fabric.capability.v1` channel, and Assistant does not advertise Fabric tools in presence. |
 | Assistant | Same-account device enrollment, the `assistant.conversation.v1` protocol with ACKs and idempotency, replicated history, approval UX, transcript projection, UI, and its own llama.cpp engine (Avatar llama.cpp) | This is the product layer. Avatar llama.cpp reaches Hermes only as a custom endpoint. |
 
 The desktop host's streaming cadence is traceable with `ASSISTANT_DISPATCH_TRACE=1`: `stream.publish` (host sends a `stream_delta` to subscribed devices), `stream.receive` (a peer's delta arrives) and `stream.render` (the delta is applied to the conversation store the UI renders from), each as one `[assistant-dispatch]` stderr line with `conv`, `seq`, `chars` and wall-clock `at` in ms, written through `assistant_desktop_dispatch_trace`. Unset, the WebView stops calling native after the first reply. Each device has its own ordered queue of `stream_delta`s, and a turn never waits for one, nor for commit announcements: a device that is asleep only loses its own live pieces, and replication brings it the saved reply.

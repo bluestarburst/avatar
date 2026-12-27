@@ -65,9 +65,9 @@ class NativeVoiceContracts(unittest.TestCase):
         gateway.register_live_transport(transport)
         self.addCleanup(gateway.unregister_live_transport, transport)
         models_root = self.home / 'speech-models'
-        parakeet = models_root / 'sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8'
+        parakeet = models_root / 'sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming'
         parakeet.mkdir(parents=True)
-        for name in ('encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt'):
+        for name in ('encoder.int8.onnx', 'encoder.int8.weights', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt'):
             (parakeet / name).write_bytes(b'')
         (models_root / 'silero-vad').mkdir(parents=True)
         (models_root / 'silero-vad' / 'silero_vad.onnx').write_bytes(b'')
@@ -93,7 +93,7 @@ class NativeVoiceContracts(unittest.TestCase):
         def read(samples, *_rate):
             self.reads.append(len(samples))
             return self.texts[0] if self.texts else ''
-        for target, name, value in ((adapter._voice_stt(), 'SileroSpeech', lambda: (lambda block: bool(abs(block).max() > 300))),
+        for target, name, value in ((adapter._voice_stt(), 'SileroSpeech', lambda **_options: (lambda block: bool(abs(block).max() > 300))),
                                     (adapter._provider.engine, 'transcribe_samples', read),
                                     (adapter._provider, 'warm', lambda: None),
                                     (adapter, '_tell_turn', lambda kind, **fields: self.told.append((kind, fields)))):

@@ -36,6 +36,16 @@ describe("background profiles", () => {
     expect(desk.imported.get("personality")!.background!.intervalMinutes).toBe(60);
   });
 
+  it("gives an account from before free time the new text, only where it runs and only when nobody edited it", async () => {
+    const old = { displayName: "Curiosity", description: "Explores topics on Avatar's behalf while you are away.", instructions: "You are Avatar's curiosity: the part of the companion that wanders off to learn things while the person is away. You never talk to the person directly; Avatar does. Each run, follow the assistant-curiosity skill: pick one topic, read two or three good sources, record what you learned with avatar_discovery_record, and only when it is genuinely worth sharing, write a short note Avatar can pass on. Read only. Never sign up, post, download or run code." };
+    const before = { ...backgroundProfileTemplate("curiosity", "desk-a"), ...old, modelConfigId: "performance" };
+    const [desk, other, edited] = [store("desk-a", [before]), store("desk-b", [before]), store("desk-a", [{ ...before, instructions: "Only birds." }])];
+    for (const each of [desk, other, edited]) await seedDefaultProfiles(each);
+    expect(desk.imported.get("curiosity")).toEqual({ ...backgroundProfileTemplate("curiosity", "desk-a"), modelConfigId: "performance" });
+    expect(other.imported.get("curiosity")).toBe(before);
+    expect(edited.imported.get("curiosity")).toMatchObject({ displayName: "Curiosity", instructions: "Only birds." });
+  });
+
   it("leaves a background profile another desktop already owns", async () => {
     const theirs = backgroundProfileTemplate("curiosity", "desk-b");
     const desk = store("desk-a", [theirs]);

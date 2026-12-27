@@ -251,6 +251,34 @@ def stream_pocket(model, prompt, payload, client):
             write_frame(client, b"X", str(error).encode("utf-8"))
 
 
+# Pocket reads at most 50 tokens at once and may skip words in anything longer.
+POCKET_TOKENS = 45
+
+
+def pocket_phrases(count, text, limit=POCKET_TOKENS):
+    """Pieces of `text` Pocket can read whole, cut at a clause where there is one."""
+    phrases, words = [], text.split()
+    while words:
+        size = len(words)
+        while size > 1 and count(" ".join(words[:size])) > limit:
+            size -= 1
+        if size < len(words):
+            clause = next((at for at in range(size, size // 3, -1) if words[at - 1][-1] in ".!?,;:\u2013\u2014"), size)
+            size = clause
+        phrases.append(" ".join(words[:size]))
+        words = words[size:]
+    return phrases
+
+
+def pocket_audio(model, prompt, text, stop):
+    """One utterance, every word of it, without the clipped extra sound after short phrases."""
+    tokenizer = model.flow_lm.conditioner.tokenizer
+    for phrase in pocket_phrases(lambda value: len(tokenizer(value)[0]), text):
+        if stop.is_set():
+            return
+        yield from model.generate_audio_stream(prompt, phrase, frames_after_eos=2, stop=stop)
+
+
 def _stream_pocket(model, prompt, payload, client):
     import numpy as np
     text = payload.get("text", "").strip()
@@ -267,7 +295,7 @@ def _stream_pocket(model, prompt, payload, client):
     cancelled = threading.Event()
     samples = 0
     try:
-        for chunk in model.generate_audio_stream(prompt, text, stop=cancelled):
+        for chunk in pocket_audio(model, prompt, text, cancelled):
             if peer_closed():
                 return
             audio = chunk.detach().cpu().numpy().reshape(-1)
@@ -423,7 +451,7 @@ def serve():
                                     audio = generate_pocket_audio(model, prompt, text, cancelled)
                                 else:
                                     chunks = []
-                                    for chunk in model.generate_audio_stream(prompt, text, stop=cancelled):
+                                    for chunk in pocket_audio(model, prompt, text, cancelled):
                                         if not alive.is_set() or (select.select([client], [], [], 0)[0] and not client.recv(1, socket.MSG_PEEK)):
                                             cancelled.set()
                                             break
@@ -530,7 +558,7 @@ def generate_pocket_audio(model, prompt, text, cancelled):
         if cancelled.is_set():
             break
         frames = []
-        for frame in model.generate_audio_stream(state, chunk_text, copy_state=True, stop=cancelled):
+        for frame in pocket_audio(model, state, chunk_text, cancelled):
             if cancelled.is_set():
                 break
             frames.append(frame.detach().cpu().numpy())

@@ -1,4 +1,4 @@
-"""Parakeet Ultra INT8 and Silero VAD for Hermes continuous voice calls.
+"""Parakeet Unified INT8 (English) and Silero VAD for Hermes continuous voice calls.
 
 Models are installed by the desktop host under ``ASSISTANT_SPEECH_MODELS_ROOT``.
 Composer push-to-talk keeps Moonshine in ``assistant-local-speech``.
@@ -10,7 +10,7 @@ import struct
 import wave
 from pathlib import Path
 
-PARAKEET_MODEL_ID = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8'
+PARAKEET_MODEL_ID = 'sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming'
 SILERO_VAD_ID = 'silero-vad'
 _LOGGER = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ def silero_model_path():
 
 def models_ready():
     directory = parakeet_directory()
-    required = ('encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt')
+    required = ('encoder.int8.onnx', 'encoder.int8.weights', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt')
     return all((directory / name).is_file() for name in required) and silero_model_path().is_file()
 
 
@@ -41,9 +41,13 @@ def is_available():
 
 
 class SileroSpeech:
-    """Whether each 16 kHz block holds speech. Silero supports only 8 and 16 kHz."""
+    """Whether each 16 kHz block holds speech. Silero supports only 8 and 16 kHz.
 
-    def __init__(self):
+    `lift` raises quiet audio first, so whispers are detected. `silence` is how
+    long a block still counts as speech after the last word.
+    """
+
+    def __init__(self, lift=False, silence=0.25):
         import sherpa_onnx
         config = sherpa_onnx.VadModelConfig()
         config.sample_rate = 16000
@@ -51,11 +55,17 @@ class SileroSpeech:
         config.silero_vad.model = str(silero_model_path())
         config.silero_vad.threshold = 0.5
         config.silero_vad.min_speech_duration = 0.08
-        config.silero_vad.min_silence_duration = 0.25
+        config.silero_vad.min_silence_duration = silence
+        self._lift, self._peak = lift, 0.0
         self._detector = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=30)
 
     def __call__(self, pcm16):
-        self._detector.accept_waveform((pcm16.astype('float32') / 32768.0).tolist())
+        samples = pcm16.astype('float32') / 32768.0
+        if self._lift:
+            self._peak = max(float(abs(samples).max(initial=0.0)), self._peak * 0.97)
+            if self._peak > 0.006:      # Below this there is only microphone hiss.
+                samples *= max(1.0, min(12.0, 0.35 / self._peak))
+        self._detector.accept_waveform(samples.tolist())
         while not self._detector.empty():
             self._detector.pop()  # Only the live state matters; do not fill its segment buffer.
         return bool(self._detector.is_speech_detected())
@@ -71,21 +81,21 @@ class LiveUtterance:
     """
     RATE = 16000
     FRAME = 320                     # 20 ms
-    LEVEL = 200                     # Hermes' own speech level (RMS).
     PARTIAL = int(0.8 * RATE)
     PAUSE = int(0.2 * RATE)
+    SPOKEN = int(0.15 * RATE)       # More than one block; Silero already ignores clicks.
     LEAD = int(0.5 * RATE)
     CLOSE_AFTER = 12 * RATE
     CLOSE_PAUSE = int(0.6 * RATE)
 
-    def __init__(self, transcribe, on_speech=None, on_pause=None):
+    def __init__(self, transcribe, voiced, on_speech=None, on_pause=None):
+        self._is_voiced = voiced    # Whether the audio being pushed holds speech.
         self._transcribe, self._on_speech, self._on_pause = transcribe, on_speech, on_pause
         self._audio = bytearray()
         self._closed = []           # Finished parts of a long utterance.
         self._text = ''
         self._scanned = self._voiced = self._first = self._read = self._paused = 0
-        self._loud = 0              # Voiced samples, to ignore clicks.
-        self._loudest_after = 0     # Loudest frame since the last reading.
+        self._spoke = 0             # Voiced samples.
         self._heard = False
 
     @property
@@ -93,19 +103,16 @@ class LiveUtterance:
         return ' '.join(part for part in [*self._closed, self._text] if part)
 
     def push(self, chunk):
-        import numpy as np
         self._audio.extend(chunk)
+        voiced = self._is_voiced()
         end = len(self._audio) // 2
         while end - self._scanned >= self.FRAME:
-            frame = np.frombuffer(bytes(self._audio[self._scanned * 2:(self._scanned + self.FRAME) * 2]), '<i2').astype('f4')
-            level = float(np.sqrt((frame * frame).mean()))
             self._scanned += self.FRAME
-            self._loudest_after = max(self._loudest_after, level)
-            if level > self.LEVEL:
+            if voiced:
                 self._first = self._first or max(1, self._scanned - self.FRAME)
                 self._voiced = self._scanned
-                self._loud += self.FRAME
-        if self._loud < self.PAUSE:
+                self._spoke += self.FRAME
+        if self._spoke < self.SPOKEN:
             return
         if not self._heard:
             self._heard = True
@@ -123,12 +130,11 @@ class LiveUtterance:
             self._closed.append(self._text)
             del self._audio[:self._scanned * 2]
             self._text = ''
-            self._scanned = self._voiced = self._first = self._read = self._paused = self._loudest_after = 0
+            self._scanned = self._voiced = self._first = self._read = self._paused = 0
 
     def finish(self):
         """The whole utterance. Instant when nothing was said after the last pause."""
-        unread = self._voiced > self._read or self._loudest_after > self.LEVEL / 2
-        if self._first and unread:
+        if self._first and self._voiced > self._read:
             self._decode()
         return self.text
 
@@ -137,7 +143,7 @@ class LiveUtterance:
         start = max(0, self._first - self.LEAD)
         audio = np.frombuffer(bytes(self._audio[start * 2:len(self._audio) // 2 * 2]), '<i2').astype('f4') / 32768.0
         self._text = self._transcribe(audio)
-        self._read, self._loudest_after = self._scanned, 0
+        self._read = self._scanned
 
 
 class ParakeetEngine:
@@ -150,7 +156,7 @@ class ParakeetEngine:
             if self.recognizer is not None:
                 return
             if not is_available():
-                raise RuntimeError('Parakeet Ultra or Silero VAD is not installed on this host.')
+                raise RuntimeError('Parakeet or Silero VAD is not installed on this host.')
             import sherpa_onnx
             directory = parakeet_directory()
             self.recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
@@ -186,6 +192,8 @@ class ParakeetEngine:
         audio -= audio.mean()
         np.clip(audio, -1.0, 1.0, out=audio)
         normalize_quiet_speech(audio)
+        # Parakeet returns nothing for a word shorter than a second without silence around it.
+        audio = np.pad(audio, int(sample_rate * 0.3))
         with self.lock:
             stream = self.recognizer.create_stream()
             stream.accept_waveform(sample_rate, audio)

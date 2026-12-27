@@ -47,7 +47,7 @@ import { createNativeVoiceSession } from "./nativeVoiceSession.js";
 import { createTypedTurnPreparation } from "./typedTurnPreparation.js";
 import { createDesktopCallSpeech } from "./desktopCallSpeech.js";
 import callPcmWorklet from "../../../packages/core/src/speech/callPcmWorklet.js?url&no-inline";
-import { subscribeVoiceLevel } from "./voiceLevel.js";
+import { reportCallSpeech, subscribeVoiceLevel } from "./voiceLevel.js";
 import { createRemoteMotions } from "./remoteMotion.js";
 import { createCharacterPresence, type CharacterPresence } from "./characterPresence.js";
 import { LocalVoiceSettings } from "./components/LocalVoiceSettings.js";
@@ -115,6 +115,7 @@ import {
   conversationBusy,
   conversationDiagnosticsFailureMessage,
   isAgentScreenFrameVisible,
+  mainThreadId,
   parseConversationWorkspaceDiagnostics,
   recordedApprovalChoice,
   serializeConversationWorkspaceDiagnostics,
@@ -243,7 +244,7 @@ import { AssistantChatStage } from "@assistant/beautiful-ui/site/AssistantChatSt
 import { DockedApprovalPrompt } from "@assistant/beautiful-ui/site/BeautifulApprovalPrompt";
 import { findLatestPendingApprovalPrompt } from "@assistant/beautiful-ui/site/parseApprovalPrompt";
 import { ApprovalCenter, type PendingApproval } from "./components/ApprovalCenter.js";
-import { SELF_CONFIG_APPROVAL_PREFIX, selfConfigApproval } from "./selfConfigApprovals.js";
+import { SELF_CONFIG_APPROVAL_PREFIX, selfConfigApproval, sharedFileApprovals } from "./selfConfigApprovals.js";
 import {
   canonicalJwk,
   desktopsToEnroll,
@@ -260,6 +261,8 @@ import type { ConversationHostService, ConversationStreamProjection } from "./co
 import type { ConversationWorkspaceHostProtocol } from "./conversationWorkspaceHostProtocol.js";
 import { localVoiceError, VoiceCallFailure, voiceCallFailureFromNative } from "./voiceCallFailure.js";
 import { NativeExecutorStore } from "./nativeExecutorStore.js";
+import { DesktopFileActions } from "./fileActions.js";
+import { createDesktopDeviceFiles, enrolledFileDevices } from "./deviceFiles.js";
 import { loadNativeToolResultImage, loadNativeReport, openNativeReport, isTauriEnvironment } from "./tauriBridge.js";
 import { primaryProviderRecovery, providerRecoveryMessage } from "./providerRecovery.js";
 import type { DesktopConversationWorkspaceController } from "./desktopConversationWorkspaceController.js";
@@ -393,16 +396,20 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
       if (!controller) throw new Error("Conversation storage is not ready.");
       return controller.ensureAssistantConversation({ select: false });
     },
-    sendPrompt: (text, conversationId, remoteCallId) => {
-      if (remoteCallId) {
+    sendPrompt: (text, conversationId, { callId, remote }) => {
+      if (remote) {
         const protocol = workspaceHostProtocolRef.current;
         if (!protocol) throw new Error("The call host is unavailable.");
-        return protocol.submitVoiceTranscript(remoteCallId, text);
+        return protocol.submitVoiceTranscript(callId, text);
       }
       const controller = desktopWorkspaceControllerRef.current;
       if (!controller) throw new Error("Conversation storage is not ready.");
       characterPresenceRef.current?.used();
-      return controller.sendPrompt(text, conversationId);
+      return controller.sendPrompt(text, conversationId, callId);
+    },
+    onEnded: ({ callId, conversationId, durationMs }) => {
+      void workspaceHostServiceRef.current?.recordVoiceCallEnd(conversationId, callId, durationMs)
+        .catch(error => console.warn("[Assistant][voice-call] The call's length was not recorded.", String(error)));
     },
     stopPresentationSpeech: () => stopSpeaking(),
     createMicrophone: () => new BrowserCallAudio(callPcmWorklet),
@@ -672,6 +679,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   const harnessSessionRef = useRef<string | null>(null);
   const activePromptRef = useRef<{ requestId: string; controller: AbortController } | null>(null);
   const hostDeviceIdentityRef = useRef<DeviceSigningIdentity | null>(null);
+  const [deviceFiles] = useState(() => createDesktopDeviceFiles({ link: () => meshHostRef.current, identity: () => hostDeviceIdentityRef.current,
+    paired: deviceId => getNativePairedConversationDevice(deviceId) }));
+  const fileDevices = useMemo(() => enrolledFileDevices(meshSnapshot, pairedDevices), [meshSnapshot, pairedDevices]);
   const accountId = authSession?.account.uid ?? authSession?.principalId;
   const [assistantCapabilities, setAssistantCapabilities] = useState<AssistantDeviceCapabilities | null>(null);
   const assistantCapabilitiesRef = useRef(assistantCapabilities);
@@ -1055,7 +1065,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   // Browser speech drives the desktop avatar's lip sync; native playback emits its own cues.
   useEffect(() => {
     const engine = ttsEngineRef.current;
-    engine.onSpeech = callSpeech.onSpeech = cue => { void emitTo("avatar", "assistant-avatar-speech", cue).catch(() => undefined); };
+    engine.onSpeech = callSpeech.onSpeech = cue => { reportCallSpeech(cue); void emitTo("avatar", "assistant-avatar-speech", cue).catch(() => undefined); };
     return () => { engine.onSpeech = callSpeech.onSpeech = undefined; };
   }, []);
   const speechPreferencesReadyRef = useRef(false);
@@ -1132,6 +1142,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           assistantCapabilities: assistantCapabilitiesRef.current ?? undefined,
           approvedConversationPeerDeviceId: ownerConnectionPolicy?.approvedConversationPeerDeviceId,
           approvedOpenRtcPeerDeviceId: ownerConnectionPolicy?.approvedOpenRtcPeerDeviceId,
+          files: deviceFiles,
           onRemoteActivity: sender => {
             if (enrolledInputs.current.has(sender)) void invoke("assistant_desktop_activity_mark", { source: "remote" }).catch(() => {});
           },
@@ -1190,8 +1201,13 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   }, [meshHost, authSession]);
 
   useEffect(() => {
+    if (meshHost) meshHost.voiceStream = async (deviceId, stream) => {
+      const host = workspaceHostProtocolRef.current;
+      if (!host) throw new Error("Host unavailable");
+      await host.acceptVoiceStream(deviceId, stream);
+    };
     meshHost?.setConversationHandler?.(handleConversationMessage);
-    return () => meshHost?.setConversationHandler?.(undefined);
+    return () => { if (meshHost) meshHost.voiceStream = undefined; meshHost?.setConversationHandler?.(undefined); };
   }, [meshHost]);
 
   useEffect(() => {
@@ -2076,6 +2092,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
               setLiveRunRoutes(current => current[run.runId] === route ? current : { ...current, [run.runId]: route });
             },
             onRunSettled: (run) => {
+              workspaceHostProtocolRef.current?.speakCallReply(run);
               setLiveRunRoutes(current => {
                 if (!(run.runId in current)) return current;
                 const { [run.runId]: _settled, ...rest } = current;
@@ -2256,6 +2273,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
         hostDeviceIdentityRef.current = identity;
         setLocalConversationAssembly(assembly);
         setHostPairingReady(true);
+        const liveCall = nativeVoice.getSnapshot();
+        void assembly.service.recordUnfinishedVoiceCalls(mainThreadId(DEFAULT_AGENT_ID), liveCall.active ? liveCall.sessionId : undefined)
+          .catch(error => console.warn("[Assistant][voice-call] An unfinished call was not closed.", String(error)));
       } catch (error) {
         console.error(
           "[Assistant][Conversation workspace] initialization failed",
@@ -3879,6 +3899,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           return next.length === current.length && next.every((row, index) => row.id === current[index]?.id)
             ? current : next;
         });
+        await workspaceHostServiceRef.current?.shareOwnerApprovals(sharedFileApprovals(pending), async (id, allow) => {
+          if (!await decideNativeSelfConfigApproval(id.slice(SELF_CONFIG_APPROVAL_PREFIX.length), allow)) throw new Error("This approval is no longer available.");
+        });
       } catch {
         // The host may still be starting.
       }
@@ -4396,6 +4419,8 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   const workspaceApprovals: PendingApproval[] = Object.values(desktopWorkspace.projections)
     .flatMap((projection) => projection.approvals.filter((approval) =>
       projection.runs.some((run) => run.runId === approval.runId && run.state === "running")))
+    // This computer already shows its own approvals. They are in the thread for the phone.
+    .filter((approval) => !approval.permissionRequestId.startsWith(SELF_CONFIG_APPROVAL_PREFIX))
     .filter((approval) => approval.status === "pending" || recordedApprovalChoice(approval.status))
     .map((approval) => ({
       id: `workspace:${approval.permissionRequestId}`,
@@ -4696,6 +4721,11 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
         if (!paired || paired.revokedAt || !meshHost || !hostPairingReady) throw new Error("The inference host is not enrolled or Avatar is not ready.");
         return meshHost.requestInference(deviceId, request);
       } },
+      "files.devices": { describe: "List the enrolled devices file search can ask.", run: () => ({ devices: fileDevices }) },
+      "files.request": { describe: "Ask an enrolled computer about its files.", run: args => {
+        const { deviceId, request, limitMs } = args as { deviceId: string; request: import("@assistant/core/browser").FileRequest; limitMs: number };
+        return deviceFiles.ask(deviceId, request, { limitMs });
+      } },
       "devices.reconnect": { describe: "Reconnect device sync, as Retry connection does.", run: () => { setMeshActivation(value => value + 1); return { reconnecting: true }; } },
     }),
     bridge: tauriBridge as unknown as Record<string, unknown>,
@@ -4970,6 +5000,8 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           <motion.div key={primaryView} className="flex min-h-0 flex-1 flex-col" initial={reducedMotion ? false : { x: 8 }} animate={{ x: 0 }} transition={{ duration: reducedMotion ? 0 : 0.19, ease: "easeOut" }}>
         {primaryView !== "chat" ? <ApprovalCenter approvals={[...workspaceApprovals, ...approvals, ...selfConfigApprovals]} onDecision={decideApproval} onApprovalSettings={openApprovalSettings} /> : null}
         {primaryView === "chat" ? (
+          <DesktopFileActions deviceId={localDeviceId} files={deviceFiles}
+            reachable={fileDevices.filter(device => device.connected && !device.phone).map(device => device.deviceId).join("\n")}>
           <WorkerStage conversationId={visibleConversationId} workers={workers} replication={historyReplication}
             profileTemplates={profileTemplates}
             showDiagnostics={showChatDiagnostics}
@@ -4977,6 +5009,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
             liveRoutes={liveRunRoutes}
             projections={desktopWorkspace.projections} viewingDeviceId={localDeviceId} approval={liveChatApprovals}
             onWorkerThreadChange={setOpenedWorkerThreadId}
+            messageActions={{ speakingMessageId, onSpeak: (messageId, text) => void speakMessage(messageId, text), onStopSpeaking: stopSpeaking,
+              onDeleteMessages: visibleTranscript && visibleConversationId && !workspaceBusy
+                ? messageIds => deleteDesktopConversationMessages(visibleConversationId, messageIds) : undefined }}
             loadToolResultImage={loadNativeToolResultImage} onOpenReport={isTauriEnvironment() ? openNativeReport : undefined}>
           <IceCreamHarness
             welcome={welcomeConversation || onboarding.active}
@@ -5105,6 +5140,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
             )}
           </IceCreamHarness>
           </WorkerStage>
+          </DesktopFileActions>
         ) : (
           <DesktopSettingsPage
             communications={isTauriEnvironment() ? <DiscordSettings gateway={communicationsManagement?.discord} /> : undefined}
@@ -5384,7 +5420,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
         </AlertDialog>
       </DesktopNavigationShell>
       {runtimePreparationError ? <Notice variant="error" className="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-lg">{runtimePreparationError}</Notice> : null}
-      {isTauriEnvironment() && nativeVoiceState.active ? <div className="assistant-call-dock"><AssistantCallPanel compact draggable state={{ ...nativeVoiceState, error: undefined }} level={subscribeVoiceLevel}
+      {isTauriEnvironment() && nativeVoiceState.active ? <div className="assistant-call-dock"><AssistantCallPanel draggable state={{ ...nativeVoiceState, error: undefined }} level={subscribeVoiceLevel}
         onHangUp={() => void nativeVoice.stop()} onMute={() => void nativeVoice.setMuted(!nativeVoiceState.muted)}
         onSpeaker={() => void nativeVoice.setSpeaker(nativeVoiceState.speaker === false)} /></div> : null}
       {assistantPresentation && renderPresentation ? renderPresentation(assistantPresentation, { navigation: presentationNavigation, shellOpen: presentationShellOpen }) : null}

@@ -9,6 +9,11 @@ export interface SpeechSentence extends CanonicalConversationMessage {
 export function spokenText(text: string): string {
   return text.replace(/```[\s\S]*?```/g, " ").replace(/~~~[\s\S]*?~~~/g, " ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/https?:\/\/\S+/g, " ")
+    // A voice garbles paths, emoji and short amounts, so say what a person would.
+    .replace(/(?:[A-Za-z]:\\|(?<![\w/])~?\/)(?:[^\s\\/`"')]+[\\/])+([^\s\\/`"')]+)/g, "$1")
+    .replace(/\p{Extended_Pictographic}[\p{Emoji_Modifier}\uFE0F\u200D\p{Extended_Pictographic}]*/gu, " ")
+    .replace(/(\$?)(\d+(?:\.\d+)?)([KMBT])\b/g, (_, money: string, amount: string, unit: "K" | "M" | "B" | "T") =>
+      `${amount} ${{ K: "thousand", M: "million", B: "billion", T: "trillion" }[unit]}${money && " dollars"}`)
     .replace(/[`*_#]/g, "").replace(/\s+/g, " ").trim();
 }
 

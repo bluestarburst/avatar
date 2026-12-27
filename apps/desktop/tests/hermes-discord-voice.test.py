@@ -57,9 +57,9 @@ class DiscordVoiceContracts(unittest.TestCase):
             self.addCleanup(reset_hermes_home_override, token)
             voice.register(types.SimpleNamespace(register_transcription_provider=register_provider))
             models_root = home / 'speech-models'
-            parakeet = models_root / 'sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8'
+            parakeet = models_root / 'sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming'
             parakeet.mkdir(parents=True)
-            for name in ('encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt'):
+            for name in ('encoder.int8.onnx', 'encoder.int8.weights', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt'):
                 (parakeet / name).touch()
             (models_root / 'silero-vad').mkdir(parents=True)
             (models_root / 'silero-vad' / 'silero_vad.onnx').touch()

@@ -10,7 +10,7 @@ pub struct CallControlRequest {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum CallAction { Start, End, Mute, Speaker }
+pub enum CallAction { Refresh, End, Mute, Speaker }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -5,7 +5,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { patchIosMainSource, patchIosProjectSpec } from "./ios-generated-project.mjs";
+import { syncIosCallActivity } from "./lib/ios-call-activity.mjs";
+import { patchIosCallActivity, patchIosMainSource, patchIosProjectSpec } from "./ios-generated-project.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const bundleId = "app.openrtc.avatar.mobile";
@@ -36,11 +37,12 @@ function prepareGeneratedIosProject() {
   if (!existsSync(appleProjectSpec)) {
     throw new Error(`Expected generated iOS project was not found: ${appleProjectSpec}`);
   }
-  writeFileSync(appleProjectSpec, patchIosProjectSpec(readFileSync(appleProjectSpec, "utf8"), {
+  writeFileSync(appleProjectSpec, patchIosCallActivity(patchIosProjectSpec(readFileSync(appleProjectSpec, "utf8"), {
     developmentTeam: resolveDevelopmentTeam(),
     customDeepLinkScheme,
     universalLinkDomain,
-  }));
+  })));
+  syncIosCallActivity();
   // tao 0.35.3 releases the scene configuration it hands to UIKit; remove this
   // splice with apps/mobile/ios/tao-scene-workaround.mm once tao is fixed.
   writeFileSync(appleMainSource, patchIosMainSource(

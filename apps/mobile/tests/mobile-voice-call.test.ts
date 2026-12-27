@@ -25,6 +25,25 @@ it("sends ordered, bounded microphone input and releases capture when native iOS
   expect(control.mock.calls).toHaveLength(count);
 });
 
+it("shows a call the phone ended as over while its host does not answer", async () => {
+  let native!: Parameters<CallAudioSource["start"]>[2];
+  let refuse!: (error: Error) => void;
+  const source: CallAudioSource = { start: async (_id, _frame, state) => { native = state; }, stop: vi.fn(async () => undefined), mute: async () => undefined, speaker: async () => undefined };
+  const control = vi.fn((request: VoiceCallRequest) => request.action === "stop"
+    ? new Promise<never>((_resolve, reject) => { refuse = reject; }) : Promise.resolve({ active: true, pending: false, status: "Listening…" }));
+  const call = createMobileVoiceCall({ control, createAudio: () => source, stopSpeech() {} });
+  await call.start("main-companion", "pocket");
+  native({ active: false, muted: false, speaker: false });
+  await vi.waitFor(() => expect(control.mock.calls.at(-1)?.[0].action).toBe("stop"));
+  expect(call.getSnapshot()).toMatchObject({ active: false, pending: false });
+  // A late refusal from the old call leaves the next one alone.
+  await call.start("main-companion", "pocket");
+  refuse(new Error("route unavailable"));
+  await new Promise(resolve => setTimeout(resolve));
+  expect(call.getSnapshot()).toMatchObject({ active: true, pending: false });
+  expect(call.getSnapshot().error).toBeUndefined();
+});
+
 it("cancels preparation before acquiring the phone microphone", async () => {
   let finish!: (value: { active: boolean; pending: boolean; status: string }) => void;
   const preparation = new Promise<{ active: boolean; pending: boolean; status: string }>(resolve => { finish = resolve; });

@@ -6376,14 +6376,18 @@ fn ensure_fabric_daemon(
         (Some(_), Some(handler)) => Some(prepare_presentation_provider(paths, handler)?),
         _ => None,
     };
-    if let Some(provider) = &presentation {
-        // Preserve an explicit operator-configured provider while adding the
-        // native one. Fabric still owns discovery/leases/policy for both.
+    // Fabric still owns discovery, leases and policy for every provider. Naming
+    // one here hides an operator's own, so that one is passed along.
+    let files = paths.fabric_database.parent().ok_or_else(|| "Fabric has no data directory.".to_string())
+        .and_then(crate::file_search::provider_config)
+        .map_err(|error| eprintln!("[assistant-fabric] {error}")).ok();
+    let providers: Vec<PathBuf> = files.into_iter().chain(presentation.as_ref().map(|provider| provider.config_path())).collect();
+    if !providers.is_empty() {
         if let Some(existing) = env::var_os("FABRIC_UPSTREAM_CONFIG").filter(|value| !value.is_empty()) {
             command.arg("--upstream-config").arg(existing);
         }
-        command.arg("--upstream-config").arg(provider.config_path());
     }
+    for provider in providers { command.arg("--upstream-config").arg(provider); }
     let mut child = command
         .env("FABRIC_SIGNING_KEY_REF", product_identity().fabric_signing_key_ref.as_str())
         .env("FABRIC_DAEMON_TOKEN_SERVICE", product_identity().fabric_token_service.as_str())
@@ -6992,6 +6996,11 @@ pub(crate) fn background_extras_on() -> bool {
     BACKGROUND_JOBS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|jobs| jobs.iter().any(|job| job.active))
 }
 
+/// Whether her hobbies (the `curiosity` extra) run on this desktop.
+pub(crate) fn hobbies_on() -> bool {
+    BACKGROUND_JOBS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|jobs| jobs.iter().any(|job| job.active && job.profile_id == "curiosity"))
+}
+
 /// Applies the background profiles once per change; the materializer calls this on every reconcile.
 #[tauri::command]
 pub(crate) async fn assistant_desktop_background_profiles_apply(app: tauri::AppHandle, jobs: Vec<BackgroundProfileJob>) -> Result<Value, String> {
@@ -6999,13 +7008,50 @@ pub(crate) async fn assistant_desktop_background_profiles_apply(app: tauri::AppH
     if BACKGROUND_JOBS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() == Some(&jobs) {
         return Ok(json!({ "changed": false }));
     }
+    // Switched off means off, also for what is running.
+    for job in jobs.iter().filter(|job| !job.active) {
+        crate::avatar_activity::stop(&app, &job.profile_id);
+    }
     let paths = hermes_paths(&app);
     let applied = jobs.clone();
     let ids = tauri::async_runtime::spawn_blocking(move || apply_background_profiles_at(&paths, &applied))
         .await.map_err(|e| e.to_string())??;
     crate::avatar_activity::set_jobs(ids.clone());
+    // What the owner erased while Hermes was away goes now.
+    let _ = crate::avatar_mind::erase_sessions(&app).await;
     *BACKGROUND_JOBS.lock().unwrap_or_else(|e| e.into_inner()) = Some(jobs);
     Ok(json!({ "changed": true, "jobs": ids }))
+}
+
+/// The companion's own folder, where it plays and makes things.
+pub(crate) fn free_time_folder(app: &tauri::AppHandle) -> PathBuf {
+    crate::avatar_free_time::folder(&hermes_paths(app).hermes_home)
+}
+
+/// Deletes the Hermes session a background run left, through the management server that is already
+/// running (`GET` and `DELETE /api/sessions/{id}`). Hermes only deletes the state of a session the
+/// caller has seen, so its revision is read first.
+pub(crate) async fn delete_background_session(profile: &str, session: &str) -> Result<(), String> {
+    fn failed(error: reqwest::Error) -> String { format!("Hermes did not delete the session: {}", error.without_url()) }
+    let (base_url, token, _lease) = {
+        let slot = management_server_slot().lock().map_err(|e| e.to_string())?;
+        let server = slot.as_ref().ok_or("Hermes is not running.")?;
+        (server.base_url.clone(), server.token.clone(), ManagementLease::new(&server.active_calls))
+    };
+    let mut url = reqwest::Url::parse(&base_url).map_err(|e| e.to_string())?;
+    url.path_segments_mut().map_err(|_| "Hermes has no address.")?.extend(["api", "sessions", session]);
+    url.query_pairs_mut().append_pair("profile", profile);
+    let client = reqwest::Client::builder().timeout(StdDuration::from_secs(10)).build().map_err(failed)?;
+    let found = client.get(url.clone()).bearer_auth(&token).send().await.map_err(failed)?;
+    if found.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(());
+    }
+    let row: Value = found.error_for_status().map_err(failed)?.json().await.map_err(failed)?;
+    url.query_pairs_mut().append_pair("request_id", &uuid::Uuid::new_v4().to_string())
+        .append_pair("expected_revision", &row["runtime_revision"].to_string())
+        .append_pair("expected_generation", &row["runtime_generation"].to_string());
+    client.delete(url).bearer_auth(&token).send().await.map_err(failed)?.error_for_status().map_err(failed)?;
+    Ok(())
 }
 
 /// Stops a background profile's running cron job through Hermes' own operator cancel. The running
@@ -7857,6 +7903,7 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
         name: "assistant-avatar-motion",
         source: ASSISTANT_AVATAR_MOTION_SKILL,
         releases: &[
+            ("1.6.0", "ebc2b410f89b066b42158e800d03e223b1bed1a48a2aebf7dff7abe67f72d9b2"),
             ("1.4.0", "b7adb0ff4c8d6ded8f861c544f51e55a51d3ec60570ec2cd42a218a1ae4a5908"),
             ("1.3.0", "b70c61257576d3dd30f7ffa50ed631b6bd7565b33da780f79d0f68547bcb1d22"),
             ("1.1.0", "5f4aa71c651a71e1150293bcb5eefdaf0233c6532c66b3eee04cdf9a3c6b4493"),
@@ -7867,6 +7914,8 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
         name: "assistant-curiosity",
         source: ASSISTANT_CURIOSITY_SKILL,
         releases: &[
+            ("3.1.0", "8a6800ce33d2367b0d90b695312471bd6ad8d826c0345eb7b0404dfaac8dff31"),
+            ("3.0.0", "519d8b5352220203a3de5f71d8ceb64ac1c5dc65d106fc16d966e0afb8a50194"),
             ("2.1.0", "ed7832453e34cce3ba7a715d7ec5bd232f3d9dc0b47ca9de28f13cb925e4abdc"),
             ("2.0.0", "ca02ab88f04ccbd88db47d8fb350556281eeb82b8d575f208a67a418080f18bb"),
             ("1.0.0", "afd09ee462afa4cb04351ccc4a95907984ba4eb768c4c7b30877534efd94c690"),

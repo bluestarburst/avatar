@@ -176,6 +176,14 @@ pub fn commit_result<T>(profile: &str, run_id: &str, save: impl FnOnce() -> Resu
     with(|activity| activity.commit_result(profile, run_id, crate::avatar_mind::now_ms(), save))
 }
 
+/// The same, telling the saver when the claim ends.
+pub fn commit_claimed<T>(profile: &str, run_id: &str, save: impl FnOnce(u64) -> Result<T, String>) -> Result<T, String> {
+    with(|activity| {
+        let until = activity.claim.as_ref().map_or(0, |claim| claim.until_ms);
+        activity.commit_result(profile, run_id, crate::avatar_mind::now_ms(), || save(until))
+    })
+}
+
 impl Activity {
     fn commit_result<T>(&self, profile: &str, run_id: &str, now: u64, save: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         if !self.live_claim(now).is_some_and(|claim| claim.profile == profile && claim.run_id == run_id) {
@@ -198,7 +206,16 @@ fn cancel(app: &tauri::AppHandle, claim: Claim) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if claim.profile == "curiosity" {
-            let _ = crate::avatar_motion::background(&app, None, None).await;
+            // Her notebook keeps the thing open, so she can pick it up again.
+            let noted = crate::avatar_mind::end_doing(&app, &claim.run_id, "interrupted").unwrap_or_else(|error| {
+                eprintln!("The interrupted activity was not noted: {error}");
+                false
+            });
+            // The model is freed first: how she looks never holds up the cancel below.
+            let window = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = if noted { crate::avatar_motion::own_time(&window, "interrupted", 10).await } else { crate::avatar_motion::background(&window, None, None).await };
+            });
         }
         let status = if let Some(job) = job {
             match crate::hermes_backend::cancel_cron_run(&app, &claim.profile, &job).await {
@@ -234,6 +251,14 @@ pub fn priority(app: &tauri::AppHandle, seconds: u64) {
     }
 }
 
+/// Stops this profile's run, if it has one: the owner switched it off or erased what it is doing.
+pub fn stop(app: &tauri::AppHandle, profile: &str) {
+    let claim = with(|activity| if activity.claim.as_ref().is_some_and(|claim| claim.profile == profile) { activity.claim.take() } else { None });
+    if let Some(claim) = claim {
+        cancel(app, claim);
+    }
+}
+
 #[tauri::command]
 pub fn assistant_desktop_activity_mark(app: tauri::AppHandle, source: String) {
     mark(&app, &source);
@@ -250,6 +275,27 @@ fn look() {
     let now = crate::avatar_mind::now_ms();
     let computer = Computer::now(now);
     with(|activity| activity.computer = computer);
+}
+
+/// Whether the person, every profile and the voice are idle. For small background work
+/// on this computer that takes no claim and stops by itself when [`interrupted`].
+pub async fn quiet(app: &tauri::AppHandle, idle_seconds: u64) -> bool {
+    look();
+    let idle = |window: Option<&WindowSnapshot>| with(|activity| activity.refusals("", idle_seconds, window, crate::avatar_mind::now_ms()).is_empty());
+    // Cheap checks first, so a busy desktop never even asks the window.
+    idle(None) && window_snapshot(app).await.is_ok_and(|window| idle(Some(&window)))
+}
+
+/// Whether the person came back or other background work began after `since`.
+pub fn interrupted(since: u64) -> bool {
+    look();
+    let now = crate::avatar_mind::now_ms();
+    with(|activity| activity.computer.full_screen || activity.last_interaction_ms > since || activity.computer.last_input_ms > since
+        || activity.priority_until_ms > now || activity.live_claim(now).is_some())
+}
+
+pub async fn until_interrupted(since: u64) {
+    while !interrupted(since) { tokio::time::sleep(std::time::Duration::from_millis(250)).await; }
 }
 
 /// Stops a run as soon as the person touches the computer, in any app.
@@ -395,10 +441,22 @@ pub async fn admit(app: &tauri::AppHandle, profile: &str, idle_seconds: u64) -> 
     // A second's grace, since the operating system's clock is coarser than ours.
     watch(app, run_id.clone(), now + 1000);
     if profile == "curiosity" {
-        // The avatar is visibly off exploring; it clears on release, cancel or timeout.
-        let _ = crate::avatar_motion::background(app, Some("explore".into()), Some(max_seconds(profile) as f64)).await;
+        // She is visibly up to something; it clears on release, cancel or timeout.
+        let _ = crate::avatar_motion::own_time(app, "choosing", max_seconds(profile)).await;
     }
     Ok(json!({ "admitted": true, "runId": run_id, "seconds": max_seconds(profile) }))
+}
+
+/// `avatar activity doing <profile> <run-id> <word>`: Hermes' tool hooks report the kind of step a run
+/// is at. A run that lost its claim can no longer move the body.
+pub async fn doing(app: &tauri::AppHandle, profile: &str, run_id: &str, word: &str) -> Result<Value, String> {
+    let now = crate::avatar_mind::now_ms();
+    let left = with(|activity| activity.claim.as_ref().filter(|c| c.profile == profile && c.run_id == run_id && c.until_ms > now).map(|c| (c.until_ms - now) / 1000));
+    match left {
+        // Only Avatar itself knows when the person interrupts.
+        Some(seconds) if word != "interrupted" => crate::avatar_motion::own_time(app, word, seconds).await,
+        _ => Err("Background work is no longer active.".into()),
+    }
 }
 
 /// `avatar activity release <profile>`: a run finished early or had nothing to do.
@@ -411,6 +469,8 @@ pub async fn release(app: &tauri::AppHandle, profile: &str, run_id: &str) -> Res
         held
     });
     if released && profile == "curiosity" {
+        // A run that ends without finishing leaves its thing open.
+        crate::avatar_mind::end_doing(app, run_id, "unfinished")?;
         let _ = crate::avatar_motion::background(app, None, None).await;
     }
     Ok(json!({ "released": released }))

@@ -26,6 +26,14 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
 }
 
 impl<R: Runtime> LocalAudio<R> {
+    // Private native commands. These never cross the WebView event bridge.
+    pub async fn voice_exchange(&self, command: &str, payload: serde_json::Value) -> Result<serde_json::Value> {
+        #[cfg(target_os = "ios")]
+        { self.0.run_mobile_plugin_async(command, payload).await.map_err(Into::into) }
+        #[cfg(not(target_os = "ios"))]
+        { let _ = (command, payload); Err(crate::Error::UnsupportedDesktop) }
+    }
+
     pub fn call_control(&self, request: crate::CallControlRequest) -> Result<serde_json::Value> {
         #[cfg(target_os = "ios")]
         { self.0.run_mobile_plugin("callControl", request).map_err(Into::into) }

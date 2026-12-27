@@ -13,13 +13,16 @@ export function createMobileVoiceCall(options: {
   type Call = { callId: string; conversationId: string; audio: CallAudioSource; microphone: ReturnType<typeof createCallMicrophone>; floor: CallFloor; ended: boolean; playback?: Promise<void>; work?: Promise<void> };
   let call: Call | undefined;
   const listeners = new Set<() => void>();
+  const meters = new Set<NonNullable<CallAudioSource["onLevel"]>>();
+  const reportLevel: NonNullable<CallAudioSource["onLevel"]> = (level, side) => { meters.forEach(meter => meter(level, side)); };
   const update = (value: typeof state) => { state = value; listeners.forEach(listener => listener()); };
   function follow(current: Call, floor: CallFloor = "play") {
     if (call !== current || current.ended || current.floor === floor) return;
     current.floor = floor;
     options.onFloor?.(floor);
   }
-  async function stop(error?: string) {
+  /** `over`: the phone's own call already ended, so it is shown as ended without waiting for a host that may be gone. */
+  async function stop(error?: string, over = false) {
     const current = call;
     if (!current) { if (state.error) update({ active: false, pending: false, status: "Call ended" }); return; }
     if (current.ended) return;
@@ -29,14 +32,20 @@ export function createMobileVoiceCall(options: {
     update({ ...state, pending: true, status: "Ending call…", error });
     await current.audio.stop().catch(() => undefined); // Always release local capture first.
     await current.work;
+    if (over) { call = undefined; update({ active: false, pending: false, status: "Call ended", error }); }
     await sent;
     try { await options.control({ action: "stop", callId: current.callId, conversationId: current.conversationId }); }
     catch { error ??= "Your microphone is off. The host could not confirm hang-up; its microphone lease expires after 15 seconds without audio."; }
-    if (call === current) { call = undefined; update({ active: false, pending: false, status: "Call ended", error }); }
+    if (call === current || !call) { call = undefined; update({ active: false, pending: false, status: "Call ended", error }); }
   }
   return {
     getSnapshot: () => state,
+    nativeAudio: () => Boolean(call?.audio.nativeAudio && !call.ended),
+    refresh: () => call?.audio.refresh?.().catch(() => stop("Could not confirm call state.")),
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    /** How loud each side of the call is. The page reports its own playback; an iPhone call reports both. */
+    subscribeLevel(meter: NonNullable<CallAudioSource["onLevel"]>) { meters.add(meter); return () => { meters.delete(meter); }; },
+    reportLevel,
     stop,
     async start(conversationId: string, model: "pocket" | "omnivoice") {
       if (call) return;
@@ -58,19 +67,20 @@ export function createMobileVoiceCall(options: {
           fail: message => { void stop(message); },
         }) };
       call = current;
+      current.audio.onLevel = reportLevel;
       options.stopSpeech();
       update({ active: true, pending: true, status: "Preparing voice on your host…", muted: false, speaker: true, audioEnabled: true });
       current.work = (async () => {
         try {
-          const result = await options.control({ action: "start", callId: current.callId, conversationId, model });
+          const result = await options.control({ action: "start", callId: current.callId, conversationId, model, ...(current.audio.nativeAudio ? { nativeAudio: true as const } : {}) });
           if (current.ended) return;
           if (!result.active) throw new Error("Hermes could not start the call.");
           await current.audio.start(current.callId, current.microphone.push, value => {
             if (current.ended) return;
-            if (!value.active) { void stop(value.error || undefined); return; }
+            if (!value.active) { void stop(value.error || undefined, true); return; }
             const changed = state.muted !== value.muted;
             update({ ...state, muted: value.muted, speaker: value.speaker });
-            if (changed) void options.control({ action: "mute", callId: current.callId, conversationId, enabled: value.muted }).catch(() => { void stop("Mute could not be confirmed."); });
+            if (changed && !current.audio.nativeAudio) void options.control({ action: "mute", callId: current.callId, conversationId, enabled: value.muted }).catch(() => { void stop("Mute could not be confirmed."); });
           });
           if (current.ended) { await current.audio.stop(); return; }
           update({ ...state, ...result, speaker: state.speaker, muted: state.muted, pending: false, startedAt: Date.now() });
@@ -91,13 +101,14 @@ export function createMobileVoiceCall(options: {
     async setSpeaker(enabled: boolean) {
       const current = call;
       if (!current || current.ended || state.pending) return;
-      try { await current.audio.speaker(enabled); if (call === current) update({ ...state, speaker: enabled }); }
+      try { await current.audio.speaker(enabled); if (call === current && !current.audio.nativeAudio) update({ ...state, speaker: enabled }); }
       catch (error) { update({ ...state, error: error instanceof Error ? error.message : "Could not change the audio route." }); }
     },
     /** `text` is the clause that starts; `heard` is how much of an interrupted reply was played. */
     async setPlaying(enabled: boolean, detail: { text?: string; heard?: string } = {}) {
       const current = call;
       if (!current || current.ended) return;
+      if (current.audio.nativeAudio) return;
       // A short clip may end before its start acknowledgement. Never let a
       // late start leave the host suppressing the next microphone turn.
       const send = async () => {

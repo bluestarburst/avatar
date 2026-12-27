@@ -3,7 +3,7 @@ import {act} from 'react';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import type {AssistantPresentationSnapshot} from '@assistant/core/presentation';
 import {renderAvatarMarkdown} from '../src/avatar/avatarMarkdown.js';
-import {avatarComposerMarkup,mountAvatarChat} from '../../../experiments/avatar-feasibility/src/avatarChat.js';
+import {avatarComposerMarkup,mountAvatarChat} from '../../../packages/avatar-presentation/src/avatarChat.js';
 
 beforeEach(()=>vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true));
 afterEach(()=>vi.unstubAllGlobals());

@@ -150,11 +150,12 @@ export class DesktopConversationWorkspaceController {
   async sendPrompt(
     text: string,
     conversationId: string | null = this.store.selectedConversationId() ?? null,
+    callId?: string,
   ): Promise<{ conversationId: string; runId: string }> {
     const trimmed = text.trim();
     if (!trimmed) throw new Error("Prompt text is required.");
     const targetConversationId = conversationId ?? (await this.ensureAssistantConversation()).conversationId;
-    const { runId } = await this.service.submitLocalTurn(targetConversationId, trimmed);
+    const { runId } = await this.service.submitLocalTurn(targetConversationId, trimmed, callId);
     // Only the text just accepted leaves the draft. Typing since then, and a draft this prompt did not come from, stay.
     if (this.store.getDraft(targetConversationId).trim() === trimmed) {
       this.setDraft(targetConversationId, "");

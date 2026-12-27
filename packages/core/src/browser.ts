@@ -25,6 +25,9 @@ import type {
   CapabilityRecord,
   DeviceRecord,
 } from "./types.js";
+import { FilesChannel, type FilesAnswerer } from "./files/channel.js";
+import { FILE_BYTES_CHANNEL_DESCRIPTOR, FILES_CHANNEL_DESCRIPTOR, FILES_CHANNEL_ID, type SignedFileRequest } from "./files/protocol.js";
+import { createFileTransfers, type FileTransferHeader, type TransferProgress } from "./files/transfer.js";
 import {
   ASSISTANT_CONVERSATION_CHANNEL_DESCRIPTOR,
   ASSISTANT_CONVERSATION_CHANNEL_ID,
@@ -90,6 +93,7 @@ export * from "./speech/browserCallAudio.js";
 export * from "./harness-fleet/index.js";
 export * from "./inference/channel.js";
 export * from "./inference/protocol.js";
+export * from "./files/index.js";
 export * from "./controllerSurface.js";
 export {
   openRtcStartupFailureMessage,
@@ -135,6 +139,7 @@ export interface BrowserOpenRtcControlPlaneConfig {
   onHarnessMessage?: (message: HarnessWireMessage) => void | Promise<void>;
   onInferenceMessage?: (request: InferenceWireRequest, senderDeviceId: string) => InferenceWireResponse | null | Promise<InferenceWireResponse | null>;
   onAgentScreenFrame?: (frame: AgentScreenFrame, senderDeviceId: string) => void | Promise<void>;
+  onVoiceStream?: (deviceId: string, stream: { send: WritableStream<Uint8Array>; recv: ReadableStream<Uint8Array> }) => Promise<void>;
   onCallSpeechFrame?: (frame: CallSpeechFrame, senderDeviceId: string) => void | Promise<void>;
   enableMessageSpeech?: boolean;
   createMessageSpeechSink?: (binding: MessageSpeechBinding, senderDeviceId: string) => Promise<ReceiveSink<void>>;
@@ -142,7 +147,15 @@ export interface BrowserOpenRtcControlPlaneConfig {
   createResultReportSink?: (binding: ResultReportTransferBinding, senderDeviceId: string) => Promise<ReceiveSink<void>>;
   enableToolResultImages?: boolean;
   createToolResultImageSink?: (binding: ResultImageTransferBinding, senderDeviceId: string) => Promise<ReceiveSink<void>>;
+  /** File requests between enrolled devices, and the files themselves. */
+  files?: BrowserFilesHandlers;
   onTrace?: (event: BrowserControlPlaneTraceEvent) => void;
+}
+
+export interface BrowserFilesHandlers {
+  answer: FilesAnswerer;
+  createSink(header: FileTransferHeader, senderDeviceId: string): Promise<ReceiveSink<void>>;
+  progress(progress: TransferProgress): void;
 }
 
 export interface BrowserOpenRtcEnvConfigOptions {
@@ -172,11 +185,11 @@ export type AssistantBrowserOpenRtcResolvedConfig = Pick<
 
 export interface AssistantBrowserOpenRtcControlPlaneConfig
   extends AssistantBrowserOpenRtcResolvedConfig,
-    Pick<BrowserOpenRtcControlPlaneConfig, "principalId" | "auth" | "clientFactory" | "capabilities" | "assistantCapabilities" | "deviceStartupPolicy" | "approvedConversationPeerDeviceId" | "approvedOpenRtcPeerDeviceId" | "lookupEnrolledOpenRtcPeer" | "initializeDeviceId" | "deviceRole" | "onConversationMessage" | "onRemoteActivity" | "onHarnessMessage" | "onInferenceMessage" | "onAgentScreenFrame" | "onCallSpeechFrame" | "enableToolResultImages" | "createToolResultImageSink" | "enableResultReports" | "createResultReportSink" | "enableMessageSpeech" | "createMessageSpeechSink" | "onTrace"> {}
+    Pick<BrowserOpenRtcControlPlaneConfig, "principalId" | "auth" | "clientFactory" | "capabilities" | "assistantCapabilities" | "deviceStartupPolicy" | "approvedConversationPeerDeviceId" | "approvedOpenRtcPeerDeviceId" | "lookupEnrolledOpenRtcPeer" | "initializeDeviceId" | "deviceRole" | "onConversationMessage" | "onRemoteActivity" | "onHarnessMessage" | "onInferenceMessage" | "onAgentScreenFrame" | "onVoiceStream" | "onCallSpeechFrame" | "enableToolResultImages" | "createToolResultImageSink" | "enableResultReports" | "createResultReportSink" | "enableMessageSpeech" | "createMessageSpeechSink" | "files" | "onTrace"> {}
 
 export interface AssistantBrowserOpenRtcControlPlaneOptions
   extends AssistantBrowserOpenRtcConfigOptions,
-    Pick<BrowserOpenRtcControlPlaneConfig, "clientFactory" | "capabilities" | "assistantCapabilities" | "deviceStartupPolicy" | "approvedConversationPeerDeviceId" | "approvedOpenRtcPeerDeviceId" | "lookupEnrolledOpenRtcPeer" | "initializeDeviceId" | "deviceRole" | "onConversationMessage" | "onRemoteActivity" | "onHarnessMessage" | "onInferenceMessage" | "onAgentScreenFrame" | "onCallSpeechFrame" | "enableToolResultImages" | "createToolResultImageSink" | "enableResultReports" | "createResultReportSink" | "enableMessageSpeech" | "createMessageSpeechSink" | "onTrace"> {}
+    Pick<BrowserOpenRtcControlPlaneConfig, "clientFactory" | "capabilities" | "assistantCapabilities" | "deviceStartupPolicy" | "approvedConversationPeerDeviceId" | "approvedOpenRtcPeerDeviceId" | "lookupEnrolledOpenRtcPeer" | "initializeDeviceId" | "deviceRole" | "onConversationMessage" | "onRemoteActivity" | "onHarnessMessage" | "onInferenceMessage" | "onAgentScreenFrame" | "onVoiceStream" | "onCallSpeechFrame" | "enableToolResultImages" | "createToolResultImageSink" | "enableResultReports" | "createResultReportSink" | "enableMessageSpeech" | "createMessageSpeechSink" | "files" | "onTrace"> {}
 
 export interface BrowserAccountDevice {
   deviceId: string;
@@ -227,6 +240,7 @@ export type BrowserControlPlaneTraceEvent = {
     | "conversation-receive"
     | "conversation-frame-rejected"
     | "conversation-handler-rejected"
+    | "files-rejected"
     | "harness-stream-accepted"
     | "harness-stream-closed"
     | "harness-dial-failed"
@@ -342,6 +356,9 @@ export class BrowserOpenRtcControlPlane {
   private messageSpeechTransfers: ReturnType<typeof createTransfer<void>> | null = null;
   private resultReportTransfers: ReturnType<typeof createTransfer<void>> | null = null;
   private resultImageTransfers: ReturnType<typeof createTransfer<void>> | null = null;
+  private filesChannel: FilesChannel | null = null;
+  private filesUnsubscribe: (() => void) | null = null;
+  private fileTransfers: ReturnType<typeof createFileTransfers> | null = null;
   private resultTransferIncomingUnsubscribes: Array<() => void> = [];
   private activityChannel: OpenRtcChannel<unknown> | null = null;
   private stopActivity?: () => void;
@@ -378,6 +395,7 @@ export class BrowserOpenRtcControlPlane {
   private nextHarnessLinkGeneration = 1;
   private listeners = new Set<(snapshot: BrowserMeshSnapshot) => void>();
   private storeListeners = new Set<() => void>();
+  private voiceUnsubscribe?: () => void;
   private conversationIncomingUnsubscribe: (() => void) | null = null;
   private harnessIncomingUnsubscribe: (() => void) | null = null;
   private devicesUnsubscribe: (() => void) | null = null;
@@ -568,11 +586,19 @@ export class BrowserOpenRtcControlPlane {
     try {
       this.trace({ kind: "runtime-client-created" });
       rootClient.channels.register(ASSISTANT_CONVERSATION_CHANNEL_DESCRIPTOR);
+      if (this.config.onVoiceStream) rootClient.channels.register({
+        ...ASSISTANT_CONVERSATION_CHANNEL_DESCRIPTOR, id: "assistant_voice_v1",
+        description: "Ephemeral duplex audio for a signed Avatar call",
+      });
       rootClient.channels.register(ASSISTANT_HARNESS_CHANNEL_DESCRIPTOR);
       rootClient.channels.register(ASSISTANT_INFERENCE_CHANNEL_DESCRIPTOR);
       rootClient.channels.register(AGENT_SCREEN_CHANNEL_DESCRIPTOR);
       if (this.config.enableToolResultImages) rootClient.channels.register(RESULT_IMAGE_CHANNEL_DESCRIPTOR);
       if (this.config.enableResultReports) rootClient.channels.register(RESULT_REPORT_CHANNEL_DESCRIPTOR);
+      if (this.config.files) {
+        rootClient.channels.register(FILES_CHANNEL_DESCRIPTOR);
+        rootClient.channels.register(FILE_BYTES_CHANNEL_DESCRIPTOR);
+      }
       if (this.config.enableMessageSpeech) {
         rootClient.channels.register(MESSAGE_SPEECH_CHANNEL_DESCRIPTOR);
         rootClient.channels.register(CALL_SPEECH_CHANNEL_DESCRIPTOR);
@@ -691,6 +717,16 @@ export class BrowserOpenRtcControlPlane {
         else if (result.channel.id === MESSAGE_SPEECH_CHANNEL_DESCRIPTOR.id) this.messageSpeechTransfers = files;
         else this.resultReportTransfers = files;
       }
+      const { files } = this.config;
+      if (files && typeof deviceHandle.channel === "function") {
+        const channel = deviceHandle.channel<unknown>(FILES_CHANNEL_ID);
+        const deviceFor = (peerId: string) => this.nativeSenderForPeer(peerId);
+        const rejected = (error: unknown, peerDeviceId?: string) => this.trace({ kind: "files-rejected", peerDeviceId, error: asErrorMessage(error) });
+        const requests = this.filesChannel = new FilesChannel({ sendTo: (peerId, message) => channel.sendTo(peerId, message), deviceFor,
+          peerFor: (deviceId) => this.nativePeerIdForAssistantDevice(deviceId) }, files.answer);
+        this.filesUnsubscribe = channel.onMessage(({ peerId, message }) => { void requests.accept(peerId, message).catch((error) => rejected(error, peerId)); });
+        this.fileTransfers = createFileTransfers(transferFromRuntime(client), { deviceFor, createSink: files.createSink, onProgress: files.progress, onError: rejected });
+      }
       this.agentScreenUnsubscribe = screenChannel.onMessage(({ peerId, message }) => {
         const admission = this.config.approvedConversationPeerDeviceId === undefined
           ? Promise.resolve() : this.nativeSenderForPeer(peerId);
@@ -719,6 +755,15 @@ export class BrowserOpenRtcControlPlane {
           });
         });
       }
+      const voice = this.config.onVoiceStream;
+      if (voice) this.voiceUnsubscribe = client.channels.onIncomingChannel("assistant_voice_v1", incoming => {
+        if (incoming.type !== "bi") return undefined;
+        void this.nativeSenderForPeer(incoming.remoteNodeId).then(async sender => {
+          if (client !== this.client) throw new Error("Retired call stream");
+          await voice(sender, incoming.stream as Parameters<typeof voice>[1]);
+        }).catch(() => closeIncomingStream(incoming));
+        return true;
+      });
       // Use the same protected SDK message channels on web and native.
       // Mixing web bi-stream framing with native message channels loses replies.
       if (typeof deviceHandle.channel === "function") {
@@ -823,6 +868,8 @@ export class BrowserOpenRtcControlPlane {
     this.publishRouteChange();
     await this.startPromise?.catch(() => undefined);
     this.started = false;
+    this.voiceUnsubscribe?.();
+    this.voiceUnsubscribe = undefined;
     this.conversationIncomingUnsubscribe?.();
     this.conversationIncomingUnsubscribe = null;
     this.nativeConversationChannel = null;
@@ -853,6 +900,7 @@ export class BrowserOpenRtcControlPlane {
     this.agentScreenChannel = null;
     this.callSpeechChannel?.close();
     this.callSpeechChannel = null;
+    this.closeFiles();
     this.nativeConnectionUnsubscribe?.();
     this.nativeConnectionUnsubscribe = null;
     this.screenConnections.clear();
@@ -888,10 +936,21 @@ export class BrowserOpenRtcControlPlane {
     this.notify();
   }
 
+  private closeFiles(): void {
+    this.filesUnsubscribe?.();
+    this.filesUnsubscribe = null;
+    this.filesChannel?.close();
+    this.filesChannel = null;
+    this.fileTransfers?.close();
+    this.fileTransfers = null;
+  }
+
   private async cleanupFailedStart(): Promise<void> {
     this.lifecycleVersion += 1;
     this.publishRouteChange();
     this.started = false;
+    this.voiceUnsubscribe?.();
+    this.voiceUnsubscribe = undefined;
     this.conversationIncomingUnsubscribe?.();
     this.conversationIncomingUnsubscribe = null;
     this.nativeConversationChannel = null;
@@ -922,6 +981,7 @@ export class BrowserOpenRtcControlPlane {
     this.agentScreenChannel = null;
     this.callSpeechChannel?.close();
     this.callSpeechChannel = null;
+    this.closeFiles();
     this.nativeConnectionUnsubscribe?.();
     this.nativeConnectionUnsubscribe = null;
     this.screenConnections.clear();
@@ -1125,7 +1185,7 @@ export class BrowserOpenRtcControlPlane {
     const bytes = encodeInferenceWireMessage(request);
     const id = request.requestId;
     if (this.inferenceCalls.has(id)) throw new Error("Duplicate inference request.");
-    // Bound the whole RPC, including waitConnected. A timed-out request must
+    // Bound the whole RPC, including the wait for a route. A timed-out request must
     // never be sent later when the SDK finishes resolving the peer.
     const deadline = request.method === "GET" ? 15_000 : 300_000;
     let stage = "waiting for the enrolled device";
@@ -1147,6 +1207,18 @@ export class BrowserOpenRtcControlPlane {
       clearTimeout(expire);
       this.inferenceCalls.delete(id);
     }
+  }
+
+  async requestFiles(deviceId: string, message: SignedFileRequest, options: { limitMs?: number; signal?: AbortSignal } = {}): Promise<unknown> {
+    this.requireApprovedConversationPeer(deviceId);
+    if (!this.filesChannel) throw new Error("Your devices are not connected yet.");
+    return this.filesChannel.request(deviceId, message, options);
+  }
+
+  /** Sends to the peer whose request was admitted. */
+  async sendFile(peerId: string, header: FileTransferHeader, source: File, signal: AbortSignal): Promise<unknown> {
+    if (!this.fileTransfers) throw new Error("Your devices are not connected yet.");
+    return this.fileTransfers.send(peerId, header, source, signal);
   }
 
   /** Best effort only. Never dial, queue or replay an interaction. */
@@ -1250,16 +1322,30 @@ export class BrowserOpenRtcControlPlane {
     await link.send(message);
   }
 
+  async voicePeer(deviceId: string) {
+    const peerId = await this.nativePeerIdForAssistantDevice(deviceId);
+    if (await this.nativeSenderForPeer(peerId) !== deviceId) throw new Error("Voice host changed.");
+    const avenueId = this.deviceHandle?.id;
+    if (!avenueId) throw new Error("Connect to your voice host.");
+    return { peerId, avenueId };
+  }
+
+  /**
+   * The peer to send to, as soon as OpenRTC reports the device routable. Every
+   * OpenRTC send checks the settled route itself. `peers.waitConnected` is not
+   * used here: after a route change it also waits for three quiet seconds, which
+   * held back the first messages of a new connection.
+   */
   private async nativePeerIdForAssistantDevice(deviceId: string): Promise<string> {
     this.requireApprovedConversationPeer(deviceId);
-    const client = this.client;
-    const route = this.runtimeRouteForAssistantDevice(deviceId);
-    if (!client || !route) throw new Error(`No OpenRTC route for Assistant device ${deviceId}.`);
-    const session = await client.peers.waitConnected(route.runtimeDeviceId, ASSISTANT_CONVERSATION_DIAL_TIMEOUT_MS);
-    const connection = this.publicConnectionForRuntimeDevice(route.runtimeDeviceId);
-    if (session?.settledReady && connection) {
-      return connection.peerId;
+    if (!this.client || !this.runtimeRouteForAssistantDevice(deviceId)) {
+      throw new Error(`No OpenRTC route for Assistant device ${deviceId}.`);
     }
+    const route = await this.waitForDialableConversationTarget(deviceId, ASSISTANT_CONVERSATION_DIAL_TIMEOUT_MS);
+    const connection = route && this.isApplicationDeviceRoutable(route.record)
+      ? this.publicConnectionForRuntimeDevice(route.runtimeDeviceId)
+      : undefined;
+    if (connection) return connection.peerId;
     this.trace({ kind: "conversation-dial-failed", peerDeviceId: deviceId, error: "OpenRTC has no public connection for the targeted native channel." });
     throw new Error(`OpenRTC has no public connection for Assistant device ${deviceId}.`);
   }
@@ -2218,6 +2304,7 @@ export function createAssistantBrowserOpenRtcControlPlaneFromEnv(
     onHarnessMessage: options.onHarnessMessage,
     onInferenceMessage: options.onInferenceMessage,
     onAgentScreenFrame: options.onAgentScreenFrame,
+    onVoiceStream: options.onVoiceStream,
     onCallSpeechFrame: options.onCallSpeechFrame,
     enableResultReports: options.enableResultReports,
     enableMessageSpeech: options.enableMessageSpeech,

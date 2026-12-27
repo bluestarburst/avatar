@@ -15,12 +15,13 @@ from collections import deque
 
 RATE = 16000
 PREROLL = int(1.2 * RATE)      # Hermes' own listener keeps the same lead-in.
-DUCK = int(0.2 * RATE)         # Speech this long lowers the reply.
-PAUSE = int(0.5 * RATE)        # Speech this long pauses it.
+DUCK = int(0.3 * RATE)         # Speech this long lowers the reply.
+PAUSE = int(0.6 * RATE)        # Speech this long pauses it.
 JUDGE = int(0.9 * RATE)        # Speech still going: read the words now...
 AGAIN = int(0.6 * RATE)        # ...and again this often until they decide.
 GAP = int(0.3 * RATE)          # Silence that ends an attempt.
 HOLD = 30 * RATE               # Most audio held for one attempt.
+CLOSE = 0.2                    # Quieter than this share of the caller: someone else, or echo.
 LINGER = int(0.4 * RATE)       # The gap between two spoken clauses is still one reply.
 
 PLAY, DUCKED, PAUSED, STOP = 'play', 'duck', 'pause', 'stop'
@@ -95,13 +96,15 @@ class Floor:
         self.playing = False
         self.generation = 0
         self.idle = LINGER          # Samples since the reply last played.
+        self.level = 0.0            # Loudness of this block, and usually of the caller.
+        self.caller = 0.0
+        self.leaky = False          # Our own voice reaches this microphone.
         self.reset()
 
     def reset(self):
         """Forget held audio: mute, hang-up or a new call."""
         self.ring = deque()
         self.ringed = 0
-        self.leaky = False
         self.yielded = False        # The caller won; Hermes hears them directly.
         self.quiet = GAP
         self.run_length = 0         # Samples of the current run of speech.
@@ -141,6 +144,13 @@ class Floor:
         """(blocks for Hermes, adopted). `adopted` marks held speech being handed over."""
         size = len(block)
         speaking = bool(self.speech(block))
+        self.level = float(self.np.sqrt((block.astype('f4') ** 2).mean()))
+        if self.over or self.yielded:
+            if speaking:
+                # Follows the loud parts of speech, and a softer caller within seconds.
+                self.caller += (self.level - self.caller) * (0.5 if self.level > self.caller else 0.03)
+        elif self.held is None and self.level < CLOSE * self.caller:
+            speaking = False        # A voice across the room must not cut the reply.
         if speaking:
             self.run_length = self.run_length + size if self.quiet < GAP else size
             self.quiet = 0
@@ -148,8 +158,6 @@ class Floor:
             self.quiet += size
         if not self.playing:
             self.idle += size
-            if self.over:
-                self.leaky = False
         guarded = self.held is not None or not (self.over or self.yielded)
         if not guarded:
             self._keep(block)
@@ -204,7 +212,7 @@ class Floor:
                 self._carry_on(not worded)
         elif worded and is_echo(text or '', ' '.join(self.spoken())):
             # Our own voice is reaching the microphone. Stop reacting to level
-            # for the rest of this reply; only different words interrupt it.
+            # until the caller next takes the floor; only different words interrupt.
             self.leaky = True
             self._carry_on(True)
         return [silence], False
@@ -228,6 +236,7 @@ class Floor:
 
     def _hand_over(self):
         held = self.held
+        self.leaky = False
         self.yielded = self.playing
         self.floor = STOP if self.playing else PLAY
         self.ring, self.ringed = deque(), 0

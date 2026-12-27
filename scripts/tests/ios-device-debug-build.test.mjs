@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { IOS_MICROPHONE_USAGE, patchIosCallInfo, patchIosMainSource, patchIosSceneManifest, patchIosProjectSpec } from "../ios-generated-project.mjs";
+import { IOS_MICROPHONE_USAGE, patchIosCallActivity, patchIosCallInfo, patchIosFilesInfo, patchIosMainSource, patchIosSceneManifest, patchIosProjectSpec, patchIosSystemLibraries } from "../ios-generated-project.mjs";
 
 const assistantRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const options = {
@@ -121,14 +121,32 @@ test("generated iOS Info.plist declares the microphone purpose and CallKit's VoI
   assert.equal(patchIosCallInfo(once), once);
   assert.equal(once.split("NSMicrophoneUsageDescription:").length, 2);
   assert.ok(once.includes(`        NSMicrophoneUsageDescription: ${JSON.stringify(IOS_MICROPHONE_USAGE)}\n`));
-  assert.match(once, /        UIBackgroundModes:\n          - voip\n/u);
+  assert.match(once, /        UIBackgroundModes:\n          - voip\n          - audio\n/u);
   assert.doesNotMatch(once, /old text/u);
 });
 
 test("both iOS prepare scripts apply the call Info.plist keys to the spec xcodegen builds from", async () => {
   for (const script of ["prepare-ios-native-auth.mjs", "prepare-avatar-ios.mjs"]) {
     const source = await readFile(resolve(assistantRoot, "scripts", script), "utf8");
-    assert.match(source, /patchIosCallInfo\(project\)/u, script);
+    assert.match(source, /patchIosFilesInfo\(patchIosCallInfo\(project\)\)/u, script);
+  }
+});
+
+test("generated iOS Info.plist shows the app's folder in the Files app exactly once", () => {
+  const once = patchIosFilesInfo(freshSpec);
+  assert.equal(patchIosFilesInfo(once), once);
+  assert.match(once, /        UIFileSharingEnabled: true\n        LSSupportsOpeningDocumentsInPlace: true\n/u);
+});
+
+test("both iOS build routes link libresolv exactly once", async () => {
+  // Without it the final link fails on OpenRTC's `_res_9_*` symbols.
+  const spec = "    dependencies:\n      - framework: libapp.a\n      - sdk: Security.framework\n      - sdk: UIKit.framework\n";
+  const once = patchIosSystemLibraries(spec);
+  assert.equal(patchIosSystemLibraries(once), once);
+  assert.match(once, /      - sdk: Security\.framework\n      - sdk: libresolv\.tbd\n      - sdk: UIKit\.framework\n/u);
+  assert.throws(() => patchIosSystemLibraries("    dependencies:\n"), /system framework list/u);
+  for (const script of ["prepare-mobile-llm.mjs", "prepare-avatar-ios.mjs"]) {
+    assert.match(await readFile(resolve(assistantRoot, "scripts", script), "utf8"), /= ?patchIosSystemLibraries\(/u, script);
   }
 });
 
@@ -160,4 +178,24 @@ test("release preparation applies the scene lifecycle without debug signing chan
   assert.throws(() => patchIosSceneManifest("missing launch section"), /Info.plist/u);
   const release = await readFile(resolve(assistantRoot, "scripts/prepare-avatar-ios.mjs"), "utf8");
   assert.match(release, /patchIosSceneManifest\(project\)[^]*patchIosMainSource\([^]*execFileSync\('xcodegen'/u);
+});
+
+test("the call panel's extension is added to the generated project exactly once and signed like the app", async () => {
+  const app = `targets:\n  assistant-mobile_iOS:\n${freshSpec}`
+    .replace("      base:\n", "      base:\n        PRODUCT_NAME: Avatar\n")
+    .replace("    settings:\n", "    dependencies:\n      - sdk: Security.framework\n    settings:\n");
+  const spec = `settingGroups:\n  app:\n    base:\n      PRODUCT_BUNDLE_IDENTIFIER: app.example.avatar\ntargetTemplates:\n  app:\n    sources:\n      - path: Sources\n${patchIosProjectSpec(app, options)}`;
+  const once = patchIosCallActivity(spec);
+  assert.equal(patchIosCallActivity(once), once);
+  const [host, extension] = once.split("\n  AvatarCallActivity:\n");
+  assert.match(host, /NSSupportsLiveActivities: true/u);
+  // The app target compiles the panel, not Tauri's unused template of the same shape.
+  const [template, target] = host.split("\ntargets:\n");
+  assert.doesNotMatch(template, /CallActivity/u);
+  assert.match(target, /      - path: CallActivity\/App\n      - path: CallActivity\/Shared\n/u);
+  assert.match(host, /      - target: AvatarCallActivity\n/u);
+  assert.match(extension, /type: app-extension/u);
+  assert.match(extension, /PRODUCT_BUNDLE_IDENTIFIER: app\.example\.avatar\.call\n/u);
+  assert.match(extension, /DEVELOPMENT_TEAM: ABCDE12345/u);
+  assert.throws(() => patchIosCallActivity("targets:\n"), /call panel/u);
 });

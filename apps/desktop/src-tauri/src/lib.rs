@@ -5,6 +5,7 @@ mod hidden_process;
 mod agent_ctl;
 mod avatar_motion;
 mod avatar_mind;
+mod avatar_free_time;
 mod avatar_activity;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
@@ -18,6 +19,11 @@ mod window_chrome;
 mod native_product_identity;
 pub use native_product_identity::NativeProductIdentity;
 mod fabric_admin;
+mod fabric_tools;
+mod file_search;
+mod file_changes;
+mod file_devices;
+mod file_vision;
 mod hermes_backend;
 mod call_speech_stream;
 mod hermes_session_home_rebind;
@@ -301,11 +307,7 @@ async fn assistant_desktop_inference_proxy(
     sender_device_id: String,
     request: inference_hosting::ProxyRequest,
 ) -> Result<inference_hosting::ProxyResponse, String> {
-    let pairing = assistant_conversation_store::execute_pairing(&app,
-        assistant_conversation_store::PairingRepositoryRequest::GetPairedDevice { device_id: sender_device_id })?;
-    let record: assistant_conversation_store::PairingDeviceRecord = serde_json::from_value(pairing.payload)
-        .map_err(|_| "Inference requires an enrolled device.")?;
-    if record.revoked_at.is_some() { return Err("Device enrollment revoked.".into()); }
+    file_devices::enrolled(&app, &sender_device_id)?;
     developer_api::proxy_enrolled(&app, request).await
 }
 
@@ -446,8 +448,9 @@ async fn assistant_desktop_ollama_delete_model(
 }
 
 #[tauri::command]
-async fn assistant_desktop_avatar_mode(app: tauri::AppHandle, enabled: Option<bool>, here: Option<bool>) -> Result<avatar_mode::Status, String> {
+async fn assistant_desktop_avatar_mode(app: tauri::AppHandle, enabled: Option<bool>, here: Option<bool>, move_windows: Option<bool>) -> Result<avatar_mode::Status, String> {
     if let Some(here) = here { avatar_mode::set_here(app.clone(), here).await?; }
+    if let Some(on) = move_windows { avatar_mode::set_move_windows(&app, on).await?; }
     match enabled { Some(enabled) => avatar_mode::set(app, enabled).await, None => Ok(avatar_mode::status(&app)) }
 }
 
@@ -1021,9 +1024,9 @@ pub fn run_standalone(context: tauri::Context<tauri::Wry>, identity: NativeProdu
                 })
             }))),
         })
-        .plugin(tauri_plugin_assistant_avatar_overlay::init_with_speech(Some(tauri_plugin_assistant_avatar_overlay::SpeechSettingsHost {
+        .plugin(tauri_plugin_assistant_avatar_overlay::init_with_host(Some(tauri_plugin_assistant_avatar_overlay::SpeechSettingsHost {
             read: tts_auto_response, toggle: toggle_tts_auto_response,
-        }))));
+        }), Some(tauri_plugin_assistant_avatar_overlay::WindowPermission(avatar_mode::may_move_windows)))));
 }
 
 fn reveal_default_main_window(app: &tauri::AppHandle<tauri::Wry>) {
@@ -1218,6 +1221,7 @@ pub fn run_with_native_composition(
                     }
                 });
             }
+            file_search::start(app.handle().clone());
             assistant_setup::launch(app.handle().clone());
             Ok(())
         })
@@ -1225,8 +1229,18 @@ pub fn run_with_native_composition(
             assistant_desktop_health,
             hermes_backend::assistant_desktop_background_profiles_apply,
             avatar_activity::assistant_desktop_activity_mark,
+            file_search::assistant_desktop_files,
+            file_search::assistant_desktop_files_choose,
+            file_search::assistant_desktop_files_preview,
+            file_search::assistant_desktop_files_open,
+            file_devices::assistant_desktop_files_answer,
+            file_devices::assistant_desktop_files_read,
+            file_devices::assistant_desktop_files_receive,
+            file_devices::assistant_desktop_files_write,
+            file_devices::assistant_desktop_files_open_received,
             avatar_mind::assistant_desktop_mind_read,
             avatar_mind::assistant_desktop_mind_style,
+            avatar_mind::assistant_desktop_mind_file,
             avatar_mind::assistant_desktop_mind_change,
             assistant_desktop_tts_preferences,
             assistant_desktop_tts_setup_status,

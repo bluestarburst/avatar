@@ -36,6 +36,9 @@ SAY = {
     'second': 'for four people on Friday.',
     'interrupt': 'Actually wait, can you tell me about the second one instead?',
     'short': 'Hold on.',
+    'yes': 'Yes.',
+    'hello': 'Hello.',
+    'thanks': 'Thank you.',
     'back': 'Mm hmm.',
     'ok': 'Okay.',
     'reply': 'The first option is a small hotel near the harbor. It has a garden, a library, and breakfast is included every day.',
@@ -112,8 +115,8 @@ def main():
     clips = {name: load(name) for name in SAY}
     length = lambda name: len(clips[name]) / RATE
 
-    def scene(parts, seconds):
-        audio = np.random.default_rng(7).normal(0, 25, int(seconds * RATE)).astype(np.float32)
+    def scene(parts, seconds, noise=25):
+        audio = np.random.default_rng(7).normal(0, noise, int(seconds * RATE)).astype(np.float32)
         for at, name, gain in parts:
             start = int(at * RATE)
             audio[start:start + len(clips[name])] += clips[name] * gain
@@ -122,14 +125,14 @@ def main():
     def replay(audio, playing=None, spoken=REPLY, silence=0.9):
         clock.samples = 0
         turns, stops, floors, finish_ms = [], [], [], []
-        rec = mode.AudioRecorder()
+        rec = host._call_audio(mode.AudioRecorder)()
         rec._silence_duration, rec._silence_threshold = silence, 200
 
         def arm():
             rec._frames, rec._recording, rec._peak_rms = [], True, 0
             rec._reset_detection_state()
             rec._start_time, rec._on_silence_stop = now(), lambda: None
-            live = stt.LiveUtterance(read)
+            live = stt.LiveUtterance(read, lambda: rec.voiced)
             rec._live = types.SimpleNamespace(push_audio=live.push, utterance=live)
 
         def ended():
@@ -194,6 +197,14 @@ def main():
         gate(f'interruption +{offset:.2f}s', result, ('stops once', len(result['stops']) == 1), ('every word', said(result, 'interrupt')),
              ('quiet within 0.8 s', bool(reactions) and reactions[-1] <= 0.8),
              ('stopped within 1.3 s', bool(stop_times) and stop_times[-1] <= 1.3))
+    for name in ('yes', 'hello', 'thanks'):
+        for label, gain, noise in (('', 1, 25), (', quiet', 0.05, 8), (', noisy room', 1, 500)):
+            result = replay(scene([(1, name, gain)], 4, noise))
+            gate(f'one word: {name}{label}', result, ('one turn', len(result['turns']) == 1), ('the word', said(result, name)))
+    result = replay(scene([(14.9, 'yes', 1)], 18))
+    gate('one word as the wait runs out', result, ('one turn', len(result['turns']) == 1), ('the word', said(result, 'yes')))
+    result = replay(scene([(1, 'turn', 1), (6 + length('turn'), 'reply', 0.1)], 7 + length('turn') + length('reply')), (5 + length('turn'), 60))
+    gate('a voice across the room', result, ('never stops', not result['stops']), ('never lowers', result['lowered'] is None))
     result = replay(scene([(3, 'short', 1)], 6), (0.5, 60))
     gate('short interruption', result, ('stops once', len(result['stops']) == 1), ('every word', said(result, 'short')))
     for name in ('back', 'ok'):

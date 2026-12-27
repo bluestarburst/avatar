@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-mobile-voice-stream"
+description = "Enables the assistant_mobile_voice_stream command without any pre-configured scope."
+commands.allow = ["assistant_mobile_voice_stream"]
+
+[[permission]]
+identifier = "deny-assistant-mobile-voice-stream"
+description = "Denies the assistant_mobile_voice_stream command without any pre-configured scope."
+commands.deny = ["assistant_mobile_voice_stream"]

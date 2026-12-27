@@ -1931,6 +1931,23 @@ describe.skipIf(!existsSync(harnessPath))("the executor writes its log", () => {
     }
   }, 60_000);
 
+  it("ends the calls a stopped host left open, once, and not the one still running", async () => {
+    const executor = await nativeExecutor(new FakeHarness());
+    try {
+      const { service, history } = executor;
+      for (const callId of ["cut-off", "live"]) {
+        await service.submitLocalTurn(DEFAULT_AGENT_ID, `said in ${callId}`, callId);
+        await service.waitForIdle();
+      }
+      const ends = async () => (await history.transcript(DEFAULT_AGENT_ID))!.items
+        .flatMap(item => item.kind === "message" && item.message.role === "system" ? [[item.message.messageId, item.message.text]] : []);
+      for (let start = 0; start < 2; start++) await service.recordUnfinishedVoiceCalls(DEFAULT_AGENT_ID, "live");
+      expect(await ends()).toEqual([["call-end:cut-off", expect.stringMatching(/^Voice call lasted /)]]); // This store runs on its own clock, so the length means nothing here.
+    } finally {
+      await executor.close();
+    }
+  }, 60_000);
+
   it("writes an approval's state into its log as it is asked, decided and applied, and only the exact action can be decided", async () => {
     const phone = await createDeviceSigningIdentity("phone");
     const harness = new PermissionHarness();

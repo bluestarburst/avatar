@@ -10,6 +10,9 @@ import {
   openRtcStartupFailureMessage,
   createAssistantBrowserOpenRtcControlPlane,
   createBrowserCapability,
+  DeviceFiles,
+  nativeFileStore,
+  type FileStore,
   type BrowserMeshSnapshot,
   type OpenRtcControlPlaneRuntime,
   type OpenRtcClientFactory,
@@ -36,6 +39,7 @@ import {
   type ConversationWireMessage,
   type MarkdownReport,
   type ToolResultImage,
+  DEVICE_ACCESS_REVOKED,
   verifyDeviceEnrollmentResult,
 } from "@assistant/core/conversation";
 import {
@@ -164,6 +168,8 @@ export interface MobileBrowserMeshConfig {
   replication?: HistoryReplication;
   /** Native replicated history; the store is opened after enrollment. */
   replicatedHistory?: { invoke: NativeReplicaInvoke };
+  /** Where files from the computers are saved. The app itself saves through Rust. */
+  fileStore?: FileStore;
   e2eRole?: "primary" | "secondary";
   e2ePhase?: "initial" | "catchup";
   /**
@@ -221,10 +227,14 @@ export class MobileBrowserMeshChat {
   private readonly messageSpeech: MessageSpeechReceiver;
   private readonly resultReports: MobileResultReports;
   private readonly resultMedia: MobileResultMedia;
+  /** Brings files from the enrolled computers. Absent where the app cannot save one. */
+  readonly files?: DeviceFiles;
   readonly loadToolResultImage = (image: ToolResultImage): Promise<string | null> => this.resultMedia.load(image);
   private screenFrame?: AgentScreenFrame;
   private workspaceUnsubscribe?: () => void;
   private workspaceStatus: MobileMeshView["workspaceStatus"] = "offline";
+  /** The computer answered that the user revoked this phone, and has not accepted it since. */
+  private hostAccessRevoked = false;
   private workspaceHostWasOnline = false;
   private workspaceRouteRevision = -1;
   private workspaceIntentToHydrate?: MobileConversationWorkspaceIntent;
@@ -305,6 +315,9 @@ export class MobileBrowserMeshChat {
         return this.workspaceController.requestToolResultImage(request);
       },
     );
+    const fileStore = config.fileStore ?? (isNativeShell()
+      ? nativeFileStore(invoke, { receive: "assistant_mobile_files_receive", write: "assistant_mobile_files_write" }) : undefined);
+    if (fileStore) this.files = new DeviceFiles({ link: () => this.plane, identity: () => this.deviceIdentity, store: fileStore });
     this.deviceEnrollmentPersistence = config.deviceEnrollmentPersistence
       ?? nativeAwareMobileDeviceEnrollmentPersistence();
     this.plane = createAssistantBrowserOpenRtcControlPlane({
@@ -331,6 +344,7 @@ export class MobileBrowserMeshChat {
         this.localDeviceId = deviceId;
         return deviceId;
       } : undefined,
+      ...(this.files ? { files: this.files } : {}),
       enableMessageSpeech: true,
       createMessageSpeechSink: (binding, sender) => this.messageSpeech.createSink(binding, sender),
       enableResultReports: true,
@@ -1307,6 +1321,12 @@ export class MobileBrowserMeshChat {
     return sent;
   }
 
+  /** Takes messages out of the conversation on every device. */
+  async deleteConversationMessages(conversationId: string, messageIds: readonly string[]): Promise<void> {
+    if (!this.history) throw new Error("This phone's history is not ready.");
+    await this.history.removeMessages(conversationId, messageIds);
+  }
+
   async requestHostMaintenance(request: HostMaintenanceRequest): Promise<HostMaintenanceResult> {
     return this.requireWorkspaceController().requestHostMaintenance(request);
   }
@@ -1798,6 +1818,7 @@ export class MobileBrowserMeshChat {
         if (!result.accepted) {
           // Say why, even when a background refresh of a saved enrollment is refused.
           this.connectionMessage = result.message;
+          if (pending.quiet && result.message === DEVICE_ACCESS_REVOKED) this.stopRevokedWorkspace();
           throw new Error(result.message);
         }
         if (
@@ -1828,12 +1849,15 @@ export class MobileBrowserMeshChat {
           enrolledAt: result.decidedAt,
         };
         await this.deviceEnrollmentPersistence.storeHost(this.enrolledHost);
+        const wasRevoked = this.hostAccessRevoked;
+        this.hostAccessRevoked = false;
         if (sameEnrollment) {
           // A refresh of the same pairing only renews the authority epoch; keep
           // the live workspace, which is already synchronizing.
           this.enrollmentStatus = "enrolled";
           this.connectionMessage = result.message;
           pending.resolve();
+          if (wasRevoked) void this.synchronizeWorkspace();
           if (previous?.harnessAuthorityEpoch !== result.harnessAuthorityEpoch) {
             void this.refreshHarnessFleet().catch(() => undefined);
           }
@@ -1994,9 +2018,10 @@ export class MobileBrowserMeshChat {
     }
     if (workspaceHostIsOnline) {
       if (routeChanged || !this.workspaceHostWasOnline) {
-        // Re-confirm the enrollment whenever the host comes online. It keeps
-        // the pinned host key, picks up the host's current authority epoch
-        // and pairing, then synchronizes. No user action is needed.
+        // Synchronize at once and re-confirm the enrollment beside it. The host
+        // checks its own pairing on every request, so sync never waits for the
+        // answer. The refresh keeps the pinned host key and picks up the host's
+        // current authority epoch and pairing. No user action is needed.
         if (!this.workspaceController && this.enrolledHost && !supportsWorkspaceEnrollment(this.enrolledHost)) {
           // A saved enrollment describes the protocol negotiated at that time.
           void this.enrollWithHost(this.enrolledHost.hostDeviceId).catch(() => undefined);
@@ -2122,6 +2147,14 @@ export class MobileBrowserMeshChat {
     return this.workspaceController.ensureMessageSpeechVoice(conversationId, model, install);
   }
 
+  async nativeVoiceRoute() {
+    const host = this.enrolledHost;
+    if (!host) throw new Error("Connect to your host before calling.");
+    const { peerId, avenueId } = await this.plane.voicePeer(host.hostDeviceId);
+    if (host.hostDeviceId !== this.enrolledHost?.hostDeviceId) throw new Error("Call host changed.");
+    return { peerId, avenueId };
+  }
+
   controlVoiceCall(request: import("@assistant/core/conversation").VoiceCallRequest): Promise<import("@assistant/core/conversation").VoiceCallState> {
     if (!this.workspaceController) return Promise.reject(new Error("Connect to your host to start a call."));
     if (request.action === "start") this.activeVoiceCallId = request.callId;
@@ -2236,6 +2269,7 @@ export class MobileBrowserMeshChat {
             phase: "dispatch",
           });
           try {
+            if (this.hostAccessRevoked) throw new Error(DEVICE_ACCESS_REVOKED);
             await this.plane.sendConversationWorkspaceEnvelope(envelope);
           } catch (error) {
             emitDeviceDebugEvent("conversation-trace", {
@@ -2294,8 +2328,20 @@ export class MobileBrowserMeshChat {
     return true;
   }
 
+  /**
+   * The computer refused this phone after sync had already started beside the
+   * enrollment refresh. What the phone saved stays; nothing more is asked for
+   * until the computer accepts it again.
+   */
+  private stopRevokedWorkspace(): void {
+    this.hostAccessRevoked = true;
+    this.enrollmentStatus = "error";
+    this.workspaceStatus = "error";
+    this.workspaceController?.cancelPendingResultRequests();
+  }
+
   private synchronizeWorkspace(): Promise<void> {
-    if (!this.workspaceController) return Promise.resolve();
+    if (!this.workspaceController || this.hostAccessRevoked) return Promise.resolve();
     if (this.workspaceSyncPromise) return this.workspaceSyncPromise;
     const sync = this.performWorkspaceSync().finally(() => {
       if (this.workspaceSyncPromise === sync) {
@@ -2321,10 +2367,12 @@ export class MobileBrowserMeshChat {
       await this.syncWarmHistory(controller);
       await controller.flushOutbox();
       await controller.renewActiveConversationSubscription();
+      if (this.hostAccessRevoked) return;
       this.workspaceStatus = "current";
       emitDeviceDebugEvent("conversation-trace", { traceKind: "mobile-workspace-current" });
       this.notify();
     } catch (error) {
+      if (this.hostAccessRevoked) return;
       const routeUnavailable = isConversationRouteUnavailable(error);
       this.workspaceStatus = routeUnavailable ? "offline" : "error";
       this.connectionMessage = routeUnavailable

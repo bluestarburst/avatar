@@ -3,20 +3,23 @@ import { Settings2 } from "lucide-react";
 import IceCreamHarness from "@assistant/beautiful-ui/site/IceCreamHarness";
 import { LivePromptBar } from "@assistant/beautiful-ui/primitives/LivePromptBar";
 import { Button, ConversationHeader } from "@assistant/ui";
-import { MobileApprovalCenter, MobileConversation, type MobileConversationMessage } from "./MobileApp.js";
+import { WARM_HISTORY_MAX_TURNS } from "./warmHistory.js";
+import { MobileApprovalCenter, MobileConversation, MobileVoiceCall, type MobileConversationMessage } from "./MobileApp.js";
 
 /**
  * Fixture chat stages for the browser preview (`mobile-preview.html?scenario=…`). They render the
  * real conversation, composer and approval components with canned messages, so the chat can be
  * checked at phone width with no account, host or network.
  */
-export type ChatPreviewScenario = "streaming" | "long" | "keyboard" | "approval";
+export type ChatPreviewScenario = "streaming" | "long" | "keyboard" | "approval" | "reconnect" | "call";
 
 export function ChatPreview({ scenario }: { scenario: ChatPreviewScenario }) {
   const [draft, setDraft] = useState(scenario === "keyboard"
     ? "Can you compare the two plans and tell me which one keeps the weekend free? I also want to know"
     : "");
-  const busy = scenario === "streaming";
+  const [call, setCall] = useState<{ callId: string; title: string }>();
+  const arrival = useArrival(scenario === "reconnect");
+  const busy = scenario === "streaming" || arrival.busy;
   useEffect(() => {
     // Headless captures cannot tap: focus the draft for "keyboard", and with `&scrolled` read back up the history.
     const timer = setTimeout(() => {
@@ -29,7 +32,7 @@ export function ChatPreview({ scenario }: { scenario: ChatPreviewScenario }) {
     }, 500);
     return () => clearTimeout(timer);
   }, [scenario]);
-  const messages = scenario === "long" ? longHistory() : scenario === "streaming" ? streamingTurn() : shortHistory();
+  const messages = scenario === "reconnect" ? arrival.messages : scenario === "long" ? longHistory() : scenario === "streaming" ? streamingTurn() : scenario === "call" ? voiceCall() : shortHistory();
   return (
     <div className="assistant-focused mobile-app-viewport flex min-h-0 flex-col bg-page text-ink"
       data-keyboard-open={scenario === "keyboard" ? "true" : undefined}>
@@ -60,16 +63,58 @@ export function ChatPreview({ scenario }: { scenario: ChatPreviewScenario }) {
           />}>
           <MobileConversation
             messages={messages}
+            progress={arrival.progress}
             showThinking
             busy={busy}
             hasActiveConversation
             onSpeak={() => undefined}
             onStopSpeaking={() => undefined}
+            onDeleteMessages={() => undefined}
+            onOpenVoiceCall={(callId, title) => setCall({ callId, title })}
           />
+          {call ? <MobileVoiceCall title={call.title} onBack={() => setCall(undefined)}>
+            <MobileConversation messages={messages} callId={call.callId} busy={false} hasActiveConversation
+              onSpeak={() => undefined} onStopSpeaking={() => undefined} onDeleteMessages={() => undefined} />
+          </MobileVoiceCall> : null}
         </IceCreamHarness>
       </div>
     </div>
   );
+}
+
+/**
+ * A launch with stored history: reconnect, sync, two missed messages, then a prompt and its reply.
+ * `&long` has a history long enough for the virtual list, of which only the stored turns show at
+ * first, as on a real launch. `&speed=0.5` plays at half speed.
+ */
+const ARRIVAL: readonly { at: number; progress?: string; stored?: boolean; add?: MobileConversationMessage[]; busy?: boolean }[] = [
+  { at: 0, progress: "Reconnecting…", stored: true },
+  { at: 500, progress: "Reconnecting…" },
+  { at: 1_300, progress: "Reconnecting to Studio Desktop…" },
+  { at: 2_600, progress: "Syncing messages…" },
+  { at: 3_600, add: [
+    { id: "missed-user", role: "user", text: "Did the backup finish?", status: "final" },
+    { id: "missed-reply", role: "assistant", text: "It did, at 2:14 PM. Everything copied without errors.", status: "final" }] },
+  { at: 5_200, busy: true, add: [{ id: "sent", role: "user", text: "Great. What should I do next?", status: "final" }] },
+  { at: 6_800, add: [{ id: "reply", role: "assistant", text: "Take the evening off. The next backup runs on Sunday, and I'll tell you if anything needs you.", status: "final" }] },
+];
+
+function useArrival(active: boolean) {
+  const [step, setStep] = useState(0);
+  const query = new URLSearchParams(location.search);
+  const speed = Number(query.get("speed")) || 1;
+  useEffect(() => {
+    if (!active) return;
+    const timers = ARRIVAL.map(({ at }, index) => setTimeout(() => setStep(index), at / speed));
+    return () => timers.forEach(clearTimeout);
+  }, [active, speed]);
+  const [history] = useState(() => query.has("long") ? longHistory() : shortHistory());
+  const past = active ? ARRIVAL.slice(0, step + 1) : [];
+  return {
+    progress: past.at(-1)?.progress,
+    busy: past.at(-1)?.busy ?? false,
+    messages: [...(past.at(-1)?.stored ? history.slice(-WARM_HISTORY_MAX_TURNS) : history), ...past.flatMap(({ add }) => add ?? [])],
+  };
 }
 
 const REPLIES = [
@@ -94,6 +139,14 @@ function turn(index: number): MobileConversationMessage[] {
 
 function shortHistory(): MobileConversationMessage[] {
   return [...turn(0), ...turn(1)];
+}
+
+function voiceCall(): MobileConversationMessage[] {
+  return [...turn(0),
+    { id: "call:preview:user", role: "user", text: "What's left for today?", status: "final" },
+    { id: "call:preview:run:reply", role: "assistant", text: "Only the dentist at four. You can leave at half past three.", status: "final" },
+    { id: "call-end:preview", role: "system", text: "Voice call lasted 1m 12s", status: "final" },
+    ...turn(1)];
 }
 
 function longHistory(): MobileConversationMessage[] {

@@ -236,7 +236,7 @@ def score_engine(args):
     stt = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(stt)
     if not stt.is_available():
-        raise SystemExit("Parakeet Ultra is not installed under ASSISTANT_SPEECH_MODELS_ROOT.")
+        raise SystemExit("Parakeet is not installed under ASSISTANT_SPEECH_MODELS_ROOT.")
     engine = stt.ParakeetEngine()
     out = Path(args.render_dir)
     record = json.loads((out / "render.json").read_text(encoding="utf-8"))
