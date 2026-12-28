@@ -119,7 +119,51 @@ fn save_limits(root: &Path, limits: Limits) -> Result<(), String> {
 /// Saves the limits. `watch` restarts a running server with them between requests.
 pub(crate) async fn set_limits(app: &tauri::AppHandle, limits: Limits) -> Result<Value, String> {
     save_limits(&root(app)?, limits)?;
+    revive(app);
     status(app).await
+}
+
+/// The limits after `changes`: `keepFreeGib` and `maxChats` for Strata, where null is automatic, and
+/// `vramPercent`, this computer's GPU cap. Whatever `changes` leaves out stays.
+fn merge_limits(mut limits: Limits, changes: &Value) -> Result<(Limits, Option<u8>), String> {
+    fn number<T: TryFrom<u64>>(name: &str, value: &Value) -> Result<T, String> {
+        value.as_u64().and_then(|n| T::try_from(n).ok()).ok_or(format!("Invalid {name}."))
+    }
+    let mut vram_percent = None;
+    for (name, value) in changes.as_object().ok_or("Limits are {vramPercent?, keepFreeGib?, maxChats?}.")? {
+        match name.as_str() {
+            "keepFreeGib" => limits.keep_free_gib = if value.is_null() { None } else { Some(number(name, value)?) },
+            "maxChats" => limits.max_chats = if value.is_null() { None } else { Some(number(name, value)?) },
+            "vramPercent" => vram_percent = Some(crate::vram_budget::valid_percent(number(name, value)?)?),
+            _ => return Err(format!("Unknown limit {name}.")),
+        }
+    }
+    Ok((limits.check()?, vram_percent))
+}
+
+/// Reads or changes every limit on local models at once, for `avatar limits`. `applied` is false until the
+/// running engine has restarted with them.
+pub(crate) async fn limits(app: &tauri::AppHandle, changes: &Value) -> Result<Value, String> {
+    let root = root(app)?;
+    let before = read_limits(&root);
+    let (limits, vram_percent) = merge_limits(before, changes)?;
+    if limits != before { save_limits(&root, limits)?; }
+    if vram_percent.is_some() { crate::vram_budget::setting(app, vram_percent).await?; } else if limits != before { revive(app); }
+    let vram_percent = crate::vram_budget::percent(app);
+    let applied = RUNNING.try_lock().is_ok_and(|slot| match slot.as_ref() {
+        Some(running) => running.limits == limits && running.vram_percent == vram_percent,
+        None => !wanted_path(&root).exists(),
+    }) && fast_llama::applied(app, vram_percent);
+    Ok(json!({"vramPercent": vram_percent, "keepFreeGib": limits.keep_free_gib, "maxChats": limits.max_chats, "applied": applied,
+        "error": *LAST_ERROR.lock().unwrap()}))
+}
+
+/// Serves the wanted model again if it stopped because it could not load, now that a limit changed.
+pub(crate) fn revive(app: &tauri::AppHandle) {
+    if root(app).is_ok_and(|root| wanted_path(&root).exists()) && RUNNING.try_lock().is_ok_and(|slot| slot.is_none()) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { resume(&app).await });
+    }
 }
 
 fn control_dir(root: &Path) -> PathBuf {
@@ -458,6 +502,7 @@ struct Running {
     window: u32,
     reserve_mib: u64,
     limits: Limits,
+    vram_percent: u8,
     keep_ready: bool,
     started: Instant,
     generation: u64,
@@ -500,6 +545,11 @@ async fn health(port: u16) -> Option<Value> {
         .filter(|health| health["service"] == "strata")
 }
 
+/// Gives the GPU and RAM back now; the next request loads the model again.
+async fn unload(port: u16) {
+    let _ = fast_llama::client().post(format!("http://127.0.0.1:{port}/unload")).json(&json!({})).send().await;
+}
+
 /// Whether a request is running or waiting. A server that does not answer counts as busy, so it is left alone.
 async fn busy(port: u16) -> bool {
     let Ok(response) = fast_llama::client().get(format!("http://127.0.0.1:{port}/status")).send().await else { return true };
@@ -521,7 +571,8 @@ async fn launch(app: &tauri::AppHandle, request: &Request) -> Result<Running, St
     let record = read_record(&root, &request.model).ok_or("This model is not downloaded to Strata yet.")?;
     let base = read_config(&record.config).ok_or("Strata's run config is unreadable. Remove the model and download it again.")?;
     let total = tauri::async_runtime::spawn_blocking(fast_llama::nvidia_memory).await.ok().flatten().map(|gpu| gpu.total_mib << 20);
-    let reserve_mib = fast_llama::margin_mib(total, crate::vram_budget::read_percent(&crate::vram_budget::settings_path(app)?));
+    let vram_percent = crate::vram_budget::percent(app);
+    let reserve_mib = fast_llama::margin_mib(total, vram_percent);
     let keep_ready = fast_llama::keep_ready(app);
     let limits = read_limits(&root);
     let logs = root.join("logs");
@@ -545,7 +596,7 @@ async fn launch(app: &tauri::AppHandle, request: &Request) -> Result<Running, St
                     crate::local_tts::cancel_child(&mut child);
                     return Err("Strata could not fit the 64K context required by Hermes.".into());
                 }
-                return Ok(Running { child, request: request.clone(), port, window, reserve_mib, limits, keep_ready, started: Instant::now(),
+                return Ok(Running { child, request: request.clone(), port, window, reserve_mib, limits, vram_percent, keep_ready, started: Instant::now(),
                     generation: GENERATION.fetch_add(1, Ordering::SeqCst) + 1 });
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -651,16 +702,20 @@ pub(crate) async fn status(app: &tauri::AppHandle) -> Result<Value, String> {
 
 /// Restarts a server that stops on its own, up to twice in ten minutes; ends when it is stopped or replaced.
 /// Strata reads its idle and memory limits at start, so changing either setting also restarts it, between requests.
+/// A model unloaded for being idle is loaded once, to prove it fits, and unloaded again.
 async fn watch(app: tauri::AppHandle, mut generation: u64) {
     let mut crashes: VecDeque<Instant> = VecDeque::new();
     loop {
         tokio::time::sleep(Duration::from_secs(5)).await;
         let mut slot = RUNNING.lock().await;
         let Some(running) = slot.as_mut().filter(|r| r.generation == generation) else { return };
+        let mut unloaded = false;
         if running.child.try_wait().ok().flatten().is_none() {
             let limits = root(&app).map_or(running.limits, |root| read_limits(&root));
-            let current = running.keep_ready == fast_llama::keep_ready(&app) && running.limits == limits;
+            let current = running.keep_ready == fast_llama::keep_ready(&app) && running.limits == limits
+                && running.vram_percent == crate::vram_budget::percent(&app);
             if current || busy(running.port).await { continue; }
+            unloaded = health(running.port).await.is_some_and(|health| health["loaded"] == false);
         } else {
             crashes.retain(|at| at.elapsed() < Duration::from_secs(600));
             crashes.push_back(Instant::now());
@@ -679,6 +734,7 @@ async fn watch(app: tauri::AppHandle, mut generation: u64) {
                 *slot = Some(next);
                 drop(slot);
                 if let Err(error) = register(&app, port).await { eprintln!("[strata] could not register: {error}"); }
+                if unloaded { unload(port).await; }
             }
             Err(error) => { *LAST_ERROR.lock().unwrap() = Some(error); return; }
         }
@@ -737,6 +793,17 @@ mod tests {
         assert_eq!(read_limits(dir.path()), limits);
         save_limits(dir.path(), Limits::default()).unwrap();
         assert_eq!(read_limits(dir.path()), Limits::default());
+    }
+
+    #[test]
+    fn changing_one_limit_keeps_the_others_and_null_is_automatic() {
+        let before = Limits { keep_free_gib: Some(25), max_chats: Some(2) };
+        assert_eq!(merge_limits(before, &json!({})), Ok((before, None)));
+        assert_eq!(merge_limits(before, &json!({"maxChats": 1, "vramPercent": 40})), Ok((Limits { max_chats: Some(1), ..before }, Some(40))));
+        assert_eq!(merge_limits(before, &json!({"keepFreeGib": null})), Ok((Limits { keep_free_gib: None, ..before }, None)));
+        for bad in [json!({"vramPercent": 10}), json!({"vramPercent": null}), json!({"maxChats": 9}), json!({"maxChats": 257}), json!({"other": 1}), json!([])] {
+            assert!(merge_limits(before, &bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

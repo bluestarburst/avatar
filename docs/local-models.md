@@ -57,6 +57,7 @@ With 25 GB on a 64 GB computer, Strata copies the model into memory only if 25 G
 stays free, and otherwise reads parts of it from disk. It checks when the model
 loads, so it does not give memory back if other apps need more later. **Most chats at
 once** saves about 2.6 GB for each Qwen4 slot you give up; other chats then wait.
+`avatar limits` shows or changes both, and the GPU memory cap, from a terminal.
 
 Muse Glimmer 1.5 30B is fast for one conversation (262–358 tok/s) but keeps no
 cache between turns with more than one slot, and concurrent requests fail until

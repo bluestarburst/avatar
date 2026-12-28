@@ -79,6 +79,13 @@ Build with `cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --bin 
     it pins the qualified build unless Hermes already pins a newer one;
     versions older than b12969 are refused. Follow the returned `jobId` with
     `engines status`. Refused while Hermes is working.
+  - `limits`: how much local models may use on this computer. `limits
+    [--vram <25-95>] [--ram-free <GB|auto>] [--chats <1-8|auto>]` (agents: needs
+    approval) changes the ones given and keeps the rest. `--vram` is the percentage
+    of GPU memory for every local engine; the other two are Strata's. The model
+    restarts between requests, about 20 seconds; `applied` turns true when it has.
+    To lend the computer to other work, note what `limits` shows, lower it, and set
+    the same values again afterwards.
   - `strata status`: Avatar's own Strata, its prepared models and its server.
   - `strata prepare <json|->`, `strata serve <json|->`, `strata stop`,
     `strata remove <model>` (agents: need approval): install and prepare a

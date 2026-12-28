@@ -486,6 +486,7 @@ struct Running {
     margin_mib: u64,
     /// Free GPU memory when this launch began, before the model loaded.
     free_at_launch_mib: Option<u64>,
+    vram_percent: u8,
     keep_ready: bool,
     started: Instant,
     generation: u64,
@@ -546,6 +547,22 @@ pub(crate) async fn resume(app: &tauri::AppHandle) {
     if let Err(error) = serve(app, request).await {
         eprintln!("[avatar-llama] resume failed: {error}");
     }
+}
+
+/// Serves the wanted model again if it stopped because it could not load, now that a limit changed.
+pub(crate) fn revive(app: &tauri::AppHandle) {
+    if wanted(app).is_some() && RUNNING.try_lock().is_ok_and(|slot| slot.is_none()) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { resume(&app).await });
+    }
+}
+
+/// Whether the engine runs with this GPU cap, or is not wanted.
+pub(crate) fn applied(app: &tauri::AppHandle, vram_percent: u8) -> bool {
+    RUNNING.try_lock().is_ok_and(|slot| match slot.as_ref() {
+        Some(running) => running.vram_percent == vram_percent,
+        None => wanted(app).is_none(),
+    })
 }
 
 pub(crate) fn free_port(preferred: u16) -> u16 {
@@ -670,7 +687,7 @@ async fn launch(app: &tauri::AppHandle, request: &ServeRequest) -> Result<Runnin
                 }
                 let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
                 return Ok(Running { child, request: request.clone(), port, window: served.unwrap_or(FIT_MIN_WINDOW), kv,
-                    margin_mib: margin, free_at_launch_mib, keep_ready, started: Instant::now(), generation });
+                    margin_mib: margin, free_at_launch_mib, vram_percent: budget, keep_ready, started: Instant::now(), generation });
             }
             if child.try_wait().ok().flatten().is_some() { exited = true; break; }
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -790,11 +807,11 @@ async fn govern(app: tauri::AppHandle, mut generation: u64) {
     let mut crashes: Vec<Instant> = Vec::new();
     loop {
         tokio::time::sleep(SAMPLE_EVERY).await;
-        let (port, request, margin, kept_ready, exited) = {
+        let (port, request, margin, vram_percent, kept_ready, exited) = {
             let mut slot = RUNNING.lock().await;
             let Some(running) = slot.as_mut().filter(|r| r.generation == generation) else { return };
             let exited = running.child.try_wait().ok().flatten().is_some();
-            (running.port, running.request.clone(), running.margin_mib, running.keep_ready, exited)
+            (running.port, running.request.clone(), running.margin_mib, running.vram_percent, running.keep_ready, exited)
         };
         let sleeping = !exited && asleep(port).await;
         let action = if exited {
@@ -810,6 +827,8 @@ async fn govern(app: tauri::AppHandle, mut generation: u64) {
             ("restart", "the server stopped".to_owned())
         } else if kept_ready != keep_ready(&app) {
             ("setting", "\"Keep the model ready\" changed".to_owned())
+        } else if vram_percent != crate::vram_budget::percent(&app) {
+            ("setting", "the GPU memory cap changed".to_owned())
         } else if sleeping {
             // The memory an unloaded model gave back is not room for a larger launch.
             (pressure, roomy) = (0, 0);
