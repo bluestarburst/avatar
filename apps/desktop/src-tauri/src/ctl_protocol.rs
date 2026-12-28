@@ -111,6 +111,10 @@ pub enum ControlRequest {
     LlamaRemove {
         model: String,
     },
+    /// Reads, or changes, how much local models may use, as `{vramPercent?, keepFreeGib?, maxChats?}`; null is automatic.
+    Limits {
+        changes: Value,
+    },
     /// Strata as Avatar runs it: its version, models and server.
     StrataStatus,
     /// Installs Strata when needed and prepares a catalog build, as `{model, family, build, window, parallel, diskBytes, sampling?, reuse?}`.

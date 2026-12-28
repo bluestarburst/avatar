@@ -217,6 +217,16 @@ fn approval_view(request: &ControlRequest) -> Option<ApprovalView> {
             format!("avatar llama remove {model}"),
             vec![row("Model", model.clone())],
         ),
+        ControlRequest::Limits { changes } if changes.as_object().is_none_or(|changes| !changes.is_empty()) => {
+            let value = |name: &str| changes.get(name).map(|value| if value.is_null() { "Automatic".to_string() } else { value.to_string() });
+            (
+                "Change how much local models may use?".to_string(),
+                "Restarts the local model between requests with these limits. Lower limits can make replies slower.".to_string(),
+                "avatar limits".to_string(),
+                [("GPU memory cap (%)", "vramPercent"), ("RAM to leave free (GB)", "keepFreeGib"), ("Most chats at once", "maxChats")]
+                    .into_iter().filter_map(|(label, name)| Some(row(label, value(name)?))).collect(),
+            )
+        }
         ControlRequest::StrataPrepare { request } => (
             "Download a model to Strata?".to_string(),
             format!("Installs Strata {} from its official release when needed, then downloads and prepares this model.", crate::strata_engine::CONTROL),
@@ -479,6 +489,7 @@ async fn dispatch(app: tauri::AppHandle, request: ControlRequest) -> Result<Valu
         }
         ControlRequest::LlamaStop => Ok(crate::fast_llama::stop(&app).await),
         ControlRequest::LlamaRemove { model } => crate::fast_llama::remove(&app, &model).await,
+        ControlRequest::Limits { changes } => crate::strata_engine::limits(&app, &changes).await,
         ControlRequest::StrataStatus => crate::strata_engine::status(&app).await,
         ControlRequest::StrataPrepare { request } => {
             let request = serde_json::from_value(request).map_err(|e| format!("Invalid Strata request: {e}"))?;
@@ -857,6 +868,7 @@ mod tests {
         r#"{"command":"strata_prepare","request":{"model":"m"}}"#,
         r#"{"command":"strata_serve","request":{"model":"m","window":65536}}"#,
         r#"{"command":"strata_stop"}"#,
+        r#"{"command":"limits","changes":{"maxChats":1}}"#,
         r#"{"command":"strata_remove","model":"m"}"#,
         r#"{"command":"ui_call","action":"replica.modelConfigs","args":[]}"#,
         r#"{"command":"history_remove","conversation_id":"assistant-companion","message_ids":["m1"]}"#,
@@ -876,6 +888,7 @@ mod tests {
         r#"{"command":"engines_status"}"#,
         r#"{"command":"llama_status"}"#,
         r#"{"command":"strata_status"}"#,
+        r#"{"command":"limits","changes":{}}"#,
         r#"{"command":"ui_state"}"#,
         r#"{"command":"skills_status"}"#,
         r#"{"command":"ui_actions"}"#,

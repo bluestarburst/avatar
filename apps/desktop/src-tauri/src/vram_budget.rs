@@ -94,6 +94,11 @@ pub(crate) fn settings_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(directory.join(SETTINGS_FILE))
 }
 
+/// This computer's cap.
+pub(crate) fn percent(app: &tauri::AppHandle) -> u8 {
+    settings_path(app).map_or(DEFAULT_MAX_VRAM_PERCENT, |path| read_percent(&path))
+}
+
 /// The saved cap, or the default when the file is missing or invalid.
 pub(crate) fn read_percent(path: &Path) -> u8 {
     fs::read(path)
@@ -176,8 +181,9 @@ fn managed_ollama(app: &tauri::AppHandle) -> bool {
             == Some(crate::runtime_installations::Selection::Managed)
 }
 
-/// Reads the cap, or saves a new one. A running managed Ollama server keeps the
-/// cap it started with until it restarts; fit checks use the new cap at once.
+/// Reads the cap, or saves a new one. Strata and Avatar llama.cpp restart with it
+/// between requests. A running managed Ollama server keeps the cap it started
+/// with until it restarts; fit checks use the new cap at once.
 pub(crate) async fn setting(app: &tauri::AppHandle, percent: Option<u8>) -> Result<VramBudget, String> {
     let path = settings_path(app)?;
     let percent = match percent {
@@ -185,6 +191,8 @@ pub(crate) async fn setting(app: &tauri::AppHandle, percent: Option<u8>) -> Resu
             let percent = valid_percent(percent)?;
             let _update = UPDATE.lock().await;
             save(&path, percent)?;
+            crate::strata_engine::revive(app);
+            crate::fast_llama::revive(app);
             percent
         }
         None => read_percent(&path),

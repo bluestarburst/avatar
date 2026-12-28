@@ -102,6 +102,7 @@ fn request(args: &[String]) -> Result<ControlRequest, String> {
         ["llama", "download", raw] if !raw.is_empty() => Ok(ControlRequest::LlamaDownload { files: read_json_arg(raw, "model files")? }),
         ["llama", "serve", raw] if !raw.is_empty() => Ok(ControlRequest::LlamaServe { request: read_json_arg(raw, "serve request")? }),
         ["llama", "stop"] => Ok(ControlRequest::LlamaStop),
+        ["limits", flags @ ..] => limits(flags),
         ["strata", "status"] => Ok(ControlRequest::StrataStatus),
         ["strata", "prepare", raw] if !raw.is_empty() => Ok(ControlRequest::StrataPrepare { request: read_json_arg(raw, "Strata request")? }),
         ["strata", "serve", raw] if !raw.is_empty() => Ok(ControlRequest::StrataServe { request: read_json_arg(raw, "Strata request")? }),
@@ -159,7 +160,7 @@ fn request(args: &[String]) -> Result<ControlRequest, String> {
         ["mind", verdict @ ("accept" | "reject"), id] if !id.is_empty() => Ok(ControlRequest::MindReview { id: (*id).to_string(), accept: *verdict == "accept" }),
         ["mind", "forget", id] if !id.is_empty() => Ok(ControlRequest::MindForget { id: (*id).to_string() }),
         ["mind", "reset", scope] if ["mood", "interests", "hobbies", "learned", "all"].contains(scope) => Ok(ControlRequest::MindReset { scope: (*scope).to_string() }),
-        _ => Err("Usage: avatar doctor | device identity | devices list | devices revoke <device-id> | devices restore <device-id> <revoked-at> | profiles list | profiles status | profiles put <json|-> | profiles remove <template-id> | model-configs list | model-configs put <json|-> | model-configs remove <config-id> | config read [--hosts] | config snapshot create [--label <name>] | config snapshot list | config snapshot show <id> | config snapshot restore <id> | config apply <json|-> | models inspect <ref> | models pull <ref> [--device <device-id>] | models test <model> | setup status | hermes status | ollama status | ollama residency get | ollama residency set <on|off> | engines status | engines update [--engine llamacpp] [--version bNNNNN] | llama status | llama install | llama download <json|-> | llama serve <json|-> | llama stop | llama remove <model> | strata status | strata prepare <json|-> | strata serve <json|-> | strata stop | strata remove <model> | skills status | skills reset [<skill>] | ui state | ui actions | ui call <action> [<json>|-] | launch-at-login [on|off] | motion list | motion play <name|json|file.json|-> [--seconds N] [--save] | motion stop | motion remove <name> | drive <json|-> | background <explore|research|clear> [--seconds N] | activity | activity admit <curiosity|personality> --idle <seconds> | activity release <curiosity|personality> <run-id> | mind | mind conversation <run-id> | mind propose <json|-> | mind offer <run-id> | mind choose <json|-> | mind finish <json|-> | mind context | mind memory-saved <text> [--removed] | mind accept|reject <id> | mind forget <id> | mind reset <mood|interests|hobbies|learned|all> | capabilities".into()),
+        _ => Err("Usage: avatar doctor | device identity | devices list | devices revoke <device-id> | devices restore <device-id> <revoked-at> | profiles list | profiles status | profiles put <json|-> | profiles remove <template-id> | model-configs list | model-configs put <json|-> | model-configs remove <config-id> | config read [--hosts] | config snapshot create [--label <name>] | config snapshot list | config snapshot show <id> | config snapshot restore <id> | config apply <json|-> | models inspect <ref> | models pull <ref> [--device <device-id>] | models test <model> | setup status | hermes status | ollama status | ollama residency get | ollama residency set <on|off> | engines status | engines update [--engine llamacpp] [--version bNNNNN] | llama status | llama install | llama download <json|-> | llama serve <json|-> | llama stop | llama remove <model> | limits [--vram <25-95>] [--ram-free <GB|auto>] [--chats <1-8|auto>] | strata status | strata prepare <json|-> | strata serve <json|-> | strata stop | strata remove <model> | skills status | skills reset [<skill>] | ui state | ui actions | ui call <action> [<json>|-] | launch-at-login [on|off] | motion list | motion play <name|json|file.json|-> [--seconds N] [--save] | motion stop | motion remove <name> | drive <json|-> | background <explore|research|clear> [--seconds N] | activity | activity admit <curiosity|personality> --idle <seconds> | activity release <curiosity|personality> <run-id> | mind | mind conversation <run-id> | mind propose <json|-> | mind offer <run-id> | mind choose <json|-> | mind finish <json|-> | mind context | mind memory-saved <text> [--removed] | mind accept|reject <id> | mind forget <id> | mind reset <mood|interests|hobbies|learned|all> | capabilities".into()),
     }
 }
 
@@ -194,6 +195,29 @@ fn motion_play(source: &str, flags: &[&str]) -> Result<ControlRequest, String> {
         Some(motion) => ControlRequest::MotionPlay { name: None, motion: Some(motion), seconds, save },
         None => ControlRequest::MotionPlay { name: Some(source.to_string()), motion: None, seconds, save },
     })
+}
+
+/// `limits`: shows the limits on local models, or changes the ones given.
+fn limits(flags: &[&str]) -> Result<ControlRequest, String> {
+    let mut changes = serde_json::Map::new();
+    for pair in flags.chunks(2) {
+        let (name, automatic) = match pair[0] {
+            "--vram" => ("vramPercent", false),
+            "--ram-free" => ("keepFreeGib", true),
+            "--chats" => ("maxChats", true),
+            _ => ("", false),
+        };
+        let value = match pair.get(1) {
+            Some(&"auto") if automatic => Some(serde_json::Value::Null),
+            Some(value) => value.parse::<u64>().ok().map(Into::into),
+            None => None,
+        };
+        match value {
+            Some(value) if !name.is_empty() && !changes.contains_key(name) => changes.insert(name.into(), value),
+            _ => return Err("Usage: avatar limits [--vram <25-95>] [--ram-free <GB|auto>] [--chats <1-8|auto>]".into()),
+        };
+    }
+    Ok(ControlRequest::Limits { changes: changes.into() })
 }
 
 fn engines_update(flags: &[&str]) -> Result<ControlRequest, String> {
@@ -301,6 +325,12 @@ mod tests {
         assert!(matches!(request(&args(&["llama", "remove", "gemma-4-12b-it-qat-q4_0"])).unwrap(),
             ControlRequest::LlamaRemove { model } if model == "gemma-4-12b-it-qat-q4_0"));
         assert!(request(&args(&["llama", "remove"])).is_err());
+        assert!(matches!(request(&args(&["limits"])).unwrap(), ControlRequest::Limits { changes } if changes == serde_json::json!({})));
+        assert!(matches!(request(&args(&["limits", "--vram", "40", "--ram-free", "auto", "--chats", "1"])).unwrap(),
+            ControlRequest::Limits { changes } if changes == serde_json::json!({"vramPercent": 40, "keepFreeGib": null, "maxChats": 1})));
+        for bad in [&["limits", "--vram"][..], &["limits", "--vram", "auto"], &["limits", "--chats", "x"], &["limits", "--chats", "1", "--chats", "2"], &["limits", "low"]] {
+            assert!(request(&args(bad)).is_err(), "{bad:?}");
+        }
         assert!(matches!(request(&args(&["strata", "status"])).unwrap(), ControlRequest::StrataStatus));
         assert!(matches!(request(&args(&["strata", "serve", r#"{"model":"m"}"#])).unwrap(), ControlRequest::StrataServe { request } if request["model"] == "m"));
         assert!(request(&args(&["strata", "remove"])).is_err());

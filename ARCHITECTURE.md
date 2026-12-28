@@ -611,7 +611,9 @@ To retire or rename a profile:
   those 4 GB: Strata copies the model's experts into RAM only when that much stays
   free, and otherwise reads them from the file. Strata checks once, as it loads,
   so changing the setting restarts it between requests. **Most chats at once**, in
-  the same file, lowers the slots, each of which locks its context in RAM. While “Keep the
+  the same file, lowers the slots, each of which locks its context in RAM. A new GPU
+  memory cap restarts Strata and Avatar llama.cpp the same way, and a model that could
+  not load is tried again when a limit changes. `avatar limits` sets all three. While “Keep the
   model ready” is off, the run config has Strata unload the model after 30 minutes
   without a request (`idle_unload_s`). Its server stays up and lists the model, and
   the next request loads it again; changing the setting restarts Strata between
