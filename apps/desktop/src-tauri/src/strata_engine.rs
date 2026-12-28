@@ -44,6 +44,12 @@ const RESIDENT_TOKENS: &str = "32768";
 /// needed, and never below the free RAM the second value names.
 const CONVERSATION_CACHE_MIB: &str = "4096";
 const CONVERSATION_CACHE_MIN_FREE_MIB: &str = "2560";
+/// Strata's own setting: it copies the model's weights into RAM only when this
+/// much stays free afterwards, and otherwise reads them from disk.
+const RAM_KEEP_ENV: &str = "STRATA_RAM_KEEP_GIB";
+/// The conversation cache fills after that check, so it is asked for on top.
+const CONVERSATION_CACHE_GIB: u16 = 4;
+const MAX_RAM_KEEP_GIB: u16 = 1024;
 
 struct Package {
     name: &'static str,
@@ -64,6 +70,41 @@ fn package() -> Option<Package> {
 
 fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     app.path().app_data_dir().map(|p| p.join(ENGINE_ID)).map_err(|e| e.to_string())
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RamPreference {
+    keep_free_gib: Option<u16>,
+}
+
+fn ram_preference_path(root: &Path) -> PathBuf {
+    root.join("ram.json")
+}
+
+/// RAM the owner wants left for other apps. `None` leaves the amount to Strata.
+fn ram_keep_gib(root: &Path) -> Option<u16> {
+    fs::read(ram_preference_path(root)).ok()
+        .and_then(|bytes| serde_json::from_slice::<RamPreference>(&bytes).ok())
+        .and_then(|saved| saved.keep_free_gib)
+        .filter(|gib| (1..=MAX_RAM_KEEP_GIB).contains(gib))
+}
+
+fn save_ram_keep_gib(root: &Path, keep_free_gib: Option<u16>) -> Result<(), String> {
+    if keep_free_gib.is_some_and(|gib| !(1..=MAX_RAM_KEEP_GIB).contains(&gib)) {
+        return Err(format!("Memory to leave free must be between 1 and {MAX_RAM_KEEP_GIB} GB."));
+    }
+    fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    let file = tempfile::NamedTempFile::new_in(root).map_err(|e| e.to_string())?;
+    serde_json::to_writer(file.as_file(), &RamPreference { keep_free_gib }).map_err(|e| e.to_string())?;
+    file.persist(ram_preference_path(root)).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Saves how much RAM to leave free. `watch` restarts a running server with it between requests.
+pub(crate) async fn set_ram_keep(app: &tauri::AppHandle, keep_free_gib: Option<u16>) -> Result<Value, String> {
+    save_ram_keep_gib(&root(app)?, keep_free_gib)?;
+    status(app).await
 }
 
 fn control_dir(root: &Path) -> PathBuf {
@@ -373,8 +414,8 @@ fn set_flag(args: &mut Vec<Value>, flag: &str, value: &str) {
     }
 }
 
-/// The run config to serve: the installer's, with this launch's window, memory reserve, idle limit, name and sampling.
-fn serve_config(mut config: Value, request: &Request, window: u32, reserve_mib: u64, keep_ready: bool, log: &Path) -> Result<Value, String> {
+/// The run config to serve: the installer's, with this launch's window, memory limits, idle limit, name and sampling.
+fn serve_config(mut config: Value, request: &Request, window: u32, reserve_mib: u64, ram_keep_gib: Option<u16>, keep_ready: bool, log: &Path) -> Result<Value, String> {
     let args = config["args"].as_array_mut().ok_or("Strata's run config has no engine arguments.")?;
     set_flag(args, "--max-context", &window.to_string());
     set_flag(args, "--vram-reserve-mib", &reserve_mib.to_string());
@@ -384,6 +425,10 @@ fn serve_config(mut config: Value, request: &Request, window: u32, reserve_mib: 
     config["model_name"] = json!(request.model);
     config["log"] = json!(log.to_string_lossy());
     config["open_browser"] = json!(false);
+    if let Some(gib) = ram_keep_gib {
+        if !config["env"].is_object() { config["env"] = json!({}); }
+        config["env"][RAM_KEEP_ENV] = json!((gib + CONVERSATION_CACHE_GIB).to_string());
+    }
     config["idle_unload_s"] = json!(if keep_ready { 0 } else { fast_llama::IDLE_UNLOAD_SECONDS });
     if let Some(sampling) = &request.sampling {
         config["sampling"] = json!({"temperature": sampling.temperature, "top_p": sampling.top_p, "top_k": sampling.top_k, "min_p": sampling.min_p});
@@ -397,6 +442,7 @@ struct Running {
     port: u16,
     window: u32,
     reserve_mib: u64,
+    ram_keep_gib: Option<u16>,
     keep_ready: bool,
     started: Instant,
     generation: u64,
@@ -462,12 +508,13 @@ async fn launch(app: &tauri::AppHandle, request: &Request) -> Result<Running, St
     let total = tauri::async_runtime::spawn_blocking(fast_llama::nvidia_memory).await.ok().flatten().map(|gpu| gpu.total_mib << 20);
     let reserve_mib = fast_llama::margin_mib(total, crate::vram_budget::read_percent(&crate::vram_budget::settings_path(app)?));
     let keep_ready = fast_llama::keep_ready(app);
+    let ram_keep_gib = ram_keep_gib(&root);
     let logs = root.join("logs");
     fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
     let (log, profile) = (logs.join("server.log"), root.join("home").join("avatar-serve.json"));
     let mut failure = String::new();
     for window in fast_llama::window_ladder(request.window) {
-        let config = serve_config(base.clone(), request, window, reserve_mib, keep_ready, &logs.join("engine.log"))?;
+        let config = serve_config(base.clone(), request, window, reserve_mib, ram_keep_gib, keep_ready, &logs.join("engine.log"))?;
         fs::write(&profile, serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         let port = fast_llama::free_port(DEFAULT_PORT);
         let output = fs::File::create(&log).map_err(|e| e.to_string())?;
@@ -483,7 +530,7 @@ async fn launch(app: &tauri::AppHandle, request: &Request) -> Result<Running, St
                     crate::local_tts::cancel_child(&mut child);
                     return Err("Strata could not fit the 64K context required by Hermes.".into());
                 }
-                return Ok(Running { child, request: request.clone(), port, window, reserve_mib, keep_ready, started: Instant::now(),
+                return Ok(Running { child, request: request.clone(), port, window, reserve_mib, ram_keep_gib, keep_ready, started: Instant::now(),
                     generation: GENERATION.fetch_add(1, Ordering::SeqCst) + 1 });
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -584,11 +631,11 @@ pub(crate) async fn status(app: &tauri::AppHandle) -> Result<Value, String> {
     };
     let models: Vec<Value> = records.into_iter().map(|r| json!({"model": r.request.model, "bytes": r.bytes})).collect();
     Ok(json!({"status": "ok", "engineId": ENGINE_ID, "version": RELEASE.trim_start_matches('v'), "supported": supported,
-        "installed": installed, "server": server, "models": models, "error": *LAST_ERROR.lock().unwrap()}))
+        "installed": installed, "server": server, "models": models, "keepFreeGib": ram_keep_gib(&root), "error": *LAST_ERROR.lock().unwrap()}))
 }
 
 /// Restarts a server that stops on its own, up to twice in ten minutes; ends when it is stopped or replaced.
-/// Strata reads its idle limit at start, so changing "Keep the model ready" also restarts it, between requests.
+/// Strata reads its idle and memory limits at start, so changing either setting also restarts it, between requests.
 async fn watch(app: tauri::AppHandle, mut generation: u64) {
     let mut crashes: VecDeque<Instant> = VecDeque::new();
     loop {
@@ -596,7 +643,9 @@ async fn watch(app: tauri::AppHandle, mut generation: u64) {
         let mut slot = RUNNING.lock().await;
         let Some(running) = slot.as_mut().filter(|r| r.generation == generation) else { return };
         if running.child.try_wait().ok().flatten().is_none() {
-            if running.keep_ready == fast_llama::keep_ready(&app) || busy(running.port).await { continue; }
+            let ram_keep_gib = root(&app).map_or(running.ram_keep_gib, |root| ram_keep_gib(&root));
+            let current = running.keep_ready == fast_llama::keep_ready(&app) && running.ram_keep_gib == ram_keep_gib;
+            if current || busy(running.port).await { continue; }
         } else {
             crashes.retain(|at| at.elapsed() < Duration::from_secs(600));
             crashes.push_back(Instant::now());
@@ -641,7 +690,7 @@ mod tests {
     #[test]
     fn serve_config_overrides_the_installers_window_reserve_name_and_sampling() {
         let base = json!({"args": ["--pack", "/p", "--max-context", "131072", "--kv-resident", "4096"], "model_name": "x", "qwen4_mtp": "/m"});
-        let config = serve_config(base, &request(), 262_144, 2456, false, Path::new("/log")).unwrap();
+        let config = serve_config(base, &request(), 262_144, 2456, None, false, Path::new("/log")).unwrap();
         assert_eq!(config["args"], json!(["--pack", "/p", "--max-context", "262144", "--kv-resident", "32768", "--vram-reserve-mib", "2456",
             "--conversation-cache-mib", "4096", "--conversation-cache-min-free-mib", "2560"]));
         assert_eq!(config["model_name"], "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS");
@@ -649,9 +698,23 @@ mod tests {
         assert_eq!(config["qwen4_mtp"], "/m");
         assert_eq!(config["idle_unload_s"], 1800);
         // The installer's config may carry a limit of its own; "Keep the model ready" turns it off.
-        let kept = serve_config(json!({"args": [], "idle_unload_s": 60}), &request(), 262_144, 2456, true, Path::new("/log")).unwrap();
+        let kept = serve_config(json!({"args": [], "idle_unload_s": 60}), &request(), 262_144, 2456, Some(25), true, Path::new("/log")).unwrap();
         assert_eq!(kept["idle_unload_s"], 0);
-        assert!(serve_config(json!({}), &request(), 65_536, 1, false, Path::new("/log")).is_err());
+        assert!(config["env"].is_null());
+        assert_eq!(kept["env"][RAM_KEEP_ENV], "29");
+        assert!(serve_config(json!({}), &request(), 65_536, 1, None, false, Path::new("/log")).is_err());
+    }
+
+    #[test]
+    fn the_ram_to_leave_free_is_saved_and_can_go_back_to_automatic() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(ram_keep_gib(dir.path()), None);
+        save_ram_keep_gib(dir.path(), Some(25)).unwrap();
+        assert_eq!(ram_keep_gib(dir.path()), Some(25));
+        assert!(save_ram_keep_gib(dir.path(), Some(0)).is_err());
+        assert_eq!(ram_keep_gib(dir.path()), Some(25));
+        save_ram_keep_gib(dir.path(), None).unwrap();
+        assert_eq!(ram_keep_gib(dir.path()), None);
     }
 
     #[test]

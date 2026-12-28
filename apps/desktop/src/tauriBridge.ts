@@ -799,13 +799,16 @@ export interface ManagedStrataStatus {
   installed: boolean;
   server: { state: "not-installed" | "stopped" | "starting" | "ready"; endpoint?: string; model?: string; contextTokens?: number; parallel?: number };
   models: Array<{ model: string; bytes: number }>;
+  /** GB of RAM the owner wants left for other apps; null leaves the amount to Strata. */
+  keepFreeGib?: number | null;
   error?: string | null;
 }
 
 export type StrataCommand =
   | { operation: "status" | "install" | "stop" }
   | { operation: "prepare" | "serve"; request: StrataBuild & { model: string } }
-  | { operation: "remove"; model: string };
+  | { operation: "remove"; model: string }
+  | { operation: "keep-free"; keepFreeGib: number | null };
 
 /** Installs Strata, or prepares, serves, stops or removes one of its models; null outside the desktop app. */
 export async function strataEngine(command: StrataCommand): Promise<ManagedStrataStatus | null> {

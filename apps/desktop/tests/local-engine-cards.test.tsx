@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { HermesModelsCommand, HermesModelsResult } from "@assistant/adapters/browser";
 import { LocalEngineCards, type ChatsUse } from "../src/settings/LocalEngineCards.js";
@@ -371,6 +371,39 @@ it("makes Strata the default on a supported PC, prepares and serves its build, a
     await screen.findByText(/because Strata did not start \(Strata could not load the model\.\)/);
     expect(plans).toEqual(["strata", "avatar-llama"]);
     expect(calls.some(([engine, call]) => engine === "llama" && call.operation === "serve")).toBe(true);
+  } finally {
+    delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    vi.mocked(invoke).mockImplementation(async () => null);
+  }
+});
+
+it("saves how much memory Strata leaves for other apps", async () => {
+  let keepFreeGib: number | null = null;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command !== "assistant_desktop_strata") return null;
+    const call = args as { operation: string; keepFreeGib?: number | null };
+    if (call.operation === "keep-free") keepFreeGib = call.keepFreeGib ?? null;
+    return { status: "ok", engineId: "strata", version: "0.2.41", supported: true, installed: true, server: { state: "stopped" }, models: [], keepFreeGib };
+  });
+  (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+  try {
+    const user = userEvent.setup();
+    const local = { deviceId: "pc", local: true, online: true, manageModels: async () => ({ status: "ok" }) } as unknown as DeviceRuntimeClient;
+    const runtime = {
+      version: 1, deviceId: "pc", updatedAt: new Date().toISOString(), installations: [], engines: [],
+      hardware: { ramBytes: 64 * 1024 ** 3, vramBytes: 24 * 1024 ** 3, gpu: "RTX 4090", memoryKind: "dedicated" },
+    } as never;
+    render(<ProviderPages><LocalEngineCards client={local} runtime={runtime} onSnapshot={() => undefined} /></ProviderPages>);
+    const card = await openProvider("Strata");
+    await user.click(await within(card).findByRole("combobox", { name: "Memory to leave free" }));
+    expect(screen.queryByRole("option", { name: "64 GB" })).toBeNull();
+    await user.click(await screen.findByRole("option", { name: "25 GB" }));
+    expect(await within(card).findByText(/at most 39 of 64 GB/)).toBeTruthy();
+    expect(keepFreeGib).toBe(25);
+    await user.click(within(card).getByRole("combobox", { name: "Memory to leave free" }));
+    await user.click(await screen.findByRole("option", { name: "Automatic" }));
+    await waitFor(() => expect(within(card).queryByText(/at most 39/)).toBeNull());
+    expect(keepFreeGib).toBeNull();
   } finally {
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     vi.mocked(invoke).mockImplementation(async () => null);
