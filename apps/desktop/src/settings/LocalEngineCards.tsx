@@ -20,10 +20,10 @@ import {
 } from "./avatarLlamaSetup.js";
 import { loadStrata, managedStrataStatus, planLocalSetup, removeStrata, setUpStrata, startStrataPrimary } from "./strataSetup.js";
 import { readAvatarLlamaDefault, writeAvatarLlamaDefault } from "./avatarLlamaDefaults.js";
-import { Badge, Button, Disclosure, Field, Input, SelectControl, SettingsGroup, StatusText, ToggleField, cn } from "../design/index.js";
+import { Badge, Button, Disclosure, Field, Input, SelectControl, SettingsGroup, SettingsRow, StatusText, ToggleField, cn } from "../design/index.js";
 import { ProviderCard, ProviderGrid, ProviderStatement, useProviderPages, type ProviderBadge } from "./ProviderPages.js";
 import { ollamaInventorySnapshot } from "../localModelCatalog.js";
-import { fastLlama, listOllamaModelDetails, type FastLlamaStatus, type ManagedStrataStatus, type NativeOllamaModelDetail } from "../tauriBridge.js";
+import { fastLlama, listOllamaModelDetails, strataEngine, type FastLlamaStatus, type ManagedStrataStatus, type NativeOllamaModelDetail, type StrataLimits } from "../tauriBridge.js";
 import type { DeviceRuntimeClient } from "./deviceRuntimeClient.js";
 import {
   contextRange, defaultVariant, familiesByProvider, formatSize, variantView, withSetupProgress, type VariantView,
@@ -240,6 +240,47 @@ function KeepModelReady({ client, runtime, onSnapshot, engine }: {
     disabled={!client.online || !runtime}
     onChange={value => void client.mutate({ keepModelReady: value }).then(onSnapshot).catch(() => undefined)}
     description={`${KEEP_READY_MEMORY[engine]}Replies start sooner because Avatar gets the model ready when you start typing, even if you don’t send the message.`} />;
+}
+
+const KEEP_FREE_GIB = [8, 12, 16, 20, 25, 32, 48, 64];
+const AUTOMATIC = { id: "auto", label: "Automatic" };
+
+/** How much memory Strata takes on this computer. */
+function StrataMemoryLimits({ limits, ramBytes, disabled, onChanged }: {
+  limits: StrataLimits;
+  ramBytes?: number;
+  disabled: boolean;
+  onChanged(): Promise<void>;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const { keepFreeGib, maxChats } = limits;
+  const total = ramBytes ? Math.round(ramBytes / 1024 ** 3) : undefined;
+  const choices = [...new Set([...KEEP_FREE_GIB.filter(gib => !total || gib < total), ...(keepFreeGib ? [keepFreeGib] : [])])].sort((a, b) => a - b);
+  const chatChoices = [...new Set([1, 2, 3, ...(maxChats ? [maxChats] : [])])].sort((a, b) => a - b);
+  async function save(change: Partial<StrataLimits>) {
+    setSaving(true);
+    setError("");
+    try {
+      await strataEngine({ operation: "limits", limits: { ...limits, ...change } });
+      await onChanged();
+    } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+    finally { setSaving(false); }
+  }
+  const amount = (value: string) => value === "auto" ? null : Number(value);
+  return <>
+    <SettingsRow title="Memory to leave free"
+      description={`${keepFreeGib && total && total > keepFreeGib ? `Strata aims to use at most ${total - keepFreeGib} of ${total} GB. ` : ""}When a model loads, Strata copies it into memory only if this much stays free. Otherwise it reads parts from disk, which can be slower. Apps you open later can still use the free memory.`}
+      control={<SelectControl label="Memory to leave free" value={keepFreeGib ? String(keepFreeGib) : "auto"} disabled={disabled || saving}
+        options={[AUTOMATIC, ...choices.map(gib => ({ id: String(gib), label: `${gib} GB` }))]}
+        onChange={value => void save({ keepFreeGib: amount(value) })} />} />
+    <SettingsRow title="Most chats at once"
+      description="Each chat Strata can answer at the same time takes memory, even while idle. With fewer, other chats and Avatar’s helpers wait their turn."
+      control={<SelectControl label="Most chats at once" value={maxChats ? String(maxChats) : "auto"} disabled={disabled || saving}
+        options={[AUTOMATIC, ...chatChoices.map(chats => ({ id: String(chats), label: String(chats) }))]}
+        onChange={value => void save({ maxChats: amount(value) })} />} />
+    {error ? <StatusText role="alert" tone="error">{error}</StatusText> : null}
+  </>;
 }
 
 function OllamaCard({ client, runtime, download, onSnapshot, onChanged, recommendation }: {
@@ -522,6 +563,8 @@ function StrataCard({ client, keepReady, hardware, managed, onManagedChanged, on
     availableLabel="Run in Strata" disabled={!client.online} note={note} detail={detail} noteTone={!progress && failure ? "error" : undefined}
     link={status?.state === "not-installed" && !runs ? { label: "Install Strata", href: status.installUrl } : undefined}>
     {keepReady}
+    {runs ? <StrataMemoryLimits limits={runs.limits ?? { keepFreeGib: null, maxChats: null }} ramBytes={hardware?.totalMemoryBytes}
+      disabled={!client.online} onChanged={onManagedChanged} /> : null}
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <Input className="w-60" placeholder="Custom Strata URL (e.g. http://127.0.0.1:8090)"
         aria-label="Custom Strata endpoint URL" value={endpointInput}

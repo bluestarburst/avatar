@@ -52,6 +52,12 @@ the GPU. Unless **Keep the model ready** is on, Strata lets go of it after 30
 minutes without a request, and the next reply waits about 20 seconds while the
 model loads. Avatar llama.cpp follows the same setting.
 
+To keep memory for other apps, set **Memory to leave free** on the Strata card.
+With 25 GB on a 64 GB computer, Strata copies the model into memory only if 25 GB
+stays free, and otherwise reads parts of it from disk. It checks when the model
+loads, so it does not give memory back if other apps need more later. **Most chats at
+once** saves about 2.6 GB for each Qwen4 slot you give up; other chats then wait.
+
 Muse Glimmer 1.5 30B is fast for one conversation (262–358 tok/s) but keeps no
 cache between turns with more than one slot, and concurrent requests fail until
 a release has the fix in

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { HermesModelsCommand, HermesModelsResult } from "@assistant/adapters/browser";
 import { LocalEngineCards, type ChatsUse } from "../src/settings/LocalEngineCards.js";
@@ -371,6 +371,42 @@ it("makes Strata the default on a supported PC, prepares and serves its build, a
     await screen.findByText(/because Strata did not start \(Strata could not load the model\.\)/);
     expect(plans).toEqual(["strata", "avatar-llama"]);
     expect(calls.some(([engine, call]) => engine === "llama" && call.operation === "serve")).toBe(true);
+  } finally {
+    delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    vi.mocked(invoke).mockImplementation(async () => null);
+  }
+});
+
+it("saves the limits on the memory Strata takes", async () => {
+  let limits = { keepFreeGib: null as number | null, maxChats: null as number | null };
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command !== "assistant_desktop_strata") return null;
+    const call = args as { operation: string; limits?: typeof limits };
+    if (call.operation === "limits") limits = call.limits!;
+    return { status: "ok", engineId: "strata", version: "0.2.41", supported: true, installed: true, server: { state: "stopped" }, models: [], limits };
+  });
+  (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+  try {
+    const user = userEvent.setup();
+    const local = { deviceId: "pc", local: true, online: true, manageModels: async () => ({ status: "ok" }) } as unknown as DeviceRuntimeClient;
+    const runtime = {
+      version: 1, deviceId: "pc", updatedAt: new Date().toISOString(), installations: [], engines: [],
+      hardware: { ramBytes: 64 * 1024 ** 3, vramBytes: 24 * 1024 ** 3, gpu: "RTX 4090", memoryKind: "dedicated" },
+    } as never;
+    render(<ProviderPages><LocalEngineCards client={local} runtime={runtime} onSnapshot={() => undefined} /></ProviderPages>);
+    const card = await openProvider("Strata");
+    await user.click(await within(card).findByRole("combobox", { name: "Memory to leave free" }));
+    expect(screen.queryByRole("option", { name: "64 GB" })).toBeNull();
+    await user.click(await screen.findByRole("option", { name: "25 GB" }));
+    expect(await within(card).findByText(/at most 39 of 64 GB/)).toBeTruthy();
+    await user.click(within(card).getByRole("combobox", { name: "Most chats at once" }));
+    await user.click(await screen.findByRole("option", { name: "2" }));
+    await waitFor(() => expect(limits).toEqual({ keepFreeGib: 25, maxChats: 2 }));
+    await waitFor(() => expect((within(card).getByRole("combobox", { name: "Memory to leave free" }) as HTMLButtonElement).disabled).toBe(false));
+    await user.click(within(card).getByRole("combobox", { name: "Memory to leave free" }));
+    await user.click(await screen.findByRole("option", { name: "Automatic" }));
+    await waitFor(() => expect(within(card).queryByText(/at most 39/)).toBeNull());
+    expect(limits).toEqual({ keepFreeGib: null, maxChats: 2 });
   } finally {
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     vi.mocked(invoke).mockImplementation(async () => null);
