@@ -374,18 +374,18 @@ async fn assistant_desktop_fast_llama(app: tauri::AppHandle, operation: String, 
 }
 
 /// Strata run by Avatar: `status`, `install`, `prepare` (download a catalog build), `serve`, `stop`, `remove`
-/// or `keep-free` (GB of RAM to leave for other apps; without an amount, Strata chooses).
+/// or `limits` (RAM to leave for other apps and chats at once).
 #[tauri::command]
 async fn assistant_desktop_strata(app: tauri::AppHandle, operation: String, request: Option<strata_engine::Request>,
-    model: Option<String>, keep_free_gib: Option<u16>) -> Result<serde_json::Value, String> {
+    model: Option<String>, limits: Option<strata_engine::Limits>) -> Result<serde_json::Value, String> {
     match (operation.as_str(), request, model) {
+        ("limits", None, None) => strata_engine::set_limits(&app, limits.ok_or("Unknown Strata request.")?).await,
         ("status", None, None) => strata_engine::status(&app).await,
         ("install", None, None) => { strata_engine::install(&app).await?; strata_engine::status(&app).await }
         ("prepare", Some(request), None) => strata_engine::prepare(&app, request).await,
         ("serve", Some(request), None) => strata_engine::serve(&app, request).await,
         ("stop", None, None) => Ok(strata_engine::stop(&app).await),
         ("remove", None, Some(model)) => strata_engine::remove(&app, &model).await,
-        ("keep-free", None, None) => strata_engine::set_ram_keep(&app, keep_free_gib).await,
         _ => Err("Unknown Strata request.".into()),
     }
 }

@@ -72,38 +72,53 @@ fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     app.path().app_data_dir().map(|p| p.join(ENGINE_ID)).map_err(|e| e.to_string())
 }
 
-#[derive(Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RamPreference {
+/// The owner's limits on the memory Strata takes. `None` leaves one to Strata or the catalog.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct Limits {
+    /// RAM to leave for other apps, in GB.
     keep_free_gib: Option<u16>,
+    /// Chats answered at once. Each one's context is locked in RAM.
+    max_chats: Option<u8>,
 }
 
-fn ram_preference_path(root: &Path) -> PathBuf {
-    root.join("ram.json")
-}
-
-/// RAM the owner wants left for other apps. `None` leaves the amount to Strata.
-fn ram_keep_gib(root: &Path) -> Option<u16> {
-    fs::read(ram_preference_path(root)).ok()
-        .and_then(|bytes| serde_json::from_slice::<RamPreference>(&bytes).ok())
-        .and_then(|saved| saved.keep_free_gib)
-        .filter(|gib| (1..=MAX_RAM_KEEP_GIB).contains(gib))
-}
-
-fn save_ram_keep_gib(root: &Path, keep_free_gib: Option<u16>) -> Result<(), String> {
-    if keep_free_gib.is_some_and(|gib| !(1..=MAX_RAM_KEEP_GIB).contains(&gib)) {
-        return Err(format!("Memory to leave free must be between 1 and {MAX_RAM_KEEP_GIB} GB."));
+impl Limits {
+    fn check(self) -> Result<Self, String> {
+        if self.keep_free_gib.is_some_and(|gib| !(1..=MAX_RAM_KEEP_GIB).contains(&gib)) {
+            return Err(format!("Memory to leave free must be between 1 and {MAX_RAM_KEEP_GIB} GB."));
+        }
+        if self.max_chats.is_some_and(|chats| !(1..=8).contains(&chats)) {
+            return Err("Chats at once must be between 1 and 8.".into());
+        }
+        Ok(self)
     }
+
+    fn parallel(self, request: &Request) -> u8 {
+        self.max_chats.map_or(request.parallel, |chats| chats.min(request.parallel))
+    }
+}
+
+fn limits_path(root: &Path) -> PathBuf {
+    root.join("limits.json")
+}
+
+fn read_limits(root: &Path) -> Limits {
+    fs::read(limits_path(root)).ok().and_then(|bytes| serde_json::from_slice::<Limits>(&bytes).ok())
+        .and_then(|limits| limits.check().ok()).unwrap_or_default()
+}
+
+fn save_limits(root: &Path, limits: Limits) -> Result<(), String> {
+    let limits = limits.check()?;
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let file = tempfile::NamedTempFile::new_in(root).map_err(|e| e.to_string())?;
-    serde_json::to_writer(file.as_file(), &RamPreference { keep_free_gib }).map_err(|e| e.to_string())?;
-    file.persist(ram_preference_path(root)).map_err(|e| e.to_string())?;
+    serde_json::to_writer(file.as_file(), &limits).map_err(|e| e.to_string())?;
+    file.persist(limits_path(root)).map_err(|e| e.to_string())?;
     Ok(())
 }
 
-/// Saves how much RAM to leave free. `watch` restarts a running server with it between requests.
-pub(crate) async fn set_ram_keep(app: &tauri::AppHandle, keep_free_gib: Option<u16>) -> Result<Value, String> {
-    save_ram_keep_gib(&root(app)?, keep_free_gib)?;
+/// Saves the limits. `watch` restarts a running server with them between requests.
+pub(crate) async fn set_limits(app: &tauri::AppHandle, limits: Limits) -> Result<Value, String> {
+    save_limits(&root(app)?, limits)?;
     status(app).await
 }
 
@@ -442,7 +457,7 @@ struct Running {
     port: u16,
     window: u32,
     reserve_mib: u64,
-    ram_keep_gib: Option<u16>,
+    limits: Limits,
     keep_ready: bool,
     started: Instant,
     generation: u64,
@@ -508,18 +523,18 @@ async fn launch(app: &tauri::AppHandle, request: &Request) -> Result<Running, St
     let total = tauri::async_runtime::spawn_blocking(fast_llama::nvidia_memory).await.ok().flatten().map(|gpu| gpu.total_mib << 20);
     let reserve_mib = fast_llama::margin_mib(total, crate::vram_budget::read_percent(&crate::vram_budget::settings_path(app)?));
     let keep_ready = fast_llama::keep_ready(app);
-    let ram_keep_gib = ram_keep_gib(&root);
+    let limits = read_limits(&root);
     let logs = root.join("logs");
     fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
     let (log, profile) = (logs.join("server.log"), root.join("home").join("avatar-serve.json"));
     let mut failure = String::new();
     for window in fast_llama::window_ladder(request.window) {
-        let config = serve_config(base.clone(), request, window, reserve_mib, ram_keep_gib, keep_ready, &logs.join("engine.log"))?;
+        let config = serve_config(base.clone(), request, window, reserve_mib, limits.keep_free_gib, keep_ready, &logs.join("engine.log"))?;
         fs::write(&profile, serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         let port = fast_llama::free_port(DEFAULT_PORT);
         let output = fs::File::create(&log).map_err(|e| e.to_string())?;
         let mut child = strata_command(&root).args(["strata.py", "serve", "--profile"]).arg(&profile)
-            .args(["--host", "127.0.0.1", "--port", &port.to_string(), "--parallel", &request.parallel.to_string()])
+            .args(["--host", "127.0.0.1", "--port", &port.to_string(), "--parallel", &limits.parallel(request).to_string()])
             .stdout(output.try_clone().map_err(|e| e.to_string())?).stderr(output)
             .spawn().map_err(|e| format!("Strata could not start: {e}"))?;
         let deadline = Instant::now() + START_TIMEOUT;
@@ -530,7 +545,7 @@ async fn launch(app: &tauri::AppHandle, request: &Request) -> Result<Running, St
                     crate::local_tts::cancel_child(&mut child);
                     return Err("Strata could not fit the 64K context required by Hermes.".into());
                 }
-                return Ok(Running { child, request: request.clone(), port, window, reserve_mib, ram_keep_gib, keep_ready, started: Instant::now(),
+                return Ok(Running { child, request: request.clone(), port, window, reserve_mib, limits, keep_ready, started: Instant::now(),
                     generation: GENERATION.fetch_add(1, Ordering::SeqCst) + 1 });
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -608,7 +623,7 @@ pub(crate) async fn stop(app: &tauri::AppHandle) -> Value {
 fn running_status(running: &Running) -> Value {
     json!({
         "state": "ready", "endpoint": format!("http://127.0.0.1:{}/v1", running.port), "model": running.request.model,
-        "contextTokens": running.window, "parallel": running.request.parallel, "reserveMiB": running.reserve_mib,
+        "contextTokens": running.window, "parallel": running.limits.parallel(&running.request), "reserveMiB": running.reserve_mib,
         "uptimeSeconds": running.started.elapsed().as_secs(),
     })
 }
@@ -631,7 +646,7 @@ pub(crate) async fn status(app: &tauri::AppHandle) -> Result<Value, String> {
     };
     let models: Vec<Value> = records.into_iter().map(|r| json!({"model": r.request.model, "bytes": r.bytes})).collect();
     Ok(json!({"status": "ok", "engineId": ENGINE_ID, "version": RELEASE.trim_start_matches('v'), "supported": supported,
-        "installed": installed, "server": server, "models": models, "keepFreeGib": ram_keep_gib(&root), "error": *LAST_ERROR.lock().unwrap()}))
+        "installed": installed, "server": server, "models": models, "limits": read_limits(&root), "error": *LAST_ERROR.lock().unwrap()}))
 }
 
 /// Restarts a server that stops on its own, up to twice in ten minutes; ends when it is stopped or replaced.
@@ -643,8 +658,8 @@ async fn watch(app: tauri::AppHandle, mut generation: u64) {
         let mut slot = RUNNING.lock().await;
         let Some(running) = slot.as_mut().filter(|r| r.generation == generation) else { return };
         if running.child.try_wait().ok().flatten().is_none() {
-            let ram_keep_gib = root(&app).map_or(running.ram_keep_gib, |root| ram_keep_gib(&root));
-            let current = running.keep_ready == fast_llama::keep_ready(&app) && running.ram_keep_gib == ram_keep_gib;
+            let limits = root(&app).map_or(running.limits, |root| read_limits(&root));
+            let current = running.keep_ready == fast_llama::keep_ready(&app) && running.limits == limits;
             if current || busy(running.port).await { continue; }
         } else {
             crashes.retain(|at| at.elapsed() < Duration::from_secs(600));
@@ -706,15 +721,22 @@ mod tests {
     }
 
     #[test]
-    fn the_ram_to_leave_free_is_saved_and_can_go_back_to_automatic() {
+    fn limits_are_saved_checked_and_can_go_back_to_automatic() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(ram_keep_gib(dir.path()), None);
-        save_ram_keep_gib(dir.path(), Some(25)).unwrap();
-        assert_eq!(ram_keep_gib(dir.path()), Some(25));
-        assert!(save_ram_keep_gib(dir.path(), Some(0)).is_err());
-        assert_eq!(ram_keep_gib(dir.path()), Some(25));
-        save_ram_keep_gib(dir.path(), None).unwrap();
-        assert_eq!(ram_keep_gib(dir.path()), None);
+        assert_eq!(read_limits(dir.path()), Limits::default());
+        assert_eq!(Limits::default().parallel(&request()), 4);
+        let limits = Limits { keep_free_gib: Some(25), max_chats: Some(2) };
+        save_limits(dir.path(), limits).unwrap();
+        assert_eq!(read_limits(dir.path()), limits);
+        assert_eq!(limits.parallel(&request()), 2);
+        // A build that serves fewer chats keeps its own number.
+        assert_eq!(limits.parallel(&Request { parallel: 1, ..request() }), 1);
+        for bad in [Limits { keep_free_gib: Some(0), max_chats: None }, Limits { keep_free_gib: None, max_chats: Some(9) }] {
+            assert!(save_limits(dir.path(), bad).is_err());
+        }
+        assert_eq!(read_limits(dir.path()), limits);
+        save_limits(dir.path(), Limits::default()).unwrap();
+        assert_eq!(read_limits(dir.path()), Limits::default());
     }
 
     #[test]

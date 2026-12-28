@@ -377,13 +377,13 @@ it("makes Strata the default on a supported PC, prepares and serves its build, a
   }
 });
 
-it("saves how much memory Strata leaves for other apps", async () => {
-  let keepFreeGib: number | null = null;
+it("saves the limits on the memory Strata takes", async () => {
+  let limits = { keepFreeGib: null as number | null, maxChats: null as number | null };
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command !== "assistant_desktop_strata") return null;
-    const call = args as { operation: string; keepFreeGib?: number | null };
-    if (call.operation === "keep-free") keepFreeGib = call.keepFreeGib ?? null;
-    return { status: "ok", engineId: "strata", version: "0.2.41", supported: true, installed: true, server: { state: "stopped" }, models: [], keepFreeGib };
+    const call = args as { operation: string; limits?: typeof limits };
+    if (call.operation === "limits") limits = call.limits!;
+    return { status: "ok", engineId: "strata", version: "0.2.41", supported: true, installed: true, server: { state: "stopped" }, models: [], limits };
   });
   (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
   try {
@@ -399,11 +399,14 @@ it("saves how much memory Strata leaves for other apps", async () => {
     expect(screen.queryByRole("option", { name: "64 GB" })).toBeNull();
     await user.click(await screen.findByRole("option", { name: "25 GB" }));
     expect(await within(card).findByText(/at most 39 of 64 GB/)).toBeTruthy();
-    expect(keepFreeGib).toBe(25);
+    await user.click(within(card).getByRole("combobox", { name: "Most chats at once" }));
+    await user.click(await screen.findByRole("option", { name: "2" }));
+    await waitFor(() => expect(limits).toEqual({ keepFreeGib: 25, maxChats: 2 }));
+    await waitFor(() => expect((within(card).getByRole("combobox", { name: "Memory to leave free" }) as HTMLButtonElement).disabled).toBe(false));
     await user.click(within(card).getByRole("combobox", { name: "Memory to leave free" }));
     await user.click(await screen.findByRole("option", { name: "Automatic" }));
     await waitFor(() => expect(within(card).queryByText(/at most 39/)).toBeNull());
-    expect(keepFreeGib).toBeNull();
+    expect(limits).toEqual({ keepFreeGib: null, maxChats: 2 });
   } finally {
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     vi.mocked(invoke).mockImplementation(async () => null);

@@ -789,6 +789,13 @@ export async function fastLlama(command: FastLlamaCommand): Promise<unknown> {
   return result ? await result : null;
 }
 
+/** The owner's limits on the memory Strata takes; null leaves one automatic. */
+export interface StrataLimits {
+  /** GB of RAM to leave for other apps. */
+  keepFreeGib: number | null;
+  maxChats: number | null;
+}
+
 /** Strata as Avatar runs it, as `assistant_desktop_strata` reports it. */
 export interface ManagedStrataStatus {
   status: "ok";
@@ -799,8 +806,7 @@ export interface ManagedStrataStatus {
   installed: boolean;
   server: { state: "not-installed" | "stopped" | "starting" | "ready"; endpoint?: string; model?: string; contextTokens?: number; parallel?: number };
   models: Array<{ model: string; bytes: number }>;
-  /** GB of RAM the owner wants left for other apps; null leaves the amount to Strata. */
-  keepFreeGib?: number | null;
+  limits?: StrataLimits;
   error?: string | null;
 }
 
@@ -808,7 +814,7 @@ export type StrataCommand =
   | { operation: "status" | "install" | "stop" }
   | { operation: "prepare" | "serve"; request: StrataBuild & { model: string } }
   | { operation: "remove"; model: string }
-  | { operation: "keep-free"; keepFreeGib: number | null };
+  | { operation: "limits"; limits: StrataLimits };
 
 /** Installs Strata, or prepares, serves, stops or removes one of its models; null outside the desktop app. */
 export async function strataEngine(command: StrataCommand): Promise<ManagedStrataStatus | null> {
