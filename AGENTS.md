@@ -76,7 +76,7 @@ loop. Canonical gates live in `apps/desktop/src-tauri/build.rs`,
    Never install a pre-rename `assistant-teto` binary on a machine already
    migrated to `assistant-companion`.
 8. Prefer a clean worktree from `origin/main`. The install script records
-   the version and commit in `install-info.txt` in the app data folder, never
+   the version and source in `install-info.txt` in the app data folder, never
    inside the signed app. After relaunch: Hermes ready, the
    main window paints, `avatar ui state` answers, and at least one
    conversation loads.

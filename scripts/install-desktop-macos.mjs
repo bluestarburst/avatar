@@ -73,6 +73,12 @@ if (reasons.length) {
   process.exit(1);
 }
 
+// A replaced binary under a running app leaves mixed versions talking to one data folder.
+if (spawnSync("/usr/bin/pgrep", ["-f", `^${destApp}/Contents/MacOS/assistant-desktop`]).status === 0) {
+  console.error("Avatar is running. Wait until `avatar activity` shows it is idle, quit it, then run this again.");
+  process.exit(1);
+}
+
 const stamp = new Date().toISOString().replace(/[-:]/gu, "").replace(/\.\d+Z$/u, "Z");
 const staged = `/Applications/.Avatar.app.installing-${stamp}`;
 const backup = `${destApp}.before-install-${stamp}`;
@@ -80,57 +86,58 @@ const backup = `${destApp}.before-install-${stamp}`;
 console.log(`Copying ${sourceApp}`);
 try {
   execFileSync("ditto", [sourceApp, staged], { stdio: "inherit" });
-  // Local builds without a signing identity have no bundle signature to keep.
-  if (signatureValid(sourceApp) && !signatureValid(staged)) {
-    throw new Error("The copied app lost its signature. The installed app was not changed.");
+  // Local builds without a signing identity have no sealed bundle to verify.
+  if (existsSync(join(staged, "Contents/_CodeSignature")) && !signatureValid(staged)) {
+    throw new Error("The app's signature is broken. The installed app was not changed.");
   }
 } catch (error) {
   rmSync(staged, { recursive: true, force: true });
   throw error;
 }
 
-const replacing = existsSync(destApp);
-if (replacing) {
-  console.log(`Backing up ${destApp} -> ${backup}`);
-  renameSync(destApp, backup);
-}
+let backedUp = false;
 try {
+  if (existsSync(destApp)) {
+    console.log(`Backing up ${destApp} -> ${backup}`);
+    renameSync(destApp, backup);
+    backedUp = true;
+  }
   renameSync(staged, destApp);
 } catch (error) {
-  if (replacing) renameSync(backup, destApp);
+  if (backedUp) renameSync(backup, destApp);
+  rmSync(staged, { recursive: true, force: true });
   throw error;
 }
 
-const version = execFileSync(
+console.log(`Installed ${destApp}`);
+
+const version = spawnSync(
   "/usr/bin/plutil",
   ["-extract", "CFBundleShortVersionString", "raw", join(destApp, "Contents/Info.plist")],
   { encoding: "utf8" },
-).trim();
-let commit = "";
-if (!notarized) {
-  try {
-    commit = execFileSync("git", ["-C", dirname(sourceApp), "rev-parse", "--short", "HEAD"], {
-      encoding: "utf8",
-    }).trim();
-  } catch {
-    // A bundle copied out of its checkout has no commit to record.
-  }
-}
+).stdout?.trim() || "unknown";
+// The checkout may have moved on since the bundle was built.
+const checkout = notarized
+  ? ""
+  : spawnSync("git", ["-C", dirname(sourceApp), "rev-parse", "--short", "HEAD"], { encoding: "utf8" }).stdout?.trim();
 // Never write inside the app: any added file breaks its signature.
 const record = join(homedir(), "Library/Application Support/app.openrtc.avatar.desktop/install-info.txt");
-mkdirSync(dirname(record), { recursive: true });
-writeFileSync(
-  record,
-  [
-    `version=${version}`,
-    `commit=${commit || "unknown"}`,
-    `notarized=${notarized}`,
-    `installed_at=${stamp}`,
-    `source=${sourceApp}`,
-    "",
-  ].join("\n"),
-  "utf8",
-);
-console.log(`Installed Avatar ${version}${commit ? ` (${commit})` : ""} to ${destApp}`);
-console.log(`Install record: ${record}`);
-console.log("Quit any running Avatar, then open /Applications/Avatar.app and confirm the UI loads.");
+try {
+  mkdirSync(dirname(record), { recursive: true });
+  writeFileSync(
+    record,
+    [
+      `version=${version}`,
+      ...(checkout ? [`checkout_at_install=${checkout}`] : []),
+      `notarized=${notarized}`,
+      `installed_at=${stamp}`,
+      `source=${sourceApp}`,
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  console.log(`Install record: ${record}`);
+} catch (error) {
+  console.warn(`Avatar is installed, but the install record could not be written: ${error.message}`);
+}
+console.log(`Open Avatar ${version} and confirm the UI loads.`);
