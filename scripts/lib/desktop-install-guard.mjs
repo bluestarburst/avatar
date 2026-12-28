@@ -9,9 +9,16 @@ const OPENRTC_KEY = /pk_(?:live|test)_[A-Za-z0-9]{20,}/u;
 // has no index.html file to look for.
 const EMBEDDED_SCRIPT = /\/assets\/[\w.-]+-[\w-]{8}\.js/u;
 
+/** Reads `spctl --assess -vv` and `codesign -dv` output for a published Avatar.app. */
+export function isNotarizedAvatar(gatekeeper, signature) {
+  return /^source=Notarized Developer ID$/mu.test(gatekeeper)
+    && /^Identifier=app\.openrtc\.avatar\.desktop$/mu.test(signature);
+}
+
 /**
  * @param {{
  *   sourceApp: string,
+ *   notarized?: boolean,
  *   destApp?: string,
  *   hasAssistantDesktop: boolean,
  *   hasAvatarCli: boolean,
@@ -26,10 +33,10 @@ export function desktopInstallRefusals(input) {
 
   if (!source) {
     reasons.push("Pass the release Avatar.app path from target/release/bundle/macos/.");
-  } else if (!/\/release\/bundle\/macos\/Avatar\.app$/u.test(source)) {
+  } else if (!input.notarized && !/\/release\/bundle\/macos\/Avatar\.app$/u.test(source)) {
     reasons.push(
-      "Only a release bundle may replace /Applications/Avatar.app "
-      + "(…/target/release/bundle/macos/Avatar.app). "
+      "Only a release bundle (…/target/release/bundle/macos/Avatar.app) or the "
+      + "notarized Avatar.app from a public DMG may replace /Applications/Avatar.app. "
       + "Debug builds stay under target/debug as Avatar Dev.app via `pnpm debug:desktop:native`.",
     );
   }

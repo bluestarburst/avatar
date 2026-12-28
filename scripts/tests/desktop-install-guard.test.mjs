@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   desktopInstallRefusals,
   formatDesktopInstallRefusal,
+  isNotarizedAvatar,
 } from "../lib/desktop-install-guard.mjs";
 
 const release = "/tmp/wt/apps/desktop/src-tauri/target/release/bundle/macos/Avatar.app";
@@ -16,6 +17,17 @@ const ok = {
 
 test("a complete release bundle is allowed into Applications", () => {
   assert.deepEqual(desktopInstallRefusals(ok), []);
+});
+
+test("the notarized app from a mounted DMG is allowed, other apps there are not", () => {
+  const sourceApp = "/Volumes/Avatar/Avatar.app";
+  assert.deepEqual(desktopInstallRefusals({ ...ok, sourceApp, notarized: true }), []);
+  assert.match(desktopInstallRefusals({ ...ok, sourceApp }).join("\n"), /Only a release bundle/u);
+  const gatekeeper = `${sourceApp}: accepted\nsource=Notarized Developer ID\n`;
+  const signature = "Identifier=app.openrtc.avatar.desktop\nTeamIdentifier=X\n";
+  assert.equal(isNotarizedAvatar(gatekeeper, signature), true);
+  assert.equal(isNotarizedAvatar(gatekeeper, "Identifier=app.openrtc.avatar.desktop.dev\n"), false);
+  assert.equal(isNotarizedAvatar(`${sourceApp}: rejected\nsource=Unnotarized Developer ID\n`, signature), false);
 });
 
 test("debug bundles and MacOS-only copies are refused", () => {

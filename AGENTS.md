@@ -45,7 +45,7 @@ loop. Canonical gates live in `apps/desktop/src-tauri/build.rs`,
    `target/release/bundle/macos/Avatar.app` is still the install source).
 3. **Install only through the gate.** macOS:
    `pnpm desktop:install:macos -- --from-workspace` (or pass the release
-   `.app` path). It refuses debug paths, a missing `assistant-desktop` or
+   `.app` path, or the notarized `Avatar.app` in a mounted public DMG). It refuses debug paths, a missing `assistant-desktop` or
    `avatar`, and binaries without the embedded frontend or a baked
    `pk_live_`/`pk_test_` key. Do not hand-roll `ditto` into `/Applications`
    unless that script cannot run and you still satisfy every refusal check.
@@ -75,8 +75,9 @@ loop. Canonical gates live in `apps/desktop/src-tauri/build.rs`,
    before blaming build flags. Check `hermes/home/runtime/setup-policy.log`.
    Never install a pre-rename `assistant-teto` binary on a machine already
    migrated to `assistant-companion`.
-8. Prefer a clean worktree from `origin/main`. The install script writes
-   `BUILD_COMMIT.txt` / `install-info.txt`. After relaunch: Hermes ready, the
+8. Prefer a clean worktree from `origin/main`. The install script records
+   the version and source in `install-info.txt` in the app data folder, never
+   inside the signed app. After relaunch: Hermes ready, the
    main window paints, `avatar ui state` answers, and at least one
    conversation loads.
 
