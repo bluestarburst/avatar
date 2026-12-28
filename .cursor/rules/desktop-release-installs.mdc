@@ -18,7 +18,7 @@ prod/clean worktree `tauri build`) is a **release install**. Follow
 - macOS debug: `pnpm debug:desktop:native` → `Avatar Dev.app` only (separate
   bundle id `app.openrtc.avatar.desktop.dev`). Leaves Applications alone.
 - macOS release install: `pnpm desktop:install:macos -- --from-workspace`
-  (or the release `.app` path). It refuses debug paths, missing `index.html`,
+  (or the release `.app` path, or the notarized app in a public DMG). It refuses debug paths, missing `index.html`,
   and binaries without a baked `pk_live_`/`pk_test_` key.
 
 ## Before replacing a binary
@@ -39,7 +39,7 @@ prod/clean worktree `tauri build`) is a **release install**. Follow
 
 ## After install
 
-Confirm `BUILD_COMMIT.txt` / `install-info.txt`, relaunch, confirm the window
+Confirm `install-info.txt` in the app data folder, relaunch, confirm the window
 paints, `avatar ui state` answers, Hermes ready + a conversation loads. If
 Setup pauses with that 404, restore `assistant-companion` from backup before
 re-debugging build flags.
