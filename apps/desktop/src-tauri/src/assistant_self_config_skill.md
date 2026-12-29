@@ -1,7 +1,7 @@
 ---
 name: assistant-self-config
 description: Inspect all connected desktop hosts' hardware and free storage, research and evaluate high-performance local LLM engines and fastest fitting quantized models per host, smoke-test candidates, and safely update Avatar's local models, profiles, model configs, and residency using the `avatar` CLI and BeautifulUI settings/approval cards.
-version: 0.8.2
+version: 0.8.3
 platforms: [linux, macos, windows]
 ---
 
