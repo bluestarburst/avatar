@@ -60,7 +60,7 @@ export function SettingsLayout({ sections, onClose, initialSection }: {
         })}
       </nav>
     </aside>
-    <div ref={content} id={panelId} tabIndex={-1} aria-label={selected?.title} className="my-2 me-2 min-h-0 min-w-0 overflow-y-auto rounded-xl bg-background outline-none [overflow-wrap:anywhere]">
+    <div ref={content} id={panelId} tabIndex={-1} aria-label={selected?.title} className="my-2 me-2 min-h-0 min-w-0 overflow-y-auto rounded-xl bg-background outline-none [scrollbar-gutter:stable] [overflow-wrap:anywhere]">
       <div key={selected?.id} className="mx-auto grid w-full max-w-2xl min-w-0 gap-8 px-8 pt-[max(32px,calc(var(--assistant-window-controls-clearance,0px)+4px))] pb-16">
         {selected ? <SettingsHeading level="page">{selected.title}</SettingsHeading> : null}
         {selected?.content}
