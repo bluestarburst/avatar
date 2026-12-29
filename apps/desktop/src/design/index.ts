@@ -3,7 +3,7 @@ export { Checkbox, CheckboxField, Field, FieldDescription, FieldError, Input, La
 export { Disclosure } from "./disclosure.js";
 export {
   Select, SelectControl, SelectField, SelectGroup, SelectItem, SelectPopup, SelectTrigger, SelectValue,
-  SettingsFooter, SettingsGroup, SettingsPage, SettingsRow, SettingsSection, Switch, ToggleField,
+  SettingsFooter, SettingsGroup, SettingsHeading, SettingsPage, SettingsRow, SettingsSection, Switch, ToggleField,
   type SelectOption,
 } from "@assistant/ui";
 export {

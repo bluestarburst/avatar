@@ -12,18 +12,18 @@ import { SelectControl, SettingsRow, SettingsSection, ToggleField } from "../des
 export function AppearanceSettings() {
   const preference = useSyncExternalStore(subscribeAppearance, getAppearancePreference);
   const chatDiagnostics = useSyncExternalStore(subscribeChatDiagnostics, getChatDiagnosticsPreference);
-  return <SettingsSection title="Appearance" aria-label="Appearance">
-    <SettingsRow title="Color scheme" description="Choose how Avatar looks on this device."
+  return <SettingsSection aria-label="Appearance">
+    <SettingsRow title="Theme"
       control={<SelectControl label="Theme" value={preference} options={[
-        { id: "system", label: "System", description: "Follow your device’s appearance" },
+        { id: "system", label: "System" },
         { id: "light", label: "Light" },
         { id: "dark", label: "Dark" },
       ]} onChange={value => {
         if (value === "system" || value === "light" || value === "dark") setAppearancePreference(value);
       }} />} />
     <ToggleField
-      label="Chat diagnostics"
-      description="Show tokens/sec, host computer, and engine/model in chat and profile views."
+      label="Show reply details"
+      description="Speed, computer and model for each reply."
       selected={chatDiagnostics}
       onChange={setChatDiagnosticsPreference}
     />

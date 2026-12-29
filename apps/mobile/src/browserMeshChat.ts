@@ -300,7 +300,7 @@ export class MobileBrowserMeshChat {
     this.displayName = config.displayName;
     this.messageSpeech = new MessageSpeechReceiver((id, model, speed, range) => this.messageSpeechContext(id, model, speed, range),
       request => {
-        if (!this.workspaceController) return Promise.reject(new Error("Connect to your host to play speech."));
+        if (!this.workspaceController) return Promise.reject(new Error("Connect to your computer to play speech."));
         return this.workspaceController.requestMessageSpeech(request);
       }, request => this.workspaceController?.cancelMessageSpeech(request) ?? Promise.resolve());
     this.resultReports = new MobileResultReports((report) => this.resultReportContext(report), async (request) => {
@@ -491,8 +491,8 @@ export class MobileBrowserMeshChat {
           const routeUnavailable = isConversationRouteUnavailable(error);
           this.workspaceStatus = routeUnavailable ? "offline" : "error";
           this.connectionMessage = routeUnavailable
-            ? "Changes are saved on this device and will send when the host is reachable."
-            : "Queued conversation delivery failed. It will retry when the host reconnects.";
+            ? "Changes are saved on this device and will send when your computer is on."
+            : "Queued conversation delivery failed. It will retry when your computer reconnects.";
           emitDeviceDebugEvent("outbox-dispatch-failed", {
             deviceId: this.deviceId,
             targetDeviceId: this.enrolledHost?.hostDeviceId,
@@ -1131,7 +1131,7 @@ export class MobileBrowserMeshChat {
     const controller = this.requireWorkspaceController();
     const targetConversationId = conversationId ?? controller.getSnapshot().activeConversationId ?? mainThreadId(DEFAULT_AGENT_ID);
     if (!this.history || !this.enrolledHost || !this.deviceIdentity) {
-      throw new Error("This device has no history yet. Connect to your host first.");
+      throw new Error("This device has no history yet. Connect to your computer first.");
     }
     // Every prompt becomes a replicated turn: sequenced through its executor when
     // the route is settled, otherwise written offline. An agent's turns
@@ -2136,14 +2136,14 @@ export class MobileBrowserMeshChat {
 
   prepareMessageSpeech(model: MessageSpeechRequest["model"]): Promise<void> {
     const conversationId = this.workspaceController?.getViewSnapshot().activeConversationId;
-    if (!conversationId || !this.workspaceController) return Promise.reject(new Error("Connect to your host to prepare speech."));
+    if (!conversationId || !this.workspaceController) return Promise.reject(new Error("Connect to your computer to prepare speech."));
     return this.workspaceController.prepareMessageSpeech(conversationId, model);
   }
 
   /** Reads the host voice setup; `install` asks the host to download its built-in voice for this model. */
   ensureHostVoice(model: MessageSpeechRequest["model"], install: boolean): Promise<MessageSpeechVoiceStatus> {
     const conversationId = this.workspaceController?.getViewSnapshot().activeConversationId;
-    if (!conversationId || !this.workspaceController) return Promise.reject(new Error("Connect to your host to set up its voice."));
+    if (!conversationId || !this.workspaceController) return Promise.reject(new Error("Connect to your computer to set up its voice."));
     return this.workspaceController.ensureMessageSpeechVoice(conversationId, model, install);
   }
 
@@ -2156,7 +2156,7 @@ export class MobileBrowserMeshChat {
   }
 
   controlVoiceCall(request: import("@assistant/core/conversation").VoiceCallRequest): Promise<import("@assistant/core/conversation").VoiceCallState> {
-    if (!this.workspaceController) return Promise.reject(new Error("Connect to your host to start a call."));
+    if (!this.workspaceController) return Promise.reject(new Error("Connect to your computer to start a call."));
     if (request.action === "start") this.activeVoiceCallId = request.callId;
     if (request.action === "stop" && this.activeVoiceCallId === request.callId) this.activeVoiceCallId = undefined;
     return this.workspaceController.controlVoiceCall(request).then((state) => {

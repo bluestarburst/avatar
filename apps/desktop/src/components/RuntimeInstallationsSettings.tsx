@@ -45,29 +45,28 @@ export function RuntimeInstallationsSettings({ client, snapshot, onSnapshot, ref
       if (result.snapshot) onSnapshot(result.snapshot);
     } finally { setUpdating(false); }
   });
-  return <EmbeddableSection title="Installations & background service" icon={Package} description="Use an existing installation or a copy managed by Avatar.">
+  return <EmbeddableSection title="Installed software" icon={Package}>
     {installations.map(item => {
-      const label = item.runtime === "ollama" ? "Ollama installation"
-        : item.runtime === "opencode" ? "OpenCode installation" : "Hermes installation";
+      const label = item.runtime === "ollama" ? "Ollama"
+        : item.runtime === "opencode" ? "OpenCode" : "Hermes";
       return <SettingsRow key={item.runtime} title={label}
-        description={item.selected?.ownership === "existing" ? "Updates and uninstall stay under your control." : "Installing another copy won't change your selection."}
         status={<Disclosure title="Data location"><p className="break-all">{item.dataHome}</p></Disclosure>}
         control={<SelectControl label={label}
           value={item.selected ? key(item.selected) : ""} disabled={disabled || item.candidates.length === 0}
-          options={item.candidates.map(selection => ({ id: key(selection), label: selection.ownership === "managed" ? "Managed by Avatar" : "Existing installation", description: selection.ownership === "existing" ? selection.executable : "Avatar handles qualified updates and recovery." }))}
+          options={item.candidates.map(selection => ({ id: key(selection), label: selection.ownership === "managed" ? "Managed by Avatar" : "My own copy", description: selection.ownership === "existing" ? selection.executable : "Avatar keeps it up to date" }))}
           onChange={value => { const selected = item.candidates.find(candidate => key(candidate) === value); if (selected) void change({ selectInstallation: { runtime: item.runtime, selection: selected } }); }} />} />;
     })}
-    {background?.supported ? <ToggleField label="Background service" selected={background.enabled} disabled={disabled}
+    {background?.supported ? <ToggleField label="Keep running in the background" selected={background.enabled} disabled={disabled}
       onChange={enabled => void changeBackground(enabled)}
-      description="Keep the managed Hermes host available after closing Avatar. Turning this off stops that service; it does not delete your data." /> : null}
+      description="Avatar can still answer your other devices after you close it." /> : null}
     <SettingsFooter status={<>
       {background?.supported ? <span role="status" className="block">{busy ? "Updating runtime settings…" : background.running ? background.enabled ? background.ready ? "Background service is running." : "Background service needs attention. Turn it off or retry setup." : "Background service is still running. Retry Stop before closing Avatar." : "Background service is stopped."}</span> : null}
       {message ? <span role="status" className="block whitespace-pre-line text-foreground">{message}</span> : null}
     </>}>
       {background?.supported && !background.enabled && background.running ? <Button variant="outline" disabled={disabled} onClick={() => void changeBackground(false)}>Retry Stop</Button> : null}
-      <Button variant="outline" disabled={busy || !client.online} onClick={() => void run(refresh)}>Check for installations</Button>
+      <Button variant="outline" disabled={busy || !client.online} onClick={() => void run(refresh)}>Check again</Button>
       {managed ? <Button variant="outline" disabled={disabled} onClick={() => void updateManaged()}>
-        {updating ? "Updating managed runtimes…" : "Update managed runtimes"}
+        {updating ? "Updating…" : "Update all"}
       </Button> : null}
     </SettingsFooter>
   </EmbeddableSection>;

@@ -13,7 +13,7 @@ access, approvals or synchronization.
 
 ## Using it
 
-1. **Settings → Developer API → Enable external API.** Assistant binds
+1. **Settings → Developer → External API → Let other apps use my models.** Assistant binds
    `127.0.0.1` only, on the chosen port (default `18434`; `0` picks a free port
    and the actual endpoint is shown). A busy port is reported, never replaced.
 2. Under **Shared models**, select the models to expose. Enrolled devices can also use the running Avatar llama.cpp model. Nothing is
@@ -104,7 +104,7 @@ The live test never downloads a model or starts a daemon.
 
 ## T3 Code agents
 
-Open T3 Code once, then use **Settings → Developer API → T3 Code** in Avatar.
+Open T3 Code once, then use **Settings → Developer → Use in T3 Code** in Avatar.
 Enable Hermes, OpenCode or Pi individually. Each switch adds a local ACP provider
 to the default T3 Code installation. Select the Avatar provider in a new thread.
 The initial model can appear as Default while T3 Code discovers agent models.
@@ -127,8 +127,8 @@ Disconnect removes the entry for new sessions. Existing sessions continue.
 
 ### Use a model on another computer in OpenCode
 
-1. On the computer running the model, enable the Developer API and share the model. In **Computer & runtimes**, enable **Enrolled inference hosting**. This allows your enrolled devices to use the shared models.
-2. On the computer running T3 Code, open **Developer API** and choose the enrolled computer under **OpenCode model host**. Enable **Connect OpenCode to T3 Code**.
+1. On the computer running the model, enable the Developer API and share the model. In **Settings → Computer → Sharing**, turn on **Share models with my devices**. This allows your enrolled devices to use the shared models.
+2. On the computer running T3 Code, open **Settings → Developer** and choose the enrolled computer under **Run OpenCode models on**. Turn on **OpenCode** under **Use in T3 Code**.
 3. Start a new **Avatar · OpenCode** session. The launcher reads the host’s shared catalog at startup. The first shared model is the default. If the host is unreachable, discovery fails without sending your prompts elsewhere.
 
 Keep Avatar running on both computers. OpenCode runs locally and sends prompts and tool results to the chosen computer through Avatar’s authenticated loopback adapter. Avatar carries the requests over the existing OpenRTC session. No VPN, SSH tunnel, public listener or remote API key is required.

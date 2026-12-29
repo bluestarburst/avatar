@@ -49,7 +49,7 @@ export function settingsDeviceChoices(input: {
   return choices.length ? choices : [{ id: "this-computer", name: input.localName || "This computer", online: true, local: true }];
 }
 
-/** The same online computers the Local runtimes panel can ask for a live inventory. */
+/** The same online computers Settings → Computer can ask for a live inventory. */
 export function modelInventoryDeviceIds(devices: readonly SettingsDeviceChoice[]): string[] {
   return devices.filter(device => device.online && !device.local && !device.phone).map(device => device.id).sort();
 }
@@ -61,9 +61,9 @@ export function SettingsDeviceSelector({ devices, value, plain, onChange }: {
   plain?: boolean;
   onChange(id: string): void;
 }) {
-  if (plain && devices.length < 2) return null;
+  if (devices.length < 2) return null;
   return <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-    {plain ? null : <span>Applying settings on</span>}
+    {plain ? null : <span>Settings for</span>}
     <SelectControl label="Device" size="sm" className="w-auto min-w-36 max-w-full" value={value} onChange={onChange}
       options={devices.map((device) => ({ id: device.id, label: device.name, description: device.local ? "This device" : device.online ? "Online" : "Offline" }))} />
   </div>;
@@ -105,7 +105,7 @@ export function DeviceMemoryMeter({ deviceId, view, replica }: {
   }, [deviceId, view, replica]);
   if (!text) return null;
   const share = budget > 0 ? Math.min(1, used / budget) : 0;
-  return <SettingsRow title="Local model memory" description={text}
+  return <SettingsRow title="Memory used by models" description={text}
     control={overflow ? <Badge variant="error">Does not fit</Badge> : undefined}>
     {budget > 0 ? <div role="meter" aria-label="Local model memory" aria-valuemin={0} aria-valuemax={budget} aria-valuenow={Math.min(used, budget)}
       className="h-1.5 w-full overflow-hidden rounded-full bg-hover-strong">

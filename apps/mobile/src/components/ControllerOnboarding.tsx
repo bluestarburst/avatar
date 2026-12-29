@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from "framer-motion";
-import { Button, ToggleField } from "@assistant/ui";
+import { Button, SettingsGroup, ToggleField } from "@assistant/ui";
 import {
   CONTROLLER_ONBOARDING_COPY,
   SKIPPABLE_CONTROLLER_STEPS,
@@ -54,43 +54,35 @@ export function ControllerOnboarding({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" aria-label="Controller setup">
       <div className="mx-auto flex min-h-full w-full max-w-[720px] flex-col justify-center px-4 py-9 sm:px-8">
-        <motion.p className="text-[12px] uppercase tracking-[0.14em] text-ink-3" {...reveal}>
-          Step {index + 1} of {total}
-        </motion.p>
-        <motion.h2 className="mt-3 text-[26px] font-normal leading-[1.25] tracking-[-0.02em] text-ink" {...reveal}>
-          {firstName ? `${copy.title}, ${firstName}` : copy.title}
+        <p className="sr-only">Step {index + 1} of {total}</p>
+        <motion.img src="/apple-touch-icon.png" alt="" className="mx-auto size-20 rounded-2xl" {...reveal} />
+        <motion.h2 className="mt-5 text-center text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink" {...reveal}>
+          {index === 0 && firstName ? `Hi ${firstName}! ` : ""}{copy.title}
         </motion.h2>
-        <motion.p className="mt-3 max-w-xl text-[15px] leading-relaxed text-ink-2" {...reveal}>
+        <motion.p className="mx-auto mt-3 max-w-sm text-center text-base text-ink-2" {...reveal}>
           {copy.description}
         </motion.p>
 
         <motion.div className="mt-8 space-y-4" {...reveal}>
           {step === "host" ? (
-            <div className="rounded-control border border-border/60 bg-surface/60 p-4">
-              <p className="text-sm font-medium text-ink">{hostName ?? "Looking for your Avatar host"}</p>
+            <div className="rounded-xl bg-card p-5 text-center">
+              <p className="text-base font-medium text-ink">{hostName ?? "Your computer"}</p>
               <p className="mt-1 text-sm text-ink-2" role="status">{hostStatus}</p>
               {connectionMessage ? <p className="mt-2 text-xs text-ink-3 whitespace-pre-line">{connectionMessage}</p> : null}
               {onOpenSettings ? (
                 <Button className="mt-4" type="button" size="sm" variant="secondary" onClick={onOpenSettings}>
-                  Open devices
+                  See devices
                 </Button>
               ) : null}
             </div>
           ) : (
-            <div className="rounded-control border border-border/60 bg-surface/60 p-4">
-              <ToggleField
-                label="Read replies as they arrive"
-                selected={autoRead}
-                onChange={onAutoReadChange}
-              />
-              <p className="mt-3 text-xs text-ink-3">
-                Speech engines and host voices live under Settings → Voice.
-              </p>
-            </div>
+            <SettingsGroup>
+              <ToggleField label="Read replies aloud" selected={autoRead} onChange={onAutoReadChange} />
+            </SettingsGroup>
           )}
         </motion.div>
 
-        <motion.div className="mt-8 flex flex-wrap items-center gap-3" {...reveal}>
+        <motion.div className="mt-8 flex flex-wrap items-center justify-center gap-3" {...reveal}>
           {SKIPPABLE_CONTROLLER_STEPS.has(step) ? (
             <Button type="button" variant="ghost" onClick={() => onSkipStep(step)}>Skip</Button>
           ) : null}

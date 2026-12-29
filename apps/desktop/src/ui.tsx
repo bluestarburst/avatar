@@ -5027,16 +5027,16 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                 className="mt-3"
                 state="reset"
                 title="This conversation is archived"
-                description="Its saved history is read-only until you restore it."
+                description="Restore it to keep chatting."
               />
             ) : routeStatus === "missing" && modelConversationId !== DEFAULT_AGENT_ID ? (
               // A specialist never falls back to Avatar's model, so say which config is empty and offer the fix.
               <ConversationStateNotice
                 className="mt-3"
                 state="failure"
-                title="No model is available for this profile"
-                description="Its model config has no model this computer can run. Install one here, or choose one in Model configs."
-                action={<Button type="button" size="sm" variant="outline" onClick={openModelConfigSettings}>Set up model</Button>}
+                title="This profile needs a model"
+                description="Install one on this computer, or choose another."
+                action={<Button type="button" size="sm" variant="outline" onClick={openModelConfigSettings}>Choose a model</Button>}
               />
             ) : null}
             {onboarding.active && onboarding.step ? (
@@ -5100,7 +5100,6 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                 approval={chatApprovals}
                 ready={chatReady}
                 onSuggestion={(text) => void sendDesktopConversationPrompt(text).catch(() => undefined)}
-                onOpenTimeline={() => void openDesktopAssistant()}
               >
                 <ConversationPanel
                   topInset={44}
@@ -5176,7 +5175,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                   reconcileProfilesRef.current();
                   await workspaceHostProtocolRef.current?.replicaLocalCommitted();
                 }} />
-                : <SettingsSection title="Profiles" aria-label="Profiles" description="Profiles appear here once replicated history is ready on this computer." />}
+                : <SettingsSection title="Profiles" aria-label="Profiles" description="Your profiles will appear here in a moment." />}
               {historyReplication ? <ModelConfigsSettings
                 replica={historyReplication.store}
                 subscribeReplica={historyReplication.subscribe}
@@ -5204,7 +5203,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
               /> : null}
             </>}
             runtimes={<>
-              <SettingsDeviceSelector devices={settingsDevices} value={selectedSettingsDevice.id} onChange={setSettingsDeviceId} />
+              {settingsDevices.length > 1
+                ? <SettingsDeviceSelector devices={settingsDevices} value={selectedSettingsDevice.id} onChange={setSettingsDeviceId} />
+                : null}
               <ThisComputerSettings key={`${selectedRuntimeClient.deviceId}:${selectedRuntimeClient.online}`}
                 client={selectedRuntimeClient} replica={historyReplication?.store} onOpenProviders={openProviderSettings}
                 onRestartOnboarding={() => {
@@ -5250,7 +5251,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                   setTtsSpeed(1);
                   void selectedRuntimeClient.mutate({ voiceModel: model }).catch(() => undefined);
                 }} /></fieldset> : null}
-              <SettingsSection title="Voice replies" description="Control spoken responses from your assistant.">
+              <SettingsSection title="Replies">
                 <ToggleField label="Read replies aloud" selected={ttsAutoRead} onChange={enabled => void changeSpeechAutoResponse(enabled)} />
               </SettingsSection>
             </>}
@@ -5293,7 +5294,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
             }} />}
 
             account={<>
-              {accountControl ?? <SettingsSection title="Account"><SettingsRow title="Signed in" description={authSession?.account.email ?? "Account sign-in is unavailable in this build. You can continue using Avatar locally."} /></SettingsSection>}
+              {accountControl ?? <SettingsSection title="Account"><SettingsRow title="Signed in" description={authSession?.account.email ?? "Sign-in isn’t available in this version. Avatar still works on this computer."} /></SettingsSection>}
             </>}
             devices={desktopDevices}
           />
@@ -5306,25 +5307,24 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
             <DialogHeader>
               <DialogTitle>Allow computer use</DialogTitle>
               <DialogDescription>
-                Hermes uses CuaDriver to see and control this desktop. macOS requires you to enable CuaDriver in both Accessibility and Screen &amp; System Audio Recording.
+                Avatar uses CuaDriver to see and control this Mac. Turn it on in two places: Accessibility, and Screen &amp; System Audio Recording.
               </DialogDescription>
             </DialogHeader>
             <DialogBody className="gap-3 text-muted-foreground">
               <p>
-                The macOS prompts open System Settings. Turn on CuaDriver in each list, then return here. macOS may ask to reopen CuaDriver.
+                Come back here when both are on. If a step already failed, ask Avatar to try again.
               </p>
-              <p>If a computer-use step has already failed, retry the request after CuaDriver is ready.</p>
-              {computerUsePermissionsPhase === "requesting" ? <StatusText role="status" tone="default" className="flex items-center gap-2 text-sm"><Spinner />Opening macOS permission settings…</StatusText> : null}
-              {computerUsePermissionsPhase === "waiting" ? <StatusText role="status" tone="default" className="flex items-center gap-2 text-sm"><Spinner />Waiting for both macOS permissions. This window will update when CuaDriver is ready.</StatusText> : null}
-              {computerUsePermissionsPhase === "ready" ? <Notice variant="success" role="status">CuaDriver is ready for computer use.</Notice> : null}
-              {computerUsePermissionsPhase === "incomplete" && !computerUsePermissionsError ? <p role="status">The permissions are still missing. You can request the macOS prompts again.</p> : null}
+              {computerUsePermissionsPhase === "requesting" ? <StatusText role="status" tone="default" className="flex items-center gap-2 text-sm"><Spinner />Opening System Settings…</StatusText> : null}
+              {computerUsePermissionsPhase === "waiting" ? <StatusText role="status" tone="default" className="flex items-center gap-2 text-sm"><Spinner />Waiting for both permissions…</StatusText> : null}
+              {computerUsePermissionsPhase === "ready" ? <Notice variant="success" role="status">Avatar can use this Mac now.</Notice> : null}
+              {computerUsePermissionsPhase === "incomplete" && !computerUsePermissionsError ? <p role="status">Something is still off. Open the settings again to finish.</p> : null}
               {computerUsePermissionsError ? <Notice variant="error">{computerUsePermissionsError}</Notice> : null}
             </DialogBody>
             <DialogFooter>
               <Button variant="ghost" onClick={closeComputerUsePermissions}>{computerUsePermissionsPhase === "ready" ? "Done" : "Not now"}</Button>
               {computerUsePermissionsPhase !== "ready" ? (
                 <Button disabled={computerUsePermissionsPhase === "requesting" || computerUsePermissionsPhase === "waiting"} onClick={() => void requestComputerUsePermissions()}>
-                  Open macOS permissions
+                  Open System Settings
                 </Button>
               ) : null}
             </DialogFooter>
@@ -5333,11 +5333,11 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
         <Dialog open={profileDetailsOpen} onOpenChange={setProfileDetailsOpen}>
           <DialogPopup>
             <DialogHeader>
-              <DialogTitle>Hermes profiles</DialogTitle>
-              <DialogDescription>Each profile keeps its own Hermes identity and scheduled tasks.</DialogDescription>
+              <DialogTitle>Profiles</DialogTitle>
+              <DialogDescription>Each profile has its own scheduled tasks.</DialogDescription>
             </DialogHeader>
             <DialogBody>
-              <ul className="divide-y divide-border rounded-lg border border-border">
+              <ul className="rounded-xl bg-secondary/60 py-1">
                 {hermesProfiles.map((profile) => (
                   <li key={profile.profileId} className="flex min-h-12 items-center justify-between gap-3 px-3 py-2">
                     <div className="min-w-0">

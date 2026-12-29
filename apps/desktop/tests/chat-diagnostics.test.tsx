@@ -33,7 +33,7 @@ describe("Chat diagnostics settings and UI", () => {
     const unsubscribe = subscribeChatDiagnostics(listener);
 
     render(<AppearanceSettings />);
-    const toggle = screen.getByRole("switch", { name: "Chat diagnostics" });
+    const toggle = screen.getByRole("switch", { name: "Show reply details" });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(getChatDiagnosticsPreference()).toBe(false);
 

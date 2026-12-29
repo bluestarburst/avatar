@@ -458,8 +458,8 @@ To retire or rename a profile:
   jargon; models, engines and windows are under Technical details. The account step embeds
   the same sign-in form as Settings when Firebase is configured for the build.
   Local-only builds show that sign-in is unavailable. Completion is stored in
-  `assistant.desktop.onboarding.v1` (local prefs only). Computer & runtimes can
-  **Run setup again**. Native setup still owns install; Hermes owns profiles and
+  `assistant.desktop.onboarding.v1` (local prefs only). Settings → Computer
+  can run the setup guide again. Native setup still owns install; Hermes owns profiles and
   providers; the floating `NativeSetupNotice` hides while the walkthrough is
   active. Empty chat after onboarding uses `WelcomeConversation`.
 - **Shared controller shell.** Desktop and mobile/web share settings IA and chat
@@ -468,13 +468,13 @@ To retire or rename a profile:
   (`AssistantChatStage`, `WelcomeConversation`). Host-only sections (Computer &
   runtimes, AI providers, Character, Permissions, Communications, Developer API) are catalog-filtered out on controllers.
   Mobile remains OpenRTC `deviceRole: "client"` — no Hermes gateway or local LLM
-  host. Optional on-device tiny models stay under Profiles & models on the phone.
+  host. Optional on-device tiny models stay under Models on the phone.
   `ControllerSurface` in `@assistant/core/browser` is the narrow port for
   enrollment/chat readiness; mesh host and client implementations stay separate.
 - **Desktop settings.** One settings shell (`DesktopSettingsPage`) assembled from
   the shared catalog: Appearance, Voice (device selector when multiple desktops;
   speech engine lives here), AI providers (engines and online services),
-  Profiles & models (profiles and model configs), Computer & runtimes (device
+  Models (profiles and model configs), Computer & runtimes (device
   selector, VRAM, installations, optional OpenCode and enrolled inference
   hosting), Character (optional extras and VRM), Permissions (approval mode and
   the project folder; an approval card links here), Communications (Discord), Devices, Accounts, Developer API, and Updates.
@@ -1396,7 +1396,7 @@ To retire or rename a profile:
   model from Hermes' configured default and local providers (`avatar-llama`,
   Ollama, llama.cpp, Strata). An enrolled host still fails closed when the
   OpenRTC route is down.
-- **Developer API and enrolled inference.** Settings → Developer API still
+- **Developer API and enrolled inference.** Settings → Developer still
   exposes loopback OpenAI/Anthropic-shaped routes keyed for third-party tools.
   The gateway routes shared models to local Ollama and, when Hermes reports a
   managed llama.cpp router on loopback, to that engine as well. Separately,

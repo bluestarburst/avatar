@@ -1001,7 +1001,7 @@ describe("DesktopApp", () => {
       await user.click(await screen.findByRole("button", { name: "Settings", exact: true }));
       await user.click(await screen.findByRole("button", { name: /^Voice\b/u }));
       await screen.findByText("Voice ready.");
-      expect(screen.getByText("Choose reference audio")).toBeTruthy();
+      expect(screen.getByText("Choose a clip")).toBeTruthy();
       await user.click(screen.getByRole("combobox", { name: "Speech engine" }));
       expect(await screen.findByRole("option", { name: /OmniVoice/ })).toBeTruthy();
       expect(screen.getByRole("option", { name: /Pocket TTS/ })).toBeTruthy();

@@ -503,7 +503,7 @@ describe("MobileApp", () => {
     const user = userEvent.setup();
     const openVoiceSettings = async () => {
       await user.click(screen.getByRole("button", { name: "Avatar preferences" }));
-      await user.click(await screen.findByRole("button", { name: /Voice Playback/ }));
+      await user.click(await screen.findByRole("button", { name: /^Voice$/ }));
     };
     const choose = async (field: RegExp, option: RegExp) => {
       await user.click(await screen.findByRole("combobox", { name: field }));
@@ -515,20 +515,19 @@ describe("MobileApp", () => {
       await openVoiceSettings();
       await choose(/Speech model/, /KittenTTS Nano/);
       await choose(/Voice$/, /^Luna$/);
-      await choose(/Generate speech on/, /^Host$/);
-      await choose(/Host voice/, /^Pocket TTS$/);
+      await choose(/Speech comes from/, /^My computer$/);
+      await choose(/^Voice/, /^Pocket TTS$/);
       expect(screen.queryByRole("combobox", { name: /Speech model/ })).toBeNull();
 
       firstLaunch.unmount();
       render(<MobileApp />);
       await openVoiceSettings();
-      expect(await selection(/Generate speech on/)).toBe("Host");
-      expect(await selection(/Host voice/)).toBe("Pocket TTS");
+      expect(await selection(/Speech comes from/)).toBe("My computer");
+      expect(await selection(/^Voice/)).toBe("Pocket TTS");
 
-      await choose(/Generate speech on/, /^This device$/);
+      await choose(/Speech comes from/, /^This device$/);
       expect(await selection(/Speech model/)).toBe("KittenTTS Nano");
       expect(await selection(/Voice$/)).toBe("Luna");
-      expect(screen.queryByRole("combobox", { name: /Host voice/ })).toBeNull();
     } finally {
       localStorage.clear();
     }
@@ -538,15 +537,15 @@ describe("MobileApp", () => {
     render(<MobileApp />);
     const mesh = meshHarness.instances.at(-1)!;
     await user.click(screen.getByRole("button", { name: "Avatar preferences" }));
-    await user.click(await screen.findByRole("button", { name: /Voice Playback/ }));
-    await user.click(screen.getByRole("combobox", { name: /Generate speech on/ }));
-    await user.click(await screen.findByRole("option", { name: "Host" }));
-    expect(await screen.findByText(/Your host is downloading Pocket TTS: Downloading voice model\./)).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: /^Voice$/ }));
+    await user.click(screen.getByRole("combobox", { name: /Speech comes from/ }));
+    await user.click(await screen.findByRole("option", { name: "My computer" }));
+    expect(await screen.findByText(/Your computer is downloading Pocket TTS: Downloading voice model\./)).toBeTruthy();
     expect(mesh.calls).toContain("voice:pocket:true");
     expect(mesh.calls).not.toContain("voice:omnivoice:true");
-    await user.click(screen.getByRole("combobox", { name: /Host voice/ }));
+    await user.click(screen.getByRole("combobox", { name: /^Voice/ }));
     await user.click(await screen.findByRole("option", { name: "OmniVoice" }));
-    expect(await screen.findByText(/Your host is downloading OmniVoice/)).toBeTruthy();
+    expect(await screen.findByText(/Your computer is downloading OmniVoice/)).toBeTruthy();
     expect(mesh.calls).toContain("voice:omnivoice:true");
     localStorage.removeItem("assistant.tts.hostModel");
     localStorage.removeItem("assistant.tts.source");
@@ -674,8 +673,8 @@ describe("MobileApp", () => {
     it("previews the on-device Pocket reference without sending speech to the host", async () => {
       const { clips, generated, load } = setup("pocket", false, false);
       fireEvent.click(await screen.findByRole("button", { name: "Avatar preferences" }));
-      fireEvent.click(await screen.findByRole("button", { name: /Voice Playback/ }));
-      fireEvent.click(await screen.findByRole("button", { name: "Preview voice" }));
+      fireEvent.click(await screen.findByRole("button", { name: /^Voice$/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
       await waitFor(() => expect(clips).toHaveLength(1));
       expect(generated[0]).toMatchObject({ model: "pocket", text: expect.stringContaining("ready to read") });
       expect(load).not.toHaveBeenCalled();
@@ -684,8 +683,8 @@ describe("MobileApp", () => {
     it("asks for a voice reference instead of failing silently when Pocket has none on this phone", async () => {
       const { clips, generated } = setup("pocket", false, false, false);
       fireEvent.click(await screen.findByRole("button", { name: "Avatar preferences" }));
-      fireEvent.click(await screen.findByRole("button", { name: /Voice Playback/ }));
-      fireEvent.click(await screen.findByRole("button", { name: "Preview voice" }));
+      fireEvent.click(await screen.findByRole("button", { name: /^Voice$/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
       expect(await screen.findByText(/reference/i, { selector: "[role=alert], [role=status], [role=alert] *, [role=status] *" })).toBeTruthy();
       expect(generated).toHaveLength(0);
       expect(clips).toHaveLength(0);
@@ -858,9 +857,9 @@ describe("MobileApp", () => {
     mesh.profileModelMissing = async (conversationId: string) => conversationId === "conversation-b";
     act(() => mesh.enableWorkspace());
     await act(async () => { await mesh.selectConversation("conversation-b"); });
-    expect(await screen.findByText("No model is available for this profile")).toBeTruthy();
+    expect(await screen.findByText("This profile needs a model")).toBeTruthy();
     expect(screen.queryByText("Conversation sync needs attention")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Set up model" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
     expect(await screen.findByRole("dialog")).toBeTruthy();
   });
 
@@ -881,7 +880,7 @@ describe("MobileApp", () => {
     };
     act(() => mesh.enableWorkspace());
     await user.click(screen.getByRole("button", { name: "Avatar preferences" }));
-    await user.click(await screen.findByRole("button", { name: /Profiles & models/ }));
+    await user.click(await screen.findByRole("button", { name: /^Models$/ }));
     await user.click(await screen.findByRole("button", { name: /^Research agent,/ }));
     expect(await screen.findByRole("button", { name: "Delete profile" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Open chat" })).toBeNull();
@@ -1043,12 +1042,12 @@ describe("MobileApp", () => {
     expect(screen.queryByRole("button", { name: "Account menu" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Avatar preferences" }));
-    await user.click(await screen.findByRole("button", { name: /Account Sign-in/ }));
+    await user.click(await screen.findByRole("button", { name: /^Account$/ }));
     expect(await screen.findByRole("button", { name: "Account menu" })).toBeTruthy();
   });
 
 
-  it("searches settings and returns to the same chat draft without restarting its client", async () => {
+  it("opens a settings page and returns to the same chat draft without restarting its client", async () => {
     const user = userEvent.setup(); render(<MobileApp />);
     const mesh = meshHarness.instances[0]!;
     act(() => mesh.enableWorkspace());
@@ -1057,13 +1056,9 @@ describe("MobileApp", () => {
     await user.clear(composer);
     await user.type(composer, "Continue this later");
     await user.click(screen.getByRole("button", { name: "Avatar preferences" }));
-    const search = await screen.findByRole("searchbox", { name: "Search settings" });
-    await user.type(search, "voice");
-    expect(screen.queryByRole("button", { name: /Profiles & models/ })).toBeNull();
-    await user.click(screen.getByRole("button", { name: /Voice Playback/ }));
-    expect(await screen.findByRole("switch", { name: "Read replies as they arrive" })).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: /^Voice$/ }));
+    expect(await screen.findByRole("switch", { name: "Read replies aloud" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Back to settings" }));
-    expect((screen.getByRole("searchbox", { name: "Search settings" }) as HTMLInputElement).value).toBe("voice");
     await user.click(screen.getAllByRole("button", { name: "Back to chat" })[0]!);
     expect((composer as HTMLTextAreaElement).value).toBe("Continue this later");
     expect(await screen.findByText("Cached planning reply")).toBeTruthy();
@@ -1262,7 +1257,7 @@ describe("MobileApp", () => {
       }];
       mesh.enableWorkspace(workspace);
     });
-    expect(screen.queryByText("Changes queued for the host")).toBeNull();
+    expect(screen.queryByText("Waiting for your computer")).toBeNull();
     expect(screen.getByText("Syncing")).toBeTruthy();
 
     act(() => {
@@ -1270,7 +1265,7 @@ describe("MobileApp", () => {
       mesh.viewState.workspace.outbox[0]!.retryable = true;
       mesh.emit();
     });
-    expect(screen.queryByText("Changes queued for the host")).toBeNull();
+    expect(screen.queryByText("Waiting for your computer")).toBeNull();
 
     act(() => {
       mesh.viewState = {

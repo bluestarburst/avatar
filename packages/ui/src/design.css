@@ -1,11 +1,11 @@
 /*
- * Assistant design system — tokens shared by desktop and mobile.
+ * Avatar design system — tokens shared by desktop and mobile.
  *
  * One palette, one type scale and one control geometry for every surface.
- * Values follow t3code's web UI (MIT, https://github.com/pingdotgg/t3code,
- * apps/web/src/index.css; see apps/desktop/src/design/LICENSE.t3code): quiet
- * zinc neutrals, a true-black dark theme, a single blue primary, 8px control
- * radius, 32px controls and 14px body text.
+ * The near-black comes from the app icon, and the neutrals and shapes match
+ * OpenRTC Proxy: surfaces are told apart by tone instead of outlines, buttons
+ * and fields are pills, and cards have 20px corners. Several primitives began
+ * as t3code components (MIT; see apps/desktop/src/design/LICENSE.t3code).
  *
  * Shared packages still read three token vocabularies: Beautiful UI (--ink,
  * --line, --surface…), HeroUI (--field-*, --default…) and shadcn-style
@@ -17,69 +17,74 @@
 /* ── palette ──────────────────────────────────────────────────────────── */
 :root {
   color-scheme: light;
-  --ds-background: oklch(0.992 0 0);            /* zinc-25 */
-  --ds-foreground: oklch(0.21 0.006 285.885);   /* zinc-900 */
-  --ds-card: oklch(1 0 0);
-  --ds-popover: oklch(1 0 0);
-  --ds-sidebar: oklch(0.985 0 0);               /* zinc-50 */
-  --ds-secondary: oklch(0.985 0 0);             /* zinc-50 */
-  --ds-hover: oklch(0.967 0.001 286.375);       /* zinc-100 */
-  --ds-hover-strong: oklch(0.92 0.004 286.32);  /* zinc-200 */
-  --ds-muted-foreground: oklch(0.552 0.016 285.938); /* zinc-500 */
-  --ds-faint-foreground: oklch(0.705 0.015 286.067); /* zinc-400 */
-  --ds-border: oklch(0.92 0.004 286.32);        /* zinc-200 */
-  --ds-input: oklch(0.871 0.006 286.286);       /* zinc-300 */
-  --ds-field: var(--ds-background);
-  --ds-primary: oklch(0.488 0.217 264);
-  --ds-primary-foreground: oklch(1 0 0);
-  --ds-primary-text: oklch(0.488 0.217 264);
-  --ds-destructive: oklch(0.637 0.237 25.331);  /* red-500 */
-  --ds-destructive-foreground: oklch(0.505 0.213 27.518); /* red-700 */
-  --ds-success: oklch(0.696 0.17 162.48);       /* emerald-500 */
-  --ds-success-foreground: oklch(0.508 0.118 165.612);
-  --ds-warning: oklch(0.769 0.188 70.08);       /* amber-500 */
-  --ds-warning-foreground: oklch(0.555 0.163 48.998);
-  --ds-info: oklch(0.623 0.214 259.815);        /* blue-500 */
-  --ds-info-foreground: oklch(0.488 0.243 264.376);
-  --ds-tint: 8%;
-  --ds-message: color-mix(in srgb, oklch(0.92 0.004 286.32) 55%, oklch(0.967 0.001 286.375));
-  --ds-backdrop: oklch(0 0 0 / 0.32);
-  --ds-shadow-control: 0 1px 2px oklch(0 0 0 / 0.05);
-  --ds-shadow-card: 0 1px 2px oklch(0 0 0 / 0.04);
-  --ds-shadow-popover: 0 16px 40px -18px oklch(0 0 0 / 0.55), 0 0 0 1px var(--ds-border);
-  --ds-shadow-composer: 0 1px 2px oklch(0 0 0 / 0.05);
+  --ds-background: #f5f6f9;
+  --ds-foreground: #1b1e25;
+  --ds-card: #ffffff;
+  --ds-popover: #ffffff;
+  --ds-sidebar: #eceef3;
+  --ds-secondary: #f5f6f9;
+  --ds-hover: #eceef3;
+  --ds-hover-strong: #dfe2ea;
+  --ds-muted-foreground: #5c6270;
+  --ds-faint-foreground: #7a8090;
+  --ds-border: #e6e8ee;
+  --ds-input: #d3d7e0;
+  --ds-field: #eceef3;
+  --ds-off: #a9afbc;
+  --ds-primary: #4a63dd;
+  --ds-primary-foreground: #ffffff;
+  --ds-primary-text: #3f57cc;
+  --ds-destructive: #d43f4b;
+  --ds-destructive-foreground: #b02a37;
+  --ds-on-destructive: #ffffff;
+  --ds-success: #22a06b;
+  --ds-success-foreground: #16704a;
+  --ds-warning: #e0982b;
+  --ds-warning-foreground: #8a5300;
+  --ds-info: #4a63dd;
+  --ds-info-foreground: #3f57cc;
+  --ds-tint: 10%;
+  --ds-message: #e3e8fc;
+  --ds-backdrop: rgb(20 23 30 / 0.36);
+  --ds-shadow-control: none;
+  --ds-shadow-card: none;
+  --ds-shadow-popover: 0 16px 44px -12px rgb(27 30 37 / 0.28), 0 0 0 1px rgb(27 30 37 / 0.05);
+  --ds-shadow-composer: 0 8px 28px -12px rgb(27 30 37 / 0.2);
 }
 
 .dark {
   color-scheme: dark;
-  --ds-background: oklch(0 0 0);
-  --ds-foreground: oklch(0.97 0 0);             /* neutral-100 */
-  --ds-card: color-mix(in srgb, oklch(0.145 0 0) 97%, white);
-  --ds-popover: color-mix(in srgb, oklch(0.145 0 0) 97%, white);
-  --ds-sidebar: var(--ds-card);
-  --ds-secondary: oklch(1 0 0 / 0.03);
-  --ds-hover: oklch(1 0 0 / 0.05);
-  --ds-hover-strong: oklch(1 0 0 / 0.09);
-  --ds-muted-foreground: oklch(0.708 0 0);      /* neutral-400 */
-  --ds-faint-foreground: oklch(0.556 0 0);      /* neutral-500 */
-  --ds-border: oklch(1 0 0 / 0.08);
-  --ds-input: oklch(1 0 0 / 0.11);
-  --ds-field: oklch(1 0 0 / 0.035);
-  --ds-primary: oklch(0.571 0.21 264);
-  --ds-primary-foreground: oklch(1 0 0);
-  --ds-primary-text: oklch(0.707 0.165 254.624);
-  --ds-destructive: color-mix(in srgb, oklch(0.637 0.237 25.331) 90%, white);
-  --ds-destructive-foreground: oklch(0.704 0.191 22.216);
-  --ds-success-foreground: oklch(0.765 0.177 163.223);
-  --ds-warning-foreground: oklch(0.828 0.189 84.429);
-  --ds-info-foreground: oklch(0.707 0.165 254.624);
-  --ds-tint: 16%;
-  --ds-message: color-mix(in srgb, oklch(0.145 0 0) 90%, white);
-  --ds-backdrop: oklch(0 0 0 / 0.6);
-  --ds-shadow-control: none;
-  --ds-shadow-card: none;
-  --ds-shadow-popover: 0 18px 44px -18px oklch(0 0 0 / 0.8), 0 0 0 1px oklch(1 0 0 / 0.1);
-  --ds-shadow-composer: 0 14px 32px -18px oklch(0 0 0 / 0.75);
+  --ds-background: #181a1f;
+  --ds-foreground: #f2f4f5;
+  --ds-card: #22252b;
+  --ds-popover: #282b32;
+  --ds-sidebar: #111315;                        /* the app icon's background */
+  --ds-secondary: #1d1f25;
+  --ds-hover: #2c3037;
+  --ds-hover-strong: #393e47;
+  --ds-muted-foreground: #a3a8b2;
+  --ds-faint-foreground: #8b919d;
+  --ds-border: #2f333b;
+  --ds-input: #41464f;
+  --ds-field: #2c3037;
+  --ds-off: #4a4f59;
+  --ds-primary: #aebfff;
+  --ds-primary-foreground: #10131c;
+  --ds-primary-text: #b9c8ff;
+  --ds-destructive: #ff8b8f;
+  --ds-destructive-foreground: #ffb4b4;
+  --ds-on-destructive: #2a0d0f;
+  --ds-success: #7fd8ae;
+  --ds-success-foreground: #a3e4c4;
+  --ds-warning: #f3c06b;
+  --ds-warning-foreground: #f7d08f;
+  --ds-info: #aebfff;
+  --ds-info-foreground: #b9c8ff;
+  --ds-tint: 14%;
+  --ds-message: #30364a;
+  --ds-backdrop: rgb(8 9 11 / 0.62);
+  --ds-shadow-popover: 0 20px 50px -14px rgb(0 0 0 / 0.7);
+  --ds-shadow-composer: 0 14px 32px -18px rgb(0 0 0 / 0.75);
 }
 
 /* ── vocabulary bridges (shared packages) ─────────────────────────────── */
@@ -104,10 +109,10 @@
   --destructive-foreground: var(--ds-destructive-foreground);
   --sidebar: var(--ds-sidebar);
   --sidebar-foreground: var(--ds-foreground);
-  --radius: 0.5rem;
-  --radius-control: 0.5rem;
-  --radius-message: 0.75rem;
-  --radius-composer: 1rem;
+  --radius: 0.75rem;
+  --radius-control: 0.75rem;
+  --radius-message: 1.25rem;
+  --radius-composer: 1.5rem;
   --shadow-floating: var(--ds-shadow-popover);
 
   /* Beautiful UI names used by the shared chat harness */
@@ -140,9 +145,9 @@
   --red: var(--ds-destructive);
   --red-tint: color-mix(in srgb, var(--ds-destructive) var(--ds-tint), transparent);
   --shadow-hairline: 0 0 0 1px var(--ds-border);
-  --shadow-btn: 0 0 0 1px var(--ds-input), var(--ds-shadow-control);
-  --shadow-card: 0 0 0 1px var(--ds-border), var(--ds-shadow-card);
-  --shadow-raised: 0 0 0 1px var(--ds-border), var(--ds-shadow-card);
+  --shadow-btn: 0 0 0 1px var(--ds-border);
+  --shadow-card: 0 0 0 1px var(--ds-border);
+  --shadow-raised: 0 0 0 1px var(--ds-border);
   --shadow-overlay: var(--ds-shadow-popover);
   --shadow-inset-field: none;
 
@@ -166,7 +171,7 @@
   --accent-soft-foreground: var(--ds-primary-text);
   --accent-soft-hover: color-mix(in srgb, var(--ds-primary) 14%, transparent);
   --danger: var(--ds-destructive);
-  --danger-foreground: oklch(1 0 0);
+  --danger-foreground: var(--ds-on-destructive);
   --danger-hover: color-mix(in srgb, var(--ds-destructive) 90%, var(--ds-background));
   --danger-soft: color-mix(in srgb, var(--ds-destructive) var(--ds-tint), transparent);
   --danger-soft-foreground: var(--ds-destructive-foreground);
@@ -177,13 +182,13 @@
   --field-background: var(--ds-field);
   --field-foreground: var(--ds-foreground);
   --field-placeholder: var(--ds-muted-foreground);
-  --field-border: var(--ds-input);
-  --field-border-hover: var(--ds-input);
+  --field-border: transparent;
+  --field-border-hover: transparent;
   --field-border-focus: var(--ds-primary);
   --field-border-width: 1px;
   --field-hover: var(--ds-field);
   --field-focus: var(--ds-field);
-  --field-radius: 0.5rem;
+  --field-radius: 9999px;
   --field-shadow: var(--ds-shadow-control);
   --focus: var(--ds-primary);
   --separator: var(--ds-border);
@@ -204,8 +209,9 @@
    *   text-xs  12px  descriptions, helper/error text, metadata
    *   text-sm  14px  body, labels, controls, settings row titles, chat
    *   text-base 16px section titles
-   *   text-xl  20px  page titles
-   *   text-display 28px  one opening statement on a page
+   *   text-xl  20px  what a page or subpage opens with
+   *   text-display 28px  page titles, and nothing else on the page
+   * In settings, use SettingsHeading instead of picking a heading size.
    */
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 1rem;
@@ -240,11 +246,13 @@
   --color-border: var(--ds-border);
   --color-input: var(--ds-input);
   --color-field: var(--ds-field);
+  --color-off: var(--ds-off);
   --color-ring: var(--ds-primary);
   --color-sidebar: var(--ds-sidebar);
   --color-message: var(--ds-message);
   --color-destructive: var(--ds-destructive);
   --color-destructive-foreground: var(--ds-destructive-foreground);
+  --color-on-destructive: var(--ds-on-destructive);
   --color-danger: var(--ds-destructive-foreground);
   --color-success: var(--ds-success);
   --color-success-foreground: var(--ds-success-foreground);
@@ -253,15 +261,15 @@
   --color-info: var(--ds-info);
   --color-info-foreground: var(--ds-info-foreground);
 
-  --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
-  --radius-lg: 0.5rem;
-  --radius-xl: 0.75rem;
-  --radius-2xl: 1rem;
-  --radius-chip: 0.375rem;
-  --radius-control: 0.5rem;
-  --radius-card: 0.75rem;
-  --radius-window: 1rem;
+  --radius-sm: 0.5rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1.25rem;
+  --radius-2xl: 1.5rem;
+  --radius-chip: 0.5rem;
+  --radius-control: 0.75rem;
+  --radius-card: 1.25rem;
+  --radius-window: 1.25rem;
 
   --shadow-control: var(--ds-shadow-control);
   --shadow-surface: var(--ds-shadow-card);
@@ -293,10 +301,11 @@ body {
  * draw their own inset ring; this covers native elements and shared parts. */
 :focus-visible {
   outline: 2px solid var(--ds-primary);
-  outline-offset: 1px;
-  border-radius: var(--radius-control);
+  outline-offset: 2px;
 }
 [data-slot]:focus-visible { outline: none; }
+/* Panels that only take focus from script, so a page change is announced. */
+[tabindex="-1"]:focus-visible { outline: none; }
 
 * { scrollbar-width: thin; scrollbar-color: var(--ds-hover-strong) transparent; }
 
@@ -305,9 +314,9 @@ body {
 /* Shared conversation dialogs (Rename/Archive/Delete) use .assistant-modal. */
 .assistant-modal {
   max-width: min(28rem, calc(100vw - 2rem));
-  padding: 20px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--radius-card);
+  padding: 24px;
+  border: 0;
+  border-radius: 1.5rem;
   background: var(--ds-popover);
   color: var(--ds-foreground);
   box-shadow: var(--ds-shadow-popover);
@@ -317,38 +326,39 @@ body {
 .assistant-modal-backdrop { background: var(--ds-backdrop); backdrop-filter: none; }
 
 /* Remaining HeroUI controls (shared AccountGate, HostUpdatesSettings and the
- * avatar overlay) adopt desktop geometry: 32px controls, 8px radius, 14px. */
-.button { border-radius: var(--radius-control); font-size: var(--text-sm); font-weight: 500; height: 2rem; min-height: 2rem; padding-inline: 0.75rem; box-shadow: none; }
-.button--sm { height: 1.75rem; min-height: 1.75rem; padding-inline: 0.625rem; }
-.button.button--icon-only { width: 2rem; padding: 0; }
-.button--sm.button--icon-only { width: 1.75rem; }
-/* HeroUI's secondary is a tinted accent; desktop alternatives are the bordered
- * outline button (see design/button.tsx). Ghost/tertiary text stays foreground. */
+ * avatar overlay) adopt the same geometry: 36px pills with 14px text. */
+.button { border-radius: 9999px; font-size: var(--text-sm); font-weight: 550; height: 2.25rem; min-height: 2.25rem; padding-inline: 1.125rem; box-shadow: none; }
+.button--sm { height: 2rem; min-height: 2rem; padding-inline: 0.875rem; }
+.button.button--icon-only { width: 2.25rem; padding: 0; }
+.button--sm.button--icon-only { width: 2rem; }
+/* HeroUI's secondary is a tinted accent; ours is a quiet filled pill (see
+ * desktop's design/button.tsx). Ghost/tertiary text stays foreground. */
 .button--secondary, .button--outline {
-  --button-bg: var(--ds-card);
-  --button-bg-hover: var(--ds-hover);
-  --button-bg-pressed: var(--ds-hover);
+  --button-bg: var(--ds-hover);
+  --button-bg-hover: var(--ds-hover-strong);
+  --button-bg-pressed: var(--ds-hover-strong);
   --button-fg: var(--ds-foreground);
-  border: 1px solid var(--ds-input);
-  box-shadow: var(--ds-shadow-control);
+  border: 0;
+  box-shadow: none;
 }
-.dark :is(.button--secondary, .button--outline) { --button-bg: var(--ds-field); --button-bg-hover: var(--ds-hover-strong); }
 .button--ghost, .button--tertiary { --button-bg-hover: var(--ds-hover); --button-bg-pressed: var(--ds-hover); --button-fg: var(--ds-foreground); }
 .input, .textarea, .select__trigger {
-  border-radius: var(--radius-control);
-  border: 1px solid var(--ds-input);
+  border-radius: 9999px;
+  border: 1px solid transparent;
   background: var(--ds-field);
   box-shadow: var(--ds-shadow-control);
   font-size: var(--text-sm);
 }
-.input, .select__trigger { min-height: 2rem; height: 2rem; }
-.card { border-radius: var(--radius-card); border: 1px solid var(--ds-border); background: var(--ds-card); box-shadow: var(--ds-shadow-card); }
+.input, .select__trigger { min-height: 2.25rem; height: 2.25rem; padding-inline: 1rem; }
+.textarea { border-radius: 1.125rem; padding: 0.625rem 1rem; }
+.card { border-radius: var(--radius-card); border: 0; background: var(--ds-card); box-shadow: var(--ds-shadow-card); }
 .card__title { font-size: var(--text-sm); font-weight: 600; }
 .card__description { font-size: var(--text-xs); color: var(--ds-muted-foreground); }
-.chip { border-radius: var(--radius-chip); font-size: var(--text-2xs); font-weight: 500; }
+.chip { border-radius: 9999px; font-size: var(--text-2xs); font-weight: 500; }
 .label { font-size: var(--text-sm); font-weight: 500; }
 .description { font-size: var(--text-xs); color: var(--ds-muted-foreground); }
-.safe-area-shell .button { min-height: 2rem; }
+.safe-area-shell .button { min-height: 2.25rem; }
+.safe-area-shell .button--sm { min-height: 2rem; }
 
 @media (prefers-reduced-motion: reduce) {
   [data-slot] { transition: none !important; animation: none !important; }

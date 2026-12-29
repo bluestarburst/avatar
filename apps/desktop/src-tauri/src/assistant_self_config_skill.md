@@ -1,7 +1,7 @@
 ---
 name: assistant-self-config
 description: Inspect all connected desktop hosts' hardware and free storage, research and evaluate high-performance local LLM engines and fastest fitting quantized models per host, smoke-test candidates, and safely update Avatar's local models, profiles, model configs, and residency using the `avatar` CLI and BeautifulUI settings/approval cards.
-version: 0.8.2
+version: 0.8.3
 platforms: [linux, macos, windows]
 ---
 
@@ -151,7 +151,7 @@ If there are multiple candidate models, engines, or compatible hosts, include 1 
 
 Only after receiving explicit user approval, run these steps in order:
 
-1. **Verify the destination.** On the executing desktop reread `avatar config read --hosts`. Proceed with the CLI only if the approved `deviceId` is the live local entry and the approved engine is Ollama. Use the target device's Local runtimes card in Settings for available remote or llama.cpp downloads. If the target is unavailable there, report the blocker. Never substitute this computer for the approved device. For approved configuration changes, create a named snapshot:
+1. **Verify the destination.** On the executing desktop reread `avatar config read --hosts`. Proceed with the CLI only if the approved `deviceId` is the live local entry and the approved engine is Ollama. Use the target device's engine card in Settings → Computer for available remote or llama.cpp downloads. If the target is unavailable there, report the blocker. Never substitute this computer for the approved device. For approved configuration changes, create a named snapshot:
    ```sh
    avatar config snapshot create --label "before-model-upgrade"
    ```

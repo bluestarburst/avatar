@@ -23,7 +23,7 @@ export async function prepareLocalModel(
     await beforePull(status);
     status = await getOllamaStatus(model) ?? status;
   }
-  if (!status.serverReachable) throw new Error("Ollama did not start. Check the selected installation in Local runtimes.");
+  if (!status.serverReachable) throw new Error("Ollama did not start. Check the selected installation in Settings → Computer.");
   if (!status.models.includes(model)) {
     report(`Downloading ${model}…`);
     if (!await pullOllamaModel(model)) throw new Error("The model download is unavailable.");

@@ -48,18 +48,18 @@ export function DevicesSettings({ devices, accountDevices = [], accountLedgerIds
     }
   }
 
-  return <SettingsSection title="Devices" description="Every signed-in device. Remove an offline device here; revoke access on a computer.">
+  return <SettingsSection title="All devices">
     {devices.length === 0 && otherDevices.length === 0
       ? <p className="text-xs text-muted-foreground">No devices connected yet.</p>
-      : <div data-flush className="divide-y divide-border">
-        {devices.map((device) => <div key={device.id} className="flex min-h-14 items-center gap-3 px-4 py-3 text-left text-foreground">
+      : <div data-flush className="grid">
+        {devices.map((device) => <div key={device.id} className="flex min-h-14 items-center gap-3 px-5 py-3 text-left text-foreground">
           <Circle className={`size-2.5 shrink-0 ${device.hasLlm ? "fill-emerald-500 text-emerald-500" : "fill-muted-foreground/50 text-muted-foreground/50"}`} aria-hidden="true" />
           <span className="grid min-w-0 flex-1 gap-0.5">
             <strong className="block truncate text-sm font-medium leading-5 text-foreground">{device.name}</strong>
             <span className="text-xs text-muted-foreground">{device.routable ? device.status : "reachable"}{device.id === enrolledHostDeviceId ? " · answering chats" : ""}</span>
           </span>
         </div>)}
-        {otherDevices.map((device) => <div key={device.deviceId} className="grid gap-2 px-4 py-3 text-foreground">
+        {otherDevices.map((device) => <div key={device.deviceId} className="grid gap-2 px-5 py-3 text-foreground">
           <div className="flex min-h-8 items-center gap-3">
             <Circle className="size-2.5 shrink-0 text-muted-foreground/50" aria-hidden="true" />
             <span className="grid min-w-0 flex-1 gap-0.5">

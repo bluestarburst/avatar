@@ -468,7 +468,7 @@ export class LocalTtsEngine {
       this.assertCurrentPlayback(generation);
       if (context.state === "suspended") throw new Error("Tap play again to allow audio.");
       this.beginPlayback(context);
-      this.setState({ phase: "generating", message: "Preparing speech on your host…" });
+      this.setState({ phase: "generating", message: "Preparing speech on your computer…" });
       const bytes = await this.untilReceived(load(controller.signal), controller,
         Math.max(RECEIVE_TIMEOUT_MS, spokenChars * RECEIVE_MS_PER_CHAR));
       this.assertCurrentPlayback(generation);
@@ -478,7 +478,7 @@ export class LocalTtsEngine {
       if (!Number.isFinite(buffer.duration) || buffer.duration <= 0 || buffer.duration > 180) throw new Error("Invalid host speech duration.");
       const source = context.createBufferSource();
       source.buffer = buffer; source.connect(this.speechOutput(context)); this.source = source;
-      this.setState({ phase: "playing", message: "Playing speech from your host on this device." });
+      this.setState({ phase: "playing", message: "Playing" });
       this.heardClips = [{ at: context.currentTime, seconds: buffer.duration }];
       this.heardAll = true;
       await playToEnd(source, buffer.duration, controller.signal, () => this.floor === "pause");
@@ -524,10 +524,10 @@ export class LocalTtsEngine {
       this.assertCurrentPlayback(generation);
       if (context.state === "suspended") throw new Error("Tap play again to allow audio.");
       this.beginPlayback(context);
-      this.setState({ phase: "generating", message: "Preparing speech on your host…" });
+      this.setState({ phase: "generating", message: "Preparing speech on your computer…" });
       const markPlaying = () => {
         if (this.state.phase === "playing") return;
-        this.setState({ phase: "playing", message: "Playing speech from your host on this device." });
+        this.setState({ phase: "playing", message: "Playing" });
       };
       await feed(controller.signal, {
         append: (pcm) => {

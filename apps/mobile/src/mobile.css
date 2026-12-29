@@ -1,6 +1,6 @@
 /*
  * Mobile styles. Colors, type and controls come from the shared design tokens
- * (t3code's palette), the same ones desktop uses; this file only adapts layout
+ * in @assistant/ui, the same ones desktop uses; this file only adapts layout
  * for a phone: safe areas, touch targets and the floating composer.
  */
 @import "@assistant/beautiful-ui/beautiful-ui.css";
@@ -446,12 +446,12 @@
   min-width: 44px;
 }
 
-/* Settings rows grow with their title and description. design.css is imported unlayered here, so its
+/* Settings rows grow with their title. design.css is imported unlayered here, so its
  * fixed .button height would otherwise win over the settings layout's layered height: auto. */
 .mobile-app-document .assistant-settings-row.button {
   height: auto;
   min-height: 3.5rem;
-  padding-block: 0.75rem;
+  padding-block: 0.5rem;
 }
 
 /* Settings is a full-height navigation surface, not a stack of narrow sheets. */

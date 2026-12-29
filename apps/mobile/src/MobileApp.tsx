@@ -214,7 +214,7 @@ export function MobileApp({
   const callModelRef = useRef<"pocket" | "omnivoice">("pocket");
   const [voiceCall] = useState(() => createMobileVoiceCall({
     control: request => {
-      if (!meshChatRef.current) return Promise.reject(new Error("Connect to your host to start a call."));
+      if (!meshChatRef.current) return Promise.reject(new Error("Connect to your computer to start a call."));
       return meshChatRef.current.controlVoiceCall(request);
     },
     createAudio: () => createCallAudio(async () => {
@@ -278,7 +278,7 @@ export function MobileApp({
         // A confirmed call start already prepared this exact voice on the host.
         if (voiceCall.getSnapshot().active) return;
         if (settings.source === "host") {
-          if (!meshChatRef.current) throw new Error("Connect to your host to prepare speech.");
+          if (!meshChatRef.current) throw new Error("Connect to your computer to prepare speech.");
           const model = settings.hostModel;
           const key = [speechContextRef.current, model].join(":");
           let warm = hostVoiceWarmRef.current;
@@ -464,7 +464,7 @@ export function MobileApp({
       if (opened) assistantSelectionRef.current = host;
     }, () => {
       assistantSelectionRef.current = host;
-      setWorkspaceActionError("Avatar history could not be opened. Reconnect to your host before sending.");
+      setWorkspaceActionError("Avatar history could not be opened. Reconnect to your computer before sending.");
     }).finally(() => { assistantSelectionPendingRef.current = false; });
   }, [meshChat, workspace, meshView.enrolledHostDeviceId]);
   const workspaceMessages = activeConversation?.conversationMode === "assistant" && activeProjection
@@ -496,9 +496,9 @@ export function MobileApp({
     <ConversationStateNotice
       className="mt-3"
       state="failure"
-      title="No model is available for this profile"
-      description="Its model config has no model that your computers can run. Choose one in Models settings."
-      action={<Button type="button" size="sm" variant="outline" onClick={() => setDeviceSettingsOpen(true)}>Set up model</Button>}
+      title="This profile needs a model"
+      description="Choose one in Models."
+      action={<Button type="button" size="sm" variant="outline" onClick={() => setDeviceSettingsOpen(true)}>Open settings</Button>}
     />
   ) : workspaceNotice && workspaceNotice.state !== "queued" && workspaceNotice.state !== "syncing" ? (
     <ConversationStateNotice className="mt-3" {...workspaceNotice} />
@@ -819,7 +819,7 @@ export function MobileApp({
         const model = inCall ? callModelRef.current : hostModel;
         const pending = automatic && upcomingSpeech.current.get(automatic);
         if (inCall && model === "pocket" && speed === 1) {
-          if (!client) throw new Error("Connect to your host to play speech.");
+          if (!client) throw new Error("Connect to your computer to play speech.");
           trace("host-requested");
           await ttsEngineRef.current.playStreamed(async (signal, player) => {
             loaded = true;
@@ -837,7 +837,7 @@ export function MobileApp({
         } else {
         // Web Audio activation happens synchronously inside playReceived before requesting the host.
         await ttsEngineRef.current.playReceived(async signal => {
-          if (!client) throw new Error("Connect to your host to play speech.");
+          if (!client) throw new Error("Connect to your computer to play speech.");
           trace("host-requested");
           const bytes = await (pending instanceof CallSpeechQueue ? undefined : pending) ?? client.loadMessageSpeech(messageId,
             model, speed, signal, automatic?.speechRange);
@@ -1115,8 +1115,8 @@ export function MobileApp({
               firstName={authSession?.account.displayName?.trim().split(/\s+/u)[0]}
               hostName={enrolledHostDevice?.name}
               hostStatus={meshView.enrolledHostDeviceId
-                ? (enrolledHostOnline ? "Connected" : "Waiting for your computer to come online")
-                : (meshView.enrollmentStatus === "enrolling" ? "Looking for a computer…" : "Waiting for a signed-in desktop that can answer")}
+                ? (enrolledHostOnline ? "Connected" : "Turn on your computer to continue")
+                : (meshView.enrollmentStatus === "enrolling" ? "Looking for your computer…" : "Not found yet")}
               connectionMessage={meshView.connectionMessage}
               autoRead={ttsAutoRead}
               onAutoReadChange={setTtsAutoRead}
@@ -1133,8 +1133,6 @@ export function MobileApp({
               approval={chatApprovals}
               ready={composerReady}
               onSuggestion={(text) => sendMessageText(text)}
-              onOpenTimeline={() => setDeviceSettingsOpen(true)}
-              timelineLabel="Open Avatar settings →"
               notice={chatStageMode === "history" ? undefined : chatNotice}
               empty={progress ? <div className="grid min-h-0 flex-1 place-items-center"><ConnectionProgress label={progress} /></div> : (
                 <ConversationEmptyState
@@ -1212,17 +1210,16 @@ export function EditHermesTaskSheet({
           <Sheet.Popup className="mobile-bottom-sheet max-h-[88dvh] w-full overflow-y-auto rounded-t-[var(--radius-window)] bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-[var(--shadow-floating)]">
             <header className="mb-4 flex items-center justify-between">
               <div>
-                <Sheet.Title className="font-semibold">Edit Hermes task</Sheet.Title>
-                <Sheet.Description className="text-sm text-muted-foreground">Changes are checked against the latest host revision.</Sheet.Description>
+                <Sheet.Title className="font-semibold">Edit task</Sheet.Title>
               </div>
               <Sheet.Close render={<Button variant="ghost" size="icon" aria-label="Close" />}><X className="size-4" /></Sheet.Close>
             </header>
             <form className="grid gap-4" onSubmit={submit}>
               <label className="grid gap-1 text-sm">Name<Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={512} /></label>
               {job && hermesJobHasNonPromptSource(job) ? (
-                <p className="text-sm text-muted-foreground">This task uses {job.skills?.length ? `skills (${job.skills.join(", ")})` : "a script"} on its Hermes host. Its source stays intact when you edit the name or schedule.</p>
+                <p className="text-sm text-muted-foreground">This task uses {job.skills?.length ? `skills (${job.skills.join(", ")})` : "a script"} on your computer. Editing here won’t change that.</p>
               ) : (
-                <label className="grid gap-1 text-sm">What should Hermes do?<Textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} required rows={4} /></label>
+                <label className="grid gap-1 text-sm">What should Avatar do?<Textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} required rows={4} /></label>
               )}
               <label className="grid gap-1 text-sm">Schedule<Input value={schedule} onChange={(event) => setSchedule(event.target.value)} required /></label>
               {error ? <p className="text-sm text-destructive" role="alert">{error}</p> : null}
@@ -1268,7 +1265,7 @@ function DeleteHermesTaskSheet({
         <Sheet.Viewport className="mobile-bottom-sheet-viewport fixed inset-0 z-50 flex items-end">
           <Sheet.Popup className="mobile-bottom-sheet w-full rounded-t-[var(--radius-window)] bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-[var(--shadow-floating)]">
             <Sheet.Title className="font-semibold">Delete task?</Sheet.Title>
-            <Sheet.Description className="mt-1 text-sm text-muted-foreground">Hermes will stop scheduling {job?.name ?? "this task"}. This cannot be undone.</Sheet.Description>
+            <Sheet.Description className="mt-1 text-sm text-muted-foreground">{job?.name ?? "This task"} won’t run again. You can’t undo this.</Sheet.Description>
             {error ? <p className="mt-3 text-sm text-destructive" role="alert">{error}</p> : null}
             <div className="mt-5 grid grid-cols-2 gap-2">
               <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
@@ -1327,14 +1324,13 @@ function CreateHermesTaskSheet({
           <Sheet.Popup className="mobile-bottom-sheet max-h-[88dvh] w-full overflow-y-auto rounded-t-[var(--radius-window)] bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-[var(--shadow-floating)]">
             <header className="mb-4 flex items-center justify-between">
               <div>
-                <Sheet.Title className="font-semibold">New Hermes task</Sheet.Title>
-                <Sheet.Description className="text-sm text-muted-foreground">Hermes owns the schedule and execution on the selected host.</Sheet.Description>
+                <Sheet.Title className="font-semibold">New task</Sheet.Title>
               </div>
               <Sheet.Close render={<Button variant="ghost" size="icon" aria-label="Close" />}><X className="size-4" /></Sheet.Close>
             </header>
             <form className="grid gap-4" onSubmit={submit}>
               <label className="grid gap-1 text-sm">Name<Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={512} /></label>
-              <label className="grid gap-1 text-sm">What should Hermes do?<Textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} required rows={4} /></label>
+              <label className="grid gap-1 text-sm">What should Avatar do?<Textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} required rows={4} /></label>
               <label className="grid gap-1 text-sm">Schedule<Input value={schedule} onChange={(event) => setSchedule(event.target.value)} required placeholder="0 8 * * *" /></label>
               {error ? <p className="text-sm text-destructive" role="alert">{error}</p> : null}
               <Button type="submit" disabled={saving || !name.trim() || !prompt.trim() || !schedule.trim()}>{saving ? "Creating…" : "Create task"}</Button>
@@ -1842,11 +1838,13 @@ export function transcriptMessageCount(items: readonly TranscriptItem<Replicated
 
 function hostVoiceNotice(status: MessageSpeechVoiceStatus, model: "omnivoice" | "pocket"): string {
   const label = model === "pocket" ? "Pocket TTS" : "OmniVoice";
-  if (status.installed) return `${label} is ready on your host (${status.voiceName}).`;
-  if (status.installing) return `Your host is downloading ${label}: ${status.message || "setting up…"} Speech starts working when it finishes.`;
-  if (status.state === "error") return `${label} setup failed on your host: ${status.message}`;
-  return `${label} is not set up on your host yet.`;
+  if (status.installed) return `${label} is ready on your computer (${status.voiceName}).`;
+  if (status.installing) return `Your computer is downloading ${label}: ${status.message || "setting up…"}`;
+  if (status.state === "error") return `${label} setup failed on your computer: ${status.message}`;
+  return `${label} isn’t set up on your computer yet.`;
 }
+
+const enrollmentLabels = { unenrolled: "Not connected", enrolling: "Connecting…", enrolled: "Connected", error: "Couldn’t connect" } as const;
 
 function ClientSettings({
   open,
@@ -1970,42 +1968,41 @@ function ClientSettings({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hostVoiceKey, hostVoiceInstalling, meshChat, enrolledHostDeviceId]);
   const voiceSettings = (
-    <SettingsSection title="Voice" description="Play replies here, using a voice generated on this device or your host." aria-label="Speech playback">
-      <SettingsRow title="Generate speech on"
-        control={<SelectControl label="Generate speech on" value={tts.source} onChange={source => {
+    <SettingsSection title="Avatar’s voice" aria-label="Speech playback">
+      <SettingsRow title="Speech comes from"
+        control={<SelectControl label="Speech comes from" value={tts.source} onChange={source => {
           onTtsSourceChange(source as "device" | "host");
           // Choosing the host is the user's request to set up that voice there.
           if (source === "host") void checkHostVoice(tts.hostModel, true);
         }}
-          options={[{ id: "device", label: "This device" }, { id: "host", label: "Host" }]} />} />
+          options={[{ id: "device", label: "This device" }, { id: "host", label: "My computer" }]} />} />
       {tts.source === "host" ? <>
-        <SettingsRow title="Host voice"
-          control={<SelectControl label="Host voice" value={tts.hostModel} onChange={model => {
+        <SettingsRow title="Voice"
+          control={<SelectControl label="Voice" value={tts.hostModel} onChange={model => {
             onTtsHostModelChange(model as "omnivoice" | "pocket");
             void checkHostVoice(model as "omnivoice" | "pocket", true);
           }}
             options={[{ id: "omnivoice", label: "OmniVoice" }, { id: "pocket", label: "Pocket TTS" }]} />} />
-        <p className="text-xs text-muted-foreground">Uses the reference voice set up on your host. Your host must be connected; selecting a voice downloads it on the host, not here.</p>
         {hostVoiceKey ? <div className="flex flex-wrap items-center justify-between gap-2" aria-label="Host voice setup">
           <p className="min-w-0 flex-1 text-xs text-muted-foreground" role="status">
-            {hostVoiceError || (hostVoice?.model === hostVoiceKey ? hostVoiceNotice(hostVoice.status, hostVoiceKey) : "Checking the voice on your host…")}
+            {hostVoiceError || (hostVoice?.model === hostVoiceKey ? hostVoiceNotice(hostVoice.status, hostVoiceKey) : "Checking the voice on your computer…")}
           </p>
           {hostVoice?.model === hostVoiceKey && !hostVoice.status.installed && !hostVoice.status.installing
-            ? <Button type="button" size="sm" variant="outline" onClick={() => void checkHostVoice(hostVoiceKey, true)}>Download on host</Button>
+            ? <Button type="button" size="sm" variant="outline" onClick={() => void checkHostVoice(hostVoiceKey, true)}>Download there</Button>
             : null}
         </div> : null}
       </> : <>
       <SettingsRow title="Speech model"
         control={<SelectControl label="Speech model" value={tts.model} onChange={model => onTtsModelChange(model as TtsModelId)} options={[
-          { id: "pocket", label: "Pocket TTS", description: "On-device voice cloning · about 218 MB" },
-          { id: "omnivoice", label: "OmniVoice — use Host", description: "An iOS inference runtime is not available yet", disabled: true },
-          { id: "kitten", label: "KittenTTS Nano", description: "Lightweight preset voices · 28 MB" },
-          { id: "kokoro", label: "Kokoro", description: "Preset voice · 93 MB" },
+          { id: "pocket", label: "Pocket TTS", description: "Can copy a voice · 218 MB" },
+          { id: "omnivoice", label: "OmniVoice", description: "Only on your computer", disabled: true },
+          { id: "kitten", label: "KittenTTS Nano", description: "Small and fast · 28 MB" },
+          { id: "kokoro", label: "Kokoro", description: "One voice · 93 MB" },
         ]} />} />
       {tts.model === "pocket" ? <>
-        <SettingsRow title="Reference audio"
-          description="Runs locally on this device. Downloads only when you prepare or play speech. Use a clear 3–10 second clip; your recording stays here."
-          status={<>Reference voice: {clientReferenceName}</>}>
+        <SettingsRow title="Voice clip"
+          description="A clear clip, 3 to 10 seconds long. It stays on this device."
+          status={clientReferenceName}>
           <input aria-label="Reference audio" type="file" accept="audio/*" className="block w-full py-2.5" onChange={event => {
             const file = event.target.files?.[0];
             if (file) void onClientReferenceChange(file);
@@ -2013,13 +2010,12 @@ function ClientSettings({
           }} />
         </SettingsRow>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" variant="outline" disabled={["downloading", "loading", "generating", "playing"].includes(tts.state.phase)} onClick={() => void onPrepareClientVoice()}>Prepare voice</Button>
-          <Button type="button" size="sm" variant="outline" disabled={["downloading", "loading", "generating", "playing"].includes(tts.state.phase)} onClick={() => void onPreviewClientVoice()}>Preview voice</Button>
+          <Button type="button" size="sm" variant="outline" disabled={["downloading", "loading", "generating", "playing"].includes(tts.state.phase)} onClick={() => void onPrepareClientVoice()}>Prepare</Button>
+          <Button type="button" size="sm" variant="outline" disabled={["downloading", "loading", "generating", "playing"].includes(tts.state.phase)} onClick={() => void onPreviewClientVoice()}>Preview</Button>
           {["downloading", "loading", "generating", "playing"].includes(tts.state.phase) ? <Button type="button" size="sm" variant="ghost" onClick={onStopClientVoice}>Stop</Button> : null}
-          <Button type="button" size="sm" variant="ghost" disabled={["downloading", "loading", "generating", "playing"].includes(tts.state.phase)} onClick={() => void onClientReferenceChange()}>Remove reference</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={["downloading", "loading", "generating", "playing"].includes(tts.state.phase)} onClick={() => void onClientReferenceChange()}>Remove clip</Button>
         </div>
         <div className="grid gap-1">
-        <p className="text-xs text-muted-foreground">OmniVoice currently needs a desktop runtime. Choose Host to use it on your phone.</p>
         <p className="text-xs text-muted-foreground"><a href="https://github.com/kyutai-labs/pocket-tts" target="_blank" rel="noreferrer">Pocket TTS by Kyutai</a> · <a href="https://github.com/thewh1teagle/pocket-tts-onnx" target="_blank" rel="noreferrer">ONNX runtime by thewh1teagle</a> · CC BY 4.0</p>
         </div>
       </> : tts.model === "kitten" ? <SettingsRow title="Voice"
@@ -2027,9 +2023,9 @@ function ClientSettings({
       </>}
       <SettingsRow title="Speed"
         control={<SelectControl label="Speed" value={String(tts.speed)} onChange={speed => onTtsSpeedChange(Number(speed))} options={[0.75, 1, 1.25, 1.5].map(speed => ({ id: String(speed), label: `${speed}×` }))} />} />
-      <ToggleField label="Read replies as they arrive" selected={tts.autoRead} onChange={onTtsAutoReadChange} />
+      <ToggleField label="Read replies aloud" selected={tts.autoRead} onChange={onTtsAutoReadChange} />
       {isNativeShell() ? <ToggleField label="Keep calls going when I lock my iPhone" selected={lockKeepsCall}
-        description="The side button locks your iPhone without hanging up. Turn off to use the iPhone call screen and its lock-screen controls. Applies to your next call."
+        description="Turn off to use the iPhone call screen instead. Applies to your next call."
         onChange={enabled => { writeLockKeepsCall(enabled); setLockKeepsCall(enabled); }} /> : null}
       {tts.state.phase !== "idle" ? (
         <div role={tts.state.phase === "error" ? "alert" : "status"} className="space-y-2 text-xs text-muted-foreground">
@@ -2089,7 +2085,7 @@ function ClientSettings({
         displayName: harness.displayName,
       }))}
       executeRemote={async input => {
-        if (!meshChat) throw new Error("Connect to your Avatar host first.");
+        if (!meshChat) throw new Error("Connect to your computer first.");
         return meshChat.executeProfileRoleOnHost(input);
       }}
       active={open}
@@ -2103,13 +2099,12 @@ function ClientSettings({
     || entitlementDenial?.reason === "device-revoked";
   const deviceSettings = (
     <>
-    <SettingsSection title="This account" aria-label="Avatar host connection">
+    <SettingsSection title="Your computer" aria-label="Avatar host connection">
       <SettingsRow title={<span className="inline-flex items-center gap-2"><ShieldCheck className="size-4 shrink-0 text-primary" aria-hidden="true" />{enrolledHostDevice?.name ?? "Looking for a computer"}</span>}
-        description="Signed-in devices connect through OpenRTC. A computer that can run a model is chosen automatically."
-        control={<span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{enrolledHostDeviceId ? (enrolledHostOnline ? enrollmentStatus : "offline") : enrollmentStatus}</span>} />
+        control={<span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{enrolledHostDeviceId && !enrolledHostOnline ? "Offline" : enrollmentLabels[enrollmentStatus]}</span>} />
       {enrolledHostDeviceId ? (
         <div role="status" aria-label="Host local inference status">
-          <SettingsRow title="Local inference" description={localInference.detail}
+          <SettingsRow title="Models on it" description={localInference.detail}
             status={localInference.meta || undefined}
             control={<span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{localInference.badge}</span>} />
         </div>
@@ -2148,22 +2143,12 @@ function ClientSettings({
     voice: voiceSettings,
     models: profileSettings,
     devices: deviceSettings,
-    account: accountControl ?? <SettingsSection title="Account" description="Account controls are unavailable in this preview." />,
+    account: accountControl ?? <SettingsSection title="Account" description="Not available in this preview." />,
     updates: <HostUpdatesSettings remote hostId={enrolledHostDeviceId ?? "unpaired"}
-      hostName={state.devices.find(device => device.id === enrolledHostDeviceId)?.name ?? "your Avatar host"}
+      hostName={state.devices.find(device => device.id === enrolledHostDeviceId)?.name ?? "your computer"}
       connected={enrollmentStatus === "enrolled" && Boolean(meshChat) && enrolledHostOnline}
-      request={request => { if (!meshChat) throw new Error("Connect to your Avatar host first."); return meshChat.requestHostMaintenance(request); }} />,
+      request={request => { if (!meshChat) throw new Error("Connect to your computer first."); return meshChat.requestHostMaintenance(request); }} />,
   }, {
-    descriptionOverrides: {
-      voice: "Playback and spoken replies",
-      models: "Each profile’s host, instructions, model, and optional on-device backup",
-      devices: enrollmentStatus === "enrolled" && enrolledHostOnline ? "Connected" : "Waiting for a computer that can answer",
-      account: "Sign-in and connected devices",
-      updates: "Update or restart your Avatar host",
-    },
-    titleOverrides: {
-      account: "Account",
-    },
   });
 
   return <Sheet.Root open={open} onOpenChange={onOpenChange}>
@@ -2201,7 +2186,7 @@ function MobileMemorySheet({
     input?: string,
   ): Promise<void> {
     if (!meshChat || !conversationId) {
-      setError("Connect to your Avatar host to inspect memory.");
+      setError("Connect to your computer to see what Avatar remembers.");
       return;
     }
     setLoading(true);
@@ -2243,9 +2228,6 @@ function MobileMemorySheet({
             <header className="mb-4 flex items-center justify-between">
               <div>
                 <Sheet.Title className="font-semibold">Memory</Sheet.Title>
-                <p className="text-xs text-muted-foreground">
-                  {result?.status.health === "ready" ? "Available on your host" : "Host-managed"}
-                </p>
               </div>
               <Sheet.Close
                 render={<Button variant="ghost" size="icon" aria-label="Close memory" />}
@@ -2336,7 +2318,7 @@ function MobileMemorySheet({
                 </ul>
               ) : (
                 <p className="rounded-xl bg-secondary/55 p-4 text-sm text-muted-foreground">
-                  No matching memories.
+                  Nothing here yet.
                 </p>
               )}
             </div>
@@ -2437,7 +2419,7 @@ function conversationWorkspaceNotice(
   if (workspaceStatus === "error" || hasError) {
     return {
       state: "failure",
-      title: rejectedDelivery ? "A change was rejected by the host" : "Conversation sync needs attention",
+      title: rejectedDelivery ? "Your computer didn’t accept a change" : "Conversation sync needs attention",
       description: rejectedDelivery
         ? "The change is still stored on this device. Refresh the conversation before retrying."
         : "The conversation operation failed. Refresh the conversation and try again.",
@@ -2454,11 +2436,11 @@ const MOBILE_WORKSPACE_ACTION_FAILURES: Record<MobileWorkspaceAction, string> = 
   save_draft:
     "The draft could not be saved on this device. Free storage and try again.",
   load:
-    "The conversation could not be loaded. Reconnect to your host and try again.",
+    "The conversation could not be loaded. Reconnect to your computer and try again.",
   load_history:
-    "Older conversation history could not be loaded. Check the host connection and try again.",
+    "Older conversation history could not be loaded. Check that your computer is on, then try again.",
   send:
-    "The message could not be queued. Check the host connection and try again.",
+    "The message could not be queued. Check that your computer is on, then try again.",
 };
 
 function mobileWorkspaceActionFailure(

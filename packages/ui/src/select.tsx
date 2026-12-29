@@ -1,5 +1,5 @@
 import { Select as SelectPrimitive } from "@base-ui/react/select";
-import { Check, ChevronsUpDown } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import { useId, type ReactNode } from "react";
 import { cn } from "./lib/utils.js";
 import { controlSurface, floatingSurface } from "./surfaces.js";
@@ -16,9 +16,9 @@ export const SelectGroup = SelectPrimitive.Group;
 export function SelectTrigger({ className, children, size = "default", ...props }: SelectPrimitive.Trigger.Props & { size?: "default" | "sm" }) {
   return <SelectPrimitive.Trigger data-slot="select-trigger" className={cn(controlSurface,
     "inline-flex min-w-0 cursor-pointer select-none items-center justify-between gap-2 text-left focus-visible:ring-[3px] data-[popup-open]:border-ring data-[disabled]:cursor-not-allowed data-[disabled]:opacity-60",
-    size === "sm" ? "h-7 px-2" : "h-8 px-2.5", className)} {...props}>
+    size === "sm" ? "h-8 px-3" : "h-9 px-4", className)} {...props}>
     {children}
-    <SelectPrimitive.Icon className="-me-0.5 inline-flex shrink-0 text-muted-foreground"><ChevronsUpDown className="size-3.5" aria-hidden="true" /></SelectPrimitive.Icon>
+    <SelectPrimitive.Icon className="-me-0.5 inline-flex shrink-0 text-muted-foreground"><ChevronDown className="size-3.5" aria-hidden="true" /></SelectPrimitive.Icon>
   </SelectPrimitive.Trigger>;
 }
 
@@ -31,7 +31,7 @@ export function SelectPopup({ className, children, align = "start", alignItemWit
   return <SelectPrimitive.Portal>
     <SelectPrimitive.Positioner className="z-50 select-none" side="bottom" align={align} sideOffset={4} alignItemWithTrigger={alignItemWithTrigger}>
       <SelectPrimitive.Popup data-slot="select-popup" className={cn(floatingSurface, "min-w-(--anchor-width) max-w-[min(28rem,calc(100vw-2rem))]")}>
-        <SelectPrimitive.List className={cn("max-h-[min(20rem,var(--available-height))] overflow-y-auto p-1", className)}>{children}</SelectPrimitive.List>
+        <SelectPrimitive.List className={cn("max-h-[min(20rem,var(--available-height))] overflow-y-auto p-1.5", className)}>{children}</SelectPrimitive.List>
       </SelectPrimitive.Popup>
     </SelectPrimitive.Positioner>
   </SelectPrimitive.Portal>;
@@ -39,7 +39,7 @@ export function SelectPopup({ className, children, align = "start", alignItemWit
 
 export function SelectItem({ className, children, description, ...props }: SelectPrimitive.Item.Props & { description?: ReactNode }) {
   return <SelectPrimitive.Item data-slot="select-item" className={cn(
-    "grid min-h-7 cursor-pointer grid-cols-[minmax(0,1fr)_1rem] items-center gap-2 rounded-md px-2 py-1 text-sm text-foreground outline-none data-[highlighted]:bg-hover data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50",
+    "grid min-h-9 cursor-pointer grid-cols-[minmax(0,1fr)_1rem] items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-foreground outline-none data-[highlighted]:bg-hover data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50",
     className)} {...props}>
     <span className="grid min-w-0 gap-0.5">
       <SelectPrimitive.ItemText className="min-w-0 [overflow-wrap:anywhere]">{children}</SelectPrimitive.ItemText>

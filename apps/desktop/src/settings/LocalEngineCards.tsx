@@ -180,7 +180,7 @@ export function LocalEngineCards({ client, runtime, chats, download, onSnapshot,
 
   const here = client.local ? "this computer" : "that computer";
   const setup = (label: string, variant: "default" | "ghost-muted") => autoPlan && client.online
-    ? <Button variant={variant} size={variant === "default" ? "default" : "sm"} className={variant === "default" ? undefined : "-ms-2.5"} disabled={autoBusy} onClick={() => void runAutoSetup()}>{label}</Button> : null;
+    ? <Button variant={variant} size={variant === "default" ? "default" : "sm"} className={variant === "default" ? undefined : "-ms-3.5"} disabled={autoBusy} onClick={() => void runAutoSetup()}>{label}</Button> : null;
   const primary = chats?.local ?? autoPlan?.steps[0];
   const state = primary && states[primary.engine];
   // Without a saved choice, only an engine that is running shows that this computer is set up.
@@ -327,7 +327,7 @@ function OllamaCard({ client, runtime, download, onSnapshot, onChanged, recommen
   return <EngineCard id="ollama" title="Ollama" description="A popular app with a large model library" snapshot={snapshot} endpoint={endpoint} actions={actions} providerFallback="Ollama library"
     recommendation={recommendation}
     disabled={!client.online || !runtime?.canManageRuntimes}
-    note={!runtime ? "Reading this device…" : external ? "This device uses an external model server. Manage its models on that server."
+    note={!runtime ? "Reading this device…" : external ? "Uses an external model server. Manage models there."
       : !inventory ? "Ollama is not available on this device." : undefined}>
     {inventory && !external ? <KeepModelReady client={client} runtime={runtime} onSnapshot={onSnapshot} engine="ollama" /> : null}
   </EngineCard>;
@@ -851,8 +851,8 @@ function AvatarLlamaSettings({ recommendation, stock, onChanged }: {
       <SelectControl size="sm" className="w-28" label="Context window" value={contextTokens} onChange={setContextTokens} options={CONTEXT_OPTIONS} />
       <SelectControl size="sm" className="w-28" label="KV cache" value={kvCacheType} onChange={value => setKvCacheType(value as "q8_0" | "q4_0")} options={KV_OPTIONS} />
       <SelectControl size="sm" className="w-44" label="Draft" value={draft} onChange={setDraft} options={DRAFT_OPTIONS} />
-      <Button size="sm" variant="outline" onClick={save}>Save for this hardware</Button>
-      {explicit ? <Button size="sm" variant="ghost" onClick={reset}>Reset to recommended</Button> : null}
+      <Button size="sm" variant="outline" onClick={save}>Save</Button>
+      {explicit ? <Button size="sm" variant="ghost" onClick={reset}>Reset</Button> : null}
     </div>
   </div>;
 }
@@ -917,8 +917,8 @@ function EngineCard({ id, title, label, description, snapshot, endpoint, actions
   }
   const state = snapshot ? STATE_BADGES[snapshot.state] ?? { label: "Unavailable", variant: "error" as const } : undefined;
   const health = !snapshot ? undefined
-    : snapshot.state === "ready" ? `${endpoint ? `${endpoint} · ` : ""}Endpoint responding`
-      : snapshot.state === "stopped" ? `${endpoint ? `${endpoint} · ` : ""}Endpoint not responding` : undefined;
+    : snapshot.state === "ready" ? endpoint
+      : snapshot.state === "stopped" ? endpoint : undefined;
   const groups = snapshot ? familiesByProvider(snapshot, providerFallback) : [];
   const recommendedFamily = recommendation && snapshot?.families.some(family => family.familyId === recommendation.familyId)
     ? CURATED_MODEL_FAMILIES.find(family => family.familyId === recommendation.familyId) : undefined;

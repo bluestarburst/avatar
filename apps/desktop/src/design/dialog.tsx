@@ -7,8 +7,8 @@ import { cn } from "./utils.js";
 
 /*
  * Dialog adapted from t3code's coss-ui dialog (MIT,
- * apps/web/src/components/ui/dialog.tsx) on Base UI: centered 16px-radius
- * card, 24px padding, a quiet footer band and one top-right close button.
+ * apps/web/src/components/ui/dialog.tsx) on Base UI: centered 24px-radius
+ * card, 24px padding and one top-right close button.
  */
 export const Dialog = DialogPrimitive.Root;
 export const DialogClose = DialogPrimitive.Close;
@@ -52,7 +52,7 @@ export function DialogHeader({ className, ...props }: ComponentProps<"div">) {
 }
 
 export function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
-  return <DialogPrimitive.Title data-slot="dialog-title" className={cn("text-base font-semibold leading-6 text-foreground [overflow-wrap:anywhere]", className)} {...props} />;
+  return <DialogPrimitive.Title data-slot="dialog-title" className={cn("text-lg font-semibold leading-6 text-foreground [overflow-wrap:anywhere]", className)} {...props} />;
 }
 
 export function DialogDescription({ className, ...props }: DialogPrimitive.Description.Props) {
@@ -64,5 +64,5 @@ export function DialogBody({ className, ...props }: ComponentProps<"div">) {
 }
 
 export function DialogFooter({ className, ...props }: ComponentProps<"div">) {
-  return <div data-slot="dialog-footer" className={cn("flex flex-wrap items-center justify-end gap-2 border-t border-border bg-secondary px-6 py-3", className)} {...props} />;
+  return <div data-slot="dialog-footer" className={cn("flex flex-wrap items-center justify-end gap-2 px-6 pt-1 pb-5", className)} {...props} />;
 }

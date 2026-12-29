@@ -41,7 +41,6 @@ export type AvatarSettingsSectionId =
 export type AvatarSettingsSectionMeta = {
   id: AvatarSettingsSectionId;
   title: string;
-  description: string;
   group: string;
   icon: LucideIcon;
   platforms: readonly AvatarSettingsPlatform[];
@@ -51,7 +50,6 @@ export const AVATAR_SETTINGS_CATALOG: readonly AvatarSettingsSectionMeta[] = [
   {
     id: "appearance",
     title: "Appearance",
-    description: "Light, dark, or system",
     group: "Preferences",
     icon: Palette,
     platforms: ["desktop", "mobile", "web"],
@@ -59,7 +57,6 @@ export const AVATAR_SETTINGS_CATALOG: readonly AvatarSettingsSectionMeta[] = [
   {
     id: "voice",
     title: "Voice",
-    description: "Speech engine, calls, and spoken replies",
     group: "Preferences",
     icon: Volume2,
     platforms: ["desktop", "mobile", "web"],
@@ -67,23 +64,20 @@ export const AVATAR_SETTINGS_CATALOG: readonly AvatarSettingsSectionMeta[] = [
   {
     id: "providers",
     title: "AI providers",
-    description: "Where Avatar's AI runs: this computer or online",
     group: "Avatar",
     icon: LayoutGrid,
     platforms: ["desktop"],
   },
   {
     id: "models",
-    title: "Profiles & models",
-    description: "Profiles and the models they use",
+    title: "Models",
     group: "Avatar",
     icon: Brain,
     platforms: ["desktop", "mobile", "web"],
   },
   {
     id: "runtimes",
-    title: "Computer & runtimes",
-    description: "Hardware, startup, and installations on a chosen computer",
+    title: "Computer",
     group: "Avatar",
     icon: Cpu,
     platforms: ["desktop"],
@@ -91,7 +85,6 @@ export const AVATAR_SETTINGS_CATALOG: readonly AvatarSettingsSectionMeta[] = [
   {
     id: "character",
     title: "Character",
-    description: "Optional desktop character, personality and hobbies",
     group: "Avatar",
     icon: PersonStanding,
     platforms: ["desktop"],
@@ -99,7 +92,6 @@ export const AVATAR_SETTINGS_CATALOG: readonly AvatarSettingsSectionMeta[] = [
   {
     id: "permissions",
     title: "Permissions",
-    description: "When Avatar asks first, and the folder it works in",
     group: "Avatar",
     icon: ShieldCheck,
     platforms: ["desktop"],
@@ -107,7 +99,6 @@ export const AVATAR_SETTINGS_CATALOG: readonly AvatarSettingsSectionMeta[] = [
   {
     id: "communications",
     title: "Communications",
-    description: "Optional chat apps you can reach Avatar from",
     group: "Avatar",
     icon: MessagesSquare,
     platforms: ["desktop"],
@@ -115,23 +106,20 @@ export const AVATAR_SETTINGS_CATALOG: readonly AvatarSettingsSectionMeta[] = [
   {
     id: "devices",
     title: "Devices",
-    description: "Signed-in devices. Revoke access or allow it again.",
     group: "Account",
     icon: MonitorSmartphone,
     platforms: ["desktop", "mobile", "web"],
   },
   {
     id: "account",
-    title: "Accounts",
-    description: "Sign-in and account details",
+    title: "Account",
     group: "Account",
     icon: CircleUserRound,
     platforms: ["desktop", "mobile", "web"],
   },
   {
     id: "developerApi",
-    title: "Developer API",
-    description: "Optional local OpenAI-shaped API for other tools",
+    title: "Developer",
     group: "Support",
     icon: Code2,
     platforms: ["desktop"],
@@ -139,7 +127,6 @@ export const AVATAR_SETTINGS_CATALOG: readonly AvatarSettingsSectionMeta[] = [
   {
     id: "updates",
     title: "Updates",
-    description: "Check for new app versions",
     group: "Support",
     icon: RefreshCw,
     platforms: ["desktop", "mobile", "web"],
@@ -163,7 +150,6 @@ export function buildAvatarSettingsDestinations(
   platform: AvatarSettingsPlatform,
   content: Partial<Record<AvatarSettingsSectionId, ReactNode>>,
   options?: {
-    descriptionOverrides?: Partial<Record<AvatarSettingsSectionId, string>>;
     titleOverrides?: Partial<Record<AvatarSettingsSectionId, string>>;
     /** Prefer UserRound on mobile account rows when desired. */
     iconOverrides?: Partial<Record<AvatarSettingsSectionId, LucideIcon>>;
@@ -175,7 +161,6 @@ export function buildAvatarSettingsDestinations(
     return [{
       id: section.id,
       title: options?.titleOverrides?.[section.id] ?? section.title,
-      description: options?.descriptionOverrides?.[section.id] ?? section.description,
       group: section.group,
       icon: options?.iconOverrides?.[section.id] ?? (platform !== "desktop" && section.id === "account" ? UserRound : section.icon),
       content: body,

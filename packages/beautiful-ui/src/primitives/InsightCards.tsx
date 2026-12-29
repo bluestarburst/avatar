@@ -359,7 +359,7 @@ function AllocationCard({ segments = ALLOCATION_SEGMENTS }: { segments?: Allocat
   return (
     <div className="min-h-[278px] rounded-card bg-surface p-3 shadow-hairline">
       <span className="flex items-center gap-1.5 text-[12px] font-medium text-ink">
-        <span className="flex size-3.5 items-center justify-center rounded-full bg-orange text-[8px] font-bold text-white">
+        <span className="flex size-3.5 items-center justify-center rounded-full bg-orange text-[8px] font-bold text-page">
           V
         </span>
         Vanilla allocation

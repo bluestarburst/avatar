@@ -3,7 +3,7 @@ import type { HermesLocalRuntimeBackend, HermesModelsCommand, HermesModelsResult
 import type { DeviceModelCatalog, ProfileRoleRoute, RoleRoutingConfiguration } from "@assistant/core/harness-fleet";
 
 /*
- * Profiles & models is the source of truth for where each Hermes profile runs
+ * Settings → Models is the source of truth for where each Hermes profile runs
  * and which model it uses. The composer and the settings page both read this
  * store and save through `saveProfileRoute`, so an edit in either carries over.
  */

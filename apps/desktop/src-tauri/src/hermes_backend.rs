@@ -7967,6 +7967,9 @@ const MANAGED_ASSISTANT_SKILLS: &[ManagedAssistantSkill<'static>] = &[
         name: "assistant-self-config",
         source: ASSISTANT_SELF_CONFIG_SKILL,
         releases: &[
+            ("0.8.3", "d475c244668f7c087ee691e5c75aee2c2132bdee9c1b1e47057fa963f5e3a567"),
+            // A build on 2026-12-29 installed the 0.8.3 text while it still said 0.8.2.
+            ("0.8.2", "f93ac9a75bcdfa4c6f6d803e30ce7b958f1c4d27a8b42d6640a82275302ad2a3"),
             ("0.8.2", "a468fd0c23419ea7561970dfae7221e7e4b73d4ea2a132fdc2299fd5aa9e9887"),
             ("0.8.1", "e705364586ba32b0e936e787ddcf3aae44dbaf84026f5032bc9065f8e8ed3d6a"),
             ("0.8.0", "b93270626ee0277c096ef8d7afbfd0642e1e7a7eec4b06c4d75af9fb6fd3491d"),

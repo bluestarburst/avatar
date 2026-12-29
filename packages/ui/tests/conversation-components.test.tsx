@@ -91,7 +91,7 @@ describe("conversation presentation primitives", () => {
     expect(screen.getByRole("status").textContent).toContain("Syncing conversation history");
 
     rerender(<ConversationStateNotice state="queued" />);
-    expect(screen.getByRole("status").textContent).toContain("Changes queued for the host");
+    expect(screen.getByRole("status").textContent).toContain("Waiting for your computer");
 
     rerender(<ConversationStateNotice state="conflict" />);
     expect(screen.getByRole("status").textContent).toContain("Conversation changed on another device");

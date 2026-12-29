@@ -61,7 +61,7 @@ it("offers a card for each local engine and leaves engines out of the computer p
   for (const name of [/^Strata/, /^Ollama/, /^Hermes built-in/, /^Add your own/]) expect(within(engines).getByRole("button", { name })).toBeTruthy();
   cleanup();
   render(<ThisComputerSettings client={localClient()} />);
-  expect(await screen.findByText("Installations & background service")).toBeTruthy();
+  expect(await screen.findByText("Installed software")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Ollama/ })).toBeNull();
 });
 
@@ -101,7 +101,7 @@ it("disables model downloads when the build only uses existing runtimes", async 
   expect((await screen.findByRole("button", { name: "Download Inkling 2 Mini" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-it("offers live setup progress and recovery controls from Computer & runtimes", async () => {
+it("offers live setup progress and recovery controls from Computer", async () => {
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   const paused: NativeSetupStatus = {
     version: 1, stage: "checking", state: "error", model: null, automaticModel: true,
@@ -163,8 +163,7 @@ it("shows ready setup progress and Hermes doctor details for native doctor paylo
   const first = render(<ThisComputerSettings client={localClient()} />);
   const region = within(screen.getByRole("region", { name: "Setup status and diagnostics" }));
   expect(await region.findByText("Ready")).toBeTruthy();
-  expect(region.getByText("Verified assistant turn")).toBeTruthy();
-  expect(region.getByText("4 of 4")).toBeTruthy();
+  expect(region.queryByRole("progressbar")).toBeNull();
   expect(region.queryByText("Setup diagnostics are unavailable.")).toBeNull();
   expect(region.queryByText("0 of 4")).toBeNull();
   await user.click(region.getByRole("button", { name: "Details" }));
@@ -180,7 +179,7 @@ it("shows ready setup progress and Hermes doctor details for native doctor paylo
   const second = render(<ThisComputerSettings client={localClient()} />);
   const migrationRegion = within(screen.getByRole("region", { name: "Setup status and diagnostics" }));
   expect(await migrationRegion.findByText("Ready")).toBeTruthy();
-  expect(migrationRegion.getByText("4 of 4")).toBeTruthy();
+  expect(migrationRegion.queryByRole("progressbar")).toBeNull();
   await user.click(migrationRegion.getByRole("button", { name: "Details" }));
   expect(migrationRegion.getByText("Native configuration migration is incomplete.")).toBeTruthy();
   second.unmount();
@@ -192,8 +191,7 @@ it("shows ready setup progress and Hermes doctor details for native doctor paylo
   render(<ThisComputerSettings client={localClient()} />);
   const fallbackRegion = within(screen.getByRole("region", { name: "Setup status and diagnostics" }));
   expect(await fallbackRegion.findByText("Ready")).toBeTruthy();
-  expect(fallbackRegion.getByText("Verified assistant turn")).toBeTruthy();
-  expect(fallbackRegion.getByText("4 of 4")).toBeTruthy();
+  expect(fallbackRegion.queryByRole("progressbar")).toBeNull();
   expect(fallbackRegion.queryByText("Setup diagnostics are unavailable.")).toBeNull();
   expect(fallbackRegion.queryByText("0 of 4")).toBeNull();
 });
@@ -238,7 +236,7 @@ it("sets up Inkling from one Local runtimes action when neither its engine nor m
     await user.click(within(row()).getByRole("button", { name: "Download Inkling 2 Mini" }));
     expect(await within(row()).findByText("Installed")).toBeTruthy();
     expect(within(row()).getByRole("button", { name: "Remove Inkling 2 Mini" })).toBeTruthy();
-    expect(await screen.findByText(/Ollama 0\.40\.19.*1 models available/)).toBeTruthy();
+    expect(await screen.findByText(/Ollama 0\.40\.19.*1 model available/)).toBeTruthy();
     expect(native.invoke).toHaveBeenCalledWith("assistant_desktop_ollama_pull", { model });
     expect(native.invoke).toHaveBeenCalledWith("assistant_desktop_ollama_load_model", { model, verify: true });
 
@@ -299,7 +297,7 @@ it("scopes the device selector to the runtime page", async () => {
   await user.click(screen.getByRole("combobox", { name: "Device" }));
   await user.click(await screen.findByRole("option", { name: /Studio/ }));
   expect(changeDevice).toHaveBeenCalledWith("studio");
-  for (const section of [/^Appearance/, /^Profiles & models/, /^Voice/, /^Devices/, /^Accounts/, /^Updates/]) {
+  for (const section of [/^Appearance/, /^Models/, /^Voice/, /^Devices/, /^Account/, /^Updates/]) {
     await user.click(navigation.getByRole("button", { name: section }));
     expect(screen.queryByRole("combobox", { name: "Device" })).toBeNull();
   }
@@ -318,7 +316,7 @@ it("opens Permissions from an approval and shows the approval choices, project f
 it("exposes Developer API in the settings shell when provided", () => {
   render(<DesktopSettingsPage onClose={() => undefined} permissions={null} models={null} runtimes={null} voice={null}
     updates={null} account={null} devices={null} developerApi={<p>API surface</p>} initialSection="developerApi" />);
-  expect(screen.getByRole("button", { name: /^Developer API/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Developer/ })).toBeTruthy();
   expect(screen.getByText("API surface")).toBeTruthy();
 });
 

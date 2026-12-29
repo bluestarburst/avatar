@@ -337,7 +337,7 @@ export function createDeviceRuntimeHost(options: {
         phase: status.startsWith("Checking that") || status.startsWith("Verifying") ? "verifying"
           : status.startsWith("Downloading") ? "downloading" : "starting",
       })).then(() => {
-        progress({ kind: "model", model, phase: "ready", status: "Ready in Model configs." });
+        progress({ kind: "model", model, phase: "ready", status: "Ready to use." });
       }, () => {
         progress({ kind: "model", model, phase: "error", status: "Model setup failed. Check the runtime and retry." });
       }).finally(() => { modelJob = undefined; changed(); });
