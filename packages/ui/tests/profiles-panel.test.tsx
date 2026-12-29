@@ -112,16 +112,16 @@ describe("ProfilesPanel", () => {
     const props = setup();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Research, Studio Mac, Gemma" }));
-    const cap = await screen.findByRole("combobox", { name: /Max GPU memory/ });
-    expect(cap.textContent).toContain("Use computer limit");
-    expect(screen.getByText(/offload extra layers to system RAM/)).toBeTruthy();
+    const cap = await screen.findByRole("combobox", { name: /GPU memory limit/ });
+    expect(cap.textContent).toContain("Same as computer");
+    expect(screen.getByText(/Bigger models still run, but slower/)).toBeTruthy();
     await user.click(cap);
     await user.click(await screen.findByRole("option", { name: "12 GB" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(props.saveProfile).toHaveBeenCalledWith(research, { maxVramGb: 12 }, "sha256:1"));
 
-    await user.click(await screen.findByRole("combobox", { name: /Max GPU memory/ }));
-    await user.click(await screen.findByRole("option", { name: "Use computer limit" }));
+    await user.click(await screen.findByRole("combobox", { name: /GPU memory limit/ }));
+    await user.click(await screen.findByRole("option", { name: "Same as computer" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(props.saveProfile).toHaveBeenLastCalledWith(research, { maxVramGb: null }, "sha256:2"));
   });
@@ -202,7 +202,7 @@ describe("ProfilesPanel", () => {
     const props = setup();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "New profile" }));
-    await user.click(screen.getByRole("combobox", { name: /Starting template/ }));
+    await user.click(screen.getByRole("combobox", { name: /Start from/ }));
     await user.click(await screen.findByRole("option", { name: /Coding/ }));
     await user.type(screen.getByLabelText("Name"), "Pair programmer");
     await user.click(screen.getByRole("button", { name: "Create profile" }));

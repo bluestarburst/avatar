@@ -12,8 +12,6 @@ export function AssistantChatStage({
   approval,
   ready,
   onSuggestion,
-  onOpenTimeline,
-  timelineLabel,
   notice,
   empty,
   children,
@@ -24,8 +22,6 @@ export function AssistantChatStage({
   approval?: ReactNode;
   ready: boolean;
   onSuggestion?(text: string): void;
-  onOpenTimeline?(): void;
-  timelineLabel?: string;
   notice?: ReactNode;
   /** Controller empty state while waiting for a host (mobile). */
   empty?: ReactNode;
@@ -38,8 +34,6 @@ export function AssistantChatStage({
       approval={approval ?? null}
       ready={ready}
       onSuggestion={text => onSuggestion?.(text)}
-      onOpenTimeline={() => onOpenTimeline?.()}
-      timelineLabel={timelineLabel}
       notice={notice}
     />;
   }

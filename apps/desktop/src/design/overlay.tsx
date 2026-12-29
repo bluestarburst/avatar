@@ -9,12 +9,12 @@ import { cn } from "./utils.js";
 /*
  * Popover, menu and tooltip adapted from t3code's coss-ui primitives (MIT,
  * apps/web/src/components/ui/{popover,menu,tooltip}.tsx) on Base UI. One
- * opaque floating surface: popover color, 8px radius and the popover shadow.
+ * opaque floating surface: popover color, 18px radius and the popover shadow.
  */
 export { floatingSurface };
 
 const menuRow =
-  "flex min-h-7 cursor-pointer select-none items-center gap-2 rounded-md px-2 py-1 text-sm text-foreground outline-none data-[highlighted]:bg-hover data-[disabled]:pointer-events-none data-[disabled]:opacity-60 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground";
+  "flex min-h-9 cursor-pointer select-none items-center gap-2.5 rounded-lg px-3 py-1.5 text-sm text-foreground outline-none data-[highlighted]:bg-hover data-[disabled]:pointer-events-none data-[disabled]:opacity-60 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground";
 
 type Placement = {
   side?: PopoverPrimitive.Positioner.Props["side"];
@@ -34,7 +34,7 @@ export function PopoverPopup({ className, children, side = "bottom", align = "ce
     <PopoverPrimitive.Positioner className="z-50" side={side} align={align} sideOffset={sideOffset} alignOffset={alignOffset}>
       <PopoverPrimitive.Popup data-slot="popover-popup" className={cn(floatingSurface,
         "max-h-(--available-height) max-w-[min(24rem,var(--available-width))] overflow-y-auto",
-        padding === "default" ? "p-4" : padding === "compact" ? "p-1" : "p-0", className)} {...props}>
+        padding === "default" ? "p-4" : padding === "compact" ? "p-1.5" : "p-0", className)} {...props}>
         {children}
       </PopoverPrimitive.Popup>
     </PopoverPrimitive.Positioner>
@@ -59,7 +59,7 @@ export function MenuPopup({ className, children, side = "bottom", align = "start
   return <MenuPrimitive.Portal>
     <MenuPrimitive.Positioner className="z-50" side={side} align={align} sideOffset={sideOffset} alignOffset={alignOffset}>
       <MenuPrimitive.Popup data-slot="menu-popup" className={cn(floatingSurface, "min-w-40 max-w-[calc(100vw-2rem)]", className)} {...props}>
-        <div className="max-h-(--available-height) overflow-y-auto p-1">{children}</div>
+        <div className="max-h-(--available-height) overflow-y-auto p-1.5">{children}</div>
       </MenuPrimitive.Popup>
     </MenuPrimitive.Positioner>
   </MenuPrimitive.Portal>;
@@ -71,8 +71,8 @@ export function MenuItem({ className, variant = "default", ...props }: MenuPrimi
 }
 
 export function MenuCheckboxItem({ className, children, ...props }: MenuPrimitive.CheckboxItem.Props) {
-  return <MenuPrimitive.CheckboxItem data-slot="menu-checkbox-item" className={cn(menuRow, "ps-7 relative", className)} {...props}>
-    <MenuPrimitive.CheckboxItemIndicator className="absolute start-2 inline-flex"><Check className="size-3.5" /></MenuPrimitive.CheckboxItemIndicator>
+  return <MenuPrimitive.CheckboxItem data-slot="menu-checkbox-item" className={cn(menuRow, "ps-9 relative", className)} {...props}>
+    <MenuPrimitive.CheckboxItemIndicator className="absolute start-3 inline-flex"><Check className="size-3.5" /></MenuPrimitive.CheckboxItemIndicator>
     {children}
   </MenuPrimitive.CheckboxItem>;
 }
@@ -85,7 +85,7 @@ export function MenuRadioItem({ className, children, ...props }: MenuPrimitive.R
 }
 
 export function MenuGroupLabel({ className, ...props }: MenuPrimitive.GroupLabel.Props) {
-  return <MenuPrimitive.GroupLabel className={cn("px-2 py-1.5 text-xs font-medium text-muted-foreground", className)} {...props} />;
+  return <MenuPrimitive.GroupLabel className={cn("px-3 py-1.5 text-xs font-medium text-muted-foreground", className)} {...props} />;
 }
 
 export function MenuSeparator({ className, ...props }: ComponentProps<"div">) {
@@ -115,7 +115,7 @@ export function Tooltip({ label, children, side = "top", delay = 350 }: {
     <TooltipPrimitive.Trigger delay={delay} render={cloneElement(children as ReactElement<{ title?: string }>, { title: "" })} />
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Positioner className="z-[60]" side={side} sideOffset={6}>
-        <TooltipPrimitive.Popup data-slot="tooltip-popup" className={cn(floatingSurface, "max-w-72 px-2 py-1 text-xs leading-4 [overflow-wrap:anywhere]")}>
+        <TooltipPrimitive.Popup data-slot="tooltip-popup" className={cn(floatingSurface, "max-w-72 rounded-xl px-3 py-1.5 text-xs leading-4 [overflow-wrap:anywhere]")}>
           {label}
         </TooltipPrimitive.Popup>
       </TooltipPrimitive.Positioner>

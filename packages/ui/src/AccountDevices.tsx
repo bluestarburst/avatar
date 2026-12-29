@@ -86,12 +86,12 @@ export function AccountDeviceRoster({
   // A removed device cannot bring itself back.
   const restorable = onRestore ? removedDevices.filter((device) => device.deviceId !== localDeviceId) : [];
 
-  return <SettingsSection title="Account devices" description="Paired devices on this account. Removing one revokes its access immediately.">
+  return <SettingsSection title="Account devices">
     {notice ? <p role="alert" className="text-sm text-destructive-foreground [overflow-wrap:anywhere]">{notice}</p> : null}
-    {devices.length === 0 ? <p className="text-sm text-muted-foreground">No paired devices yet.</p> : <div data-flush className="divide-y divide-border">
+    {devices.length === 0 ? <p className="text-sm text-muted-foreground">No paired devices yet.</p> : <div data-flush className="grid">
       {devices.map((device) => {
         const local = device.deviceId === localDeviceId;
-        return <div key={device.deviceId} className="grid gap-2 px-4 py-3">
+        return <div key={device.deviceId} className="grid gap-2 px-5 py-3">
           <div className="flex min-h-8 items-center gap-3">
             <span className="grid min-w-0 flex-1 gap-0.5">
               <strong className="block truncate text-sm font-medium leading-5">{device.name}</strong>
@@ -102,7 +102,7 @@ export function AccountDeviceRoster({
               : null}
           </div>
           {!local && confirming === device.deviceId ? <div role="group" aria-label={`Remove ${device.name}`} className="grid gap-2 rounded-lg bg-muted/50 p-3">
-            <p className="text-xs text-muted-foreground">Remove {device.name}? It loses access immediately and the device slot is free for a new one.</p>
+            <p className="text-xs text-muted-foreground">Remove {device.name}? It loses access right away.</p>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(undefined)}>Cancel</Button>
               <Button type="button" variant="destructive" size="sm" disabled={removing === device.deviceId}
@@ -114,7 +114,7 @@ export function AccountDeviceRoster({
     </div>}
     {restorable.length ? <details className="text-sm">
       <summary className="cursor-pointer text-muted-foreground">Removed devices ({restorable.length})</summary>
-      <div className="divide-y divide-border">
+      <div className="grid">
         {restorable.map((device) => <div key={device.deviceId} className="flex min-h-8 items-center gap-3 py-3">
           <span className="grid min-w-0 flex-1 gap-0.5">
             <strong className="block truncate text-sm font-medium leading-5">{device.name}</strong>

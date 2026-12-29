@@ -48,11 +48,11 @@ describe("local voice settings", () => {
     const view = render(<LocalVoiceSettings installationAllowed />);
     await screen.findByText("Choose a reference.");
     expect(native.invoke.mock.calls.map(([command]) => command)).toEqual(["assistant_desktop_tts_setup_status"]);
-    expect((screen.getByRole("button", { name: "Install local voice" }) as HTMLButtonElement).disabled).toBe(false);
-    await user.click(screen.getByRole("button", { name: "Choose reference audio" }));
+    expect((screen.getByRole("button", { name: "Install voice" }) as HTMLButtonElement).disabled).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Choose a clip" }));
     await screen.findByText("my voice.mp3");
-    await user.type(screen.getByRole("textbox", { name: "Reference transcript" }), "Hello, this is my voice.");
-    await user.dblClick(screen.getByRole("button", { name: "Install local voice" }));
+    await user.type(screen.getByRole("textbox", { name: "What the clip says" }), "Hello, this is my voice.");
+    await user.dblClick(screen.getByRole("button", { name: "Install voice" }));
     expect(native.invoke.mock.calls.filter(([command]) => command === "assistant_desktop_tts_install")).toEqual([
       ["assistant_desktop_tts_install", { selectionId: "native-choice", transcript: "Hello, this is my voice.", model: "pocket" }],
     ]);
@@ -73,16 +73,16 @@ describe("local voice settings", () => {
     });
     const user = userEvent.setup();
     const view = render(<LocalVoiceSettings installationAllowed />);
-    await user.click(screen.getByRole("button", { name: "Choose reference audio" }));
-    await user.type(screen.getByRole("textbox", { name: "Reference transcript" }), "Keep this draft.");
-    await user.click(screen.getByRole("button", { name: "Install local voice" }));
+    await user.click(screen.getByRole("button", { name: "Choose a clip" }));
+    await user.type(screen.getByRole("textbox", { name: "What the clip says" }), "Keep this draft.");
+    await user.click(screen.getByRole("button", { name: "Install voice" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Offline");
     expect(screen.getAllByText("Offline. Retry voice setup.")).toHaveLength(1);
     expect(screen.queryByRole("status")).toBeNull();
-    expect((screen.getByRole("textbox", { name: "Reference transcript" }) as HTMLTextAreaElement).value).toBe("Keep this draft.");
+    expect((screen.getByRole("textbox", { name: "What the clip says" }) as HTMLTextAreaElement).value).toBe("Keep this draft.");
     view.rerender(<LocalVoiceSettings installationAllowed={false} />);
-    expect((screen.getByRole("button", { name: "Choose reference audio" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "Install local voice" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Choose a clip" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Install voice" }) as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => expect(native.invoke.mock.calls.filter(([command]) => command === "assistant_desktop_tts_install")).toHaveLength(1));
   });
 
@@ -97,8 +97,8 @@ describe("local voice settings", () => {
     const user = userEvent.setup();
     render(<LocalVoiceSettings installationAllowed />);
     await screen.findByText("Custom voice ready.");
-    const reset = screen.getByRole("button", { name: "Use the built-in voice" });
-    expect((screen.getByRole("textbox", { name: "Reference transcript" }) as HTMLTextAreaElement).value).toBe("Keep my custom voice.");
+    const reset = screen.getByRole("button", { name: "Use built-in voice" });
+    expect((screen.getByRole("textbox", { name: "What the clip says" }) as HTMLTextAreaElement).value).toBe("Keep my custom voice.");
     expect(native.invoke.mock.calls.map(([command]) => command)).toEqual(["assistant_desktop_tts_setup_status"]);
     await user.click(reset);
     await screen.findByText("Built-in voice");
@@ -106,7 +106,7 @@ describe("local voice settings", () => {
     expect(native.invoke.mock.calls.filter(([command]) => command === "assistant_desktop_tts_install")).toEqual([
       ["assistant_desktop_tts_install", { selectionId: "builtin-voice-v1", transcript: expectedTranscript, model: "pocket" }],
     ]);
-    expect(screen.queryByRole("textbox", { name: "Reference transcript" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "What the clip says" })).toBeNull();
   });
 
   it("selects Pocket without downloading, isolates its progress, and installs the selected engine", async () => {
@@ -128,7 +128,7 @@ describe("local voice settings", () => {
     expect(native.invoke.mock.calls.filter(([command]) => command === "assistant_desktop_tts_install")).toHaveLength(0);
     await act(async () => { native.progress?.({ payload: { model: "omnivoice", installed: false, state: "running", stage: "model", message: "Wrong engine progress" } }); });
     expect(screen.queryByText("Wrong engine progress")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Install local voice" }));
+    await user.click(screen.getByRole("button", { name: "Install voice" }));
     await screen.findByText("Pocket ready.");
     expect(native.invoke.mock.calls.filter(([command]) => command === "assistant_desktop_tts_install")).toEqual([
       ["assistant_desktop_tts_install", { model: "pocket", selectionId: "builtin-voice-v1", transcript: "" }],

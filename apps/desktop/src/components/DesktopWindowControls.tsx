@@ -48,6 +48,6 @@ export function DesktopWindowControls({ onFullscreenChange }: { onFullscreenChan
   return <div className="flex shrink-0 items-center gap-1" aria-label="Window controls">
     <Button variant="ghost-muted" size="icon" aria-label="Minimize window" onClick={() => run(nativeWindow()?.minimize())}><Minus aria-hidden="true" /></Button>
     <Button variant="ghost-muted" size="icon" aria-label={maximized ? "Restore window" : "Maximize window"} onClick={() => run(nativeWindow()?.toggleMaximize())}>{maximized ? <Maximize2 aria-hidden="true" /> : <Square aria-hidden="true" />}</Button>
-    <Button variant="ghost-muted" size="icon" aria-label="Close window" className="hover:bg-destructive hover:text-white" onClick={() => run(nativeWindow()?.close())}><X aria-hidden="true" /></Button>
+    <Button variant="ghost-muted" size="icon" aria-label="Close window" className="hover:bg-destructive hover:text-on-destructive" onClick={() => run(nativeWindow()?.close())}><X aria-hidden="true" /></Button>
   </div>;
 }

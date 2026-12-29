@@ -18,9 +18,10 @@ describe("Overlay settings", () => {
     expect(await screen.findByText("Overlay state is unavailable.")).toBeTruthy();
   });
 
-  it("shows the model and position controls", async () => {
+  it("shows the character and position controls", async () => {
     invoke.mockResolvedValue({ enabled: true, overlaySupported: true, vrmEnabled: false, customModelInstalled: false, modelId: null, ttsAutoResponse: false });
     render(<OverlaySettings />);
-    expect(await screen.findByText("Use custom VRM")).toBeTruthy();
+    expect(await screen.findByRole("combobox", { name: "Position" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Left" })).toBeTruthy();
   });
 });

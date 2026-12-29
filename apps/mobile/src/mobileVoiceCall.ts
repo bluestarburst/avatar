@@ -69,7 +69,7 @@ export function createMobileVoiceCall(options: {
       call = current;
       current.audio.onLevel = reportLevel;
       options.stopSpeech();
-      update({ active: true, pending: true, status: "Preparing voice on your host…", muted: false, speaker: true, audioEnabled: true });
+      update({ active: true, pending: true, status: "Preparing voice on your computer…", muted: false, speaker: true, audioEnabled: true });
       current.work = (async () => {
         try {
           const result = await options.control({ action: "start", callId: current.callId, conversationId, model, ...(current.audio.nativeAudio ? { nativeAudio: true as const } : {}) });

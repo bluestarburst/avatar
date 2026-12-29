@@ -48,7 +48,7 @@ afterEach(() => { cleanup(); stop?.(); vi.resetAllMocks(); });
 it("shows the native background setting without starting a service on mount", async () => {
   native.status.mockResolvedValue({ supported: true, enabled: false, running: false, ready: false });
   renderSettings();
-  const toggle = await screen.findByRole("switch", { name: "Background service" });
+  const toggle = await screen.findByRole("switch", { name: "Keep running in the background" });
   expect((toggle as HTMLInputElement).checked).toBe(false);
   expect(screen.getByText("Background service is stopped.")).toBeTruthy();
   expect(native.control).not.toHaveBeenCalled();
@@ -58,7 +58,7 @@ it.each(["error", "native string"])("keeps controls pending and reconciles a fai
   let reject!: (error: Error | string) => void;
   native.control.mockReturnValue(new Promise((_, fail) => { reject = fail; }));
   renderSettings();
-  const toggle = await screen.findByRole("switch", { name: "Background service" });
+  const toggle = await screen.findByRole("switch", { name: "Keep running in the background" });
   const user = userEvent.setup();
   await user.click(toggle);
   expect((toggle as HTMLInputElement).disabled).toBe(true);
@@ -82,7 +82,7 @@ it("shows that a managed update was deferred and leaves an existing runtime alon
     message: "Your current runtime stays active.",
   });
   renderSettings();
-  await userEvent.setup().click(await screen.findByRole("button", { name: "Update managed runtimes" }));
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Update all" }));
   expect(await screen.findByText("Your current runtime stays active. (installed 0.21.6, stable 0.23.5)")).toBeTruthy();
   expect(native.updateOllama).not.toHaveBeenCalled();
 });

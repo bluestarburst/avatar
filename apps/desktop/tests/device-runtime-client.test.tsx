@@ -105,12 +105,12 @@ async function assertRuntimeControls() {
   expect(await screen.findByText("NVIDIA")).toBeTruthy();
   await openOllama();
   expect(screen.getByRole("region", { name: "Setup status and diagnostics" })).toBeTruthy();
-  for (const title of ["Installations & background service", "Hardware"]) expect(screen.getByText(title)).toBeTruthy();
+  for (const title of ["Installed software", "Hardware"]) expect(screen.getByText(title)).toBeTruthy();
   expect(screen.queryByText("Speech runtime")).toBeNull();
   for (const [role, name] of [
-    ["switch", "Keep the model ready"], ["button", "Download Inkling 2 Mini"], ["button", "Set up assistant"],
-    ["combobox", "Ollama installation"], ["switch", "Background service"],
-    ["button", "Check for installations"], ["button", "Update managed runtimes"],
+    ["switch", "Keep the model ready"], ["button", "Download Inkling 2 Mini"], ["button", "Set up Avatar"],
+    ["combobox", "Ollama"], ["switch", "Keep running in the background"],
+    ["button", "Check again"], ["button", "Update all"],
   ] as const) {
     expect(screen.getByRole(role, { name }).hasAttribute("disabled")).toBe(false);
   }
@@ -136,15 +136,15 @@ it("routes edits to the selected host and applies broadcast settings and downloa
   await screen.findByText("NVIDIA");
   await openOllama();
   await user.click(screen.getByRole("switch", { name: "Keep the model ready" }));
-  await user.click(screen.getByRole("combobox", { name: "Ollama installation" }));
-  await user.click(await screen.findByRole("option", { name: /Existing installation/ }));
+  await user.click(screen.getByRole("combobox", { name: "Ollama" }));
+  await user.click(await screen.findByRole("option", { name: /My own copy/ }));
   const updated = {
     ...snapshot, updatedAt: new Date().toISOString(), keepModelReady: true,
     installations: snapshot.installations.map(item => ({ ...item, selected: existing })),
   };
   await publish({ event: "device.runtimes.changed", payload: updated });
   expect((screen.getByRole("switch", { name: "Keep the model ready" }) as HTMLInputElement).checked).toBe(true);
-  expect(screen.getByRole("combobox", { name: "Ollama installation" }).textContent).toContain("Existing installation");
+  expect(screen.getByRole("combobox", { name: "Ollama" }).textContent).toContain("My own copy");
 
   await user.click(advanced().getByRole("button", { name: "Download Inkling 2 Mini" }));
   expect(commands.filter(command => command.action === "device.runtimes.mutate" || command.action === "device.runtimes.setupModel"))
@@ -183,12 +183,12 @@ it("sets a remote computer's GPU memory cap and explains it for an Ollama starte
   await screen.findByText("NVIDIA");
   const gpu = { ...snapshot.hardware, vramBytes: 24 * 1024 ** 3, memoryKind: "dedicated" as const };
   await publish({ event: "device.runtimes.changed", payload: { ...snapshot, updatedAt: new Date().toISOString(), hardware: gpu } });
-  expect(screen.getByRole("combobox", { name: "Max total GPU memory" }).textContent).toContain("75% (Default)");
-  expect(screen.getByText("Up to 18.0 GB of 24.0 GB VRAM · 6.0 GB reserved for other apps")).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "GPU memory limit" }).textContent).toContain("75% (Default)");
+  expect(screen.getByText("Models can use 18.0 GB of 24.0 GB")).toBeTruthy();
   // Avatar manages this Ollama, so no manual environment variable is needed.
   expect(screen.queryByText(/OLLAMA_GPU_OVERHEAD/)).toBeNull();
 
-  await user.click(screen.getByRole("combobox", { name: "Max total GPU memory" }));
+  await user.click(screen.getByRole("combobox", { name: "GPU memory limit" }));
   await user.click(await screen.findByRole("option", { name: "60%" }));
   await waitFor(() => expect(commands.filter(command => command.action === "device.runtimes.mutate"))
     .toEqual([expect.objectContaining({ action: "device.runtimes.mutate", maxVramPercent: 60 })]));
@@ -197,7 +197,7 @@ it("sets a remote computer's GPU memory cap and explains it for an Ollama starte
     ...snapshot, updatedAt: new Date(Date.now() + 1_000).toISOString(), hardware: gpu, maxVramPercent: 60,
     installations: snapshot.installations.map(item => ({ ...item, selected: existing })),
   } });
-  expect(screen.getByText("Up to 14.4 GB of 24.0 GB VRAM · 9.6 GB reserved for other apps")).toBeTruthy();
+  expect(screen.getByText("Models can use 14.4 GB of 24.0 GB")).toBeTruthy();
   expect(screen.getByText(/set OLLAMA_GPU_OVERHEAD=10307921511 and restart it/)).toBeTruthy();
 });
 
@@ -209,7 +209,7 @@ it("renders signed replica state offline and disables runtime changes", async ()
   });
   render(<RuntimePages client={client} />);
   expect(await screen.findByText("NVIDIA")).toBeTruthy();
-  expect(screen.getAllByText("Offline. Showing the last synced state. Changes wait until this device is online.")).toHaveLength(2);
+  expect(screen.getByText("This computer is offline. You can change its settings when it reconnects.")).toBeTruthy();
   await openOllama();
   const toggle = screen.getByRole("switch", { name: "Keep the model ready" });
   expect((toggle as HTMLInputElement).disabled).toBe(true);

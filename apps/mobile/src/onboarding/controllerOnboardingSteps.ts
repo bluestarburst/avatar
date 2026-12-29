@@ -78,10 +78,10 @@ export function canAdvanceFromHost(input: { hostReady: boolean }): boolean {
 export const CONTROLLER_ONBOARDING_COPY: Record<ControllerOnboardingStepId, { title: string; description: string }> = {
   host: {
     title: "Connect to your computer",
-    description: "Sign in on a desktop that runs Avatar. This phone stays a controller — replies come from that host.",
+    description: "Open Avatar on your computer and sign in to the same account.",
   },
   voice: {
-    title: "Spoken replies",
-    description: "Choose whether Avatar reads replies aloud on this device. You can change this later in settings.",
+    title: "Hear Avatar’s replies?",
+    description: "You can change this later.",
   },
 };

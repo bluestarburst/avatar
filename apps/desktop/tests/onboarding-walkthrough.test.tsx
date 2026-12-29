@@ -77,8 +77,8 @@ describe("OnboardingWalkthrough", () => {
       onApplyDefaults={async () => undefined}
       onCompleteStep={() => undefined} onSkipStep={onSkip} onFinished={() => undefined}
     />);
-    expect(screen.getByRole("note").textContent).toBe("Account sign-in is unavailable in this build. You can continue using Avatar on this computer.");
-    fireEvent.click(screen.getByRole("button", { name: "Continue without signing in" }));
+    expect(screen.getByRole("note").textContent).toBe("Sign-in isn’t available in this version. Avatar still works on this computer.");
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(onSkip).toHaveBeenCalledWith("account");
   });
 });

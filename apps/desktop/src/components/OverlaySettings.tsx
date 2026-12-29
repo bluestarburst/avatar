@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from "lucide-react";
 import {
   Button,
   SelectControl,
   SettingsFooter,
-  SettingsGroup,
   SettingsRow,
   SettingsSection,
   StatusText,
@@ -22,19 +22,19 @@ const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : typeof error === "string" ? error : "Overlay settings could not change.";
 
 const placementOptions = [
-  { id: "avatar-place-auto", label: "Snap to windows" },
-  { id: "avatar-place-dock", label: "Sit above Dock or taskbar" },
-  { id: "avatar-place-bottom", label: "Sit at display bottom" },
-  { id: "avatar-place-free", label: "Free placement" },
+  { id: "avatar-place-auto", label: "On top of windows" },
+  { id: "avatar-place-dock", label: "Above the taskbar or Dock" },
+  { id: "avatar-place-bottom", label: "Bottom of the screen" },
+  { id: "avatar-place-free", label: "Anywhere" },
 ] as const;
 
 type PlacementId = (typeof placementOptions)[number]["id"];
 
 const nudgeActions = [
-  ["avatar-left", "Left"],
-  ["avatar-right", "Right"],
-  ["avatar-up", "Up"],
-  ["avatar-down", "Down"],
+  ["avatar-left", "Left", ArrowLeft],
+  ["avatar-right", "Right", ArrowRight],
+  ["avatar-up", "Up", ArrowUp],
+  ["avatar-down", "Down", ArrowDown],
 ] as const;
 
 /**
@@ -63,8 +63,8 @@ export function OverlaySettings() {
 
   // Say what is happening instead of leaving the page blank while the status loads or fails.
   if (!status) {
-    return <SettingsSection title="Look and position" description="The character's 3D model, place and speech on this computer.">
-      <StatusText role="status" tone={message ? "error" : "muted"}>{message || "Loading overlay settings…"}</StatusText>
+    return <SettingsSection title="Look and position">
+      <StatusText role="status" tone={message ? "error" : "muted"}>{message || "Loading…"}</StatusText>
     </SettingsSection>;
   }
 
@@ -81,32 +81,25 @@ export function OverlaySettings() {
     }
   }
 
-  const vrmDescription = status.customModelInstalled
-    ? "Your VRM is stored inside Avatar. Missing or invalid files fall back to the bundled default model."
-    : "Upload a self-contained VRM up to 32 MiB. It is copied into app storage on this computer.";
-
-  return <SettingsSection title="Look and position" description="The character's 3D model, place and speech on this computer." aria-busy={busy}>
-    <SettingsGroup>
-      <ToggleField
-        label="Use custom VRM"
+  return <SettingsSection title="Look and position" aria-busy={busy}>
+      <SettingsRow
+        title="Character"
+        description="A VRM file, up to 32 MB"
+        control={<Button type="button" size="sm" variant="outline" disabled={busy}
+          onClick={() => void run(() => chooseOverlayVrm(), setStatus)}>{status.customModelInstalled ? "Replace…" : "Choose file…"}</Button>}
+      />
+      {status.customModelInstalled || status.vrmEnabled ? <ToggleField
+        label="Use my character"
         selected={status.vrmEnabled}
-        disabled={busy || !status.enabled}
-        description={vrmDescription}
+        disabled={busy}
         onChange={vrmEnabled => void run(() => updateOverlaySettings({ vrmEnabled }), setStatus)}
-      />
+      /> : null}
       <SettingsRow
-        title="VRM model"
-        description={status.modelId ? `Stored model id: ${status.modelId}` : "No custom model uploaded yet."}
-        control={<Button type="button" size="sm" variant="outline" disabled={busy || !status.enabled}
-          onClick={() => void run(() => chooseOverlayVrm(), setStatus)}>Upload VRM…</Button>}
-      />
-      <SettingsRow
-        title="Placement"
-        description="Matches the tray Position menu while the overlay is active."
+        title="Position"
         control={<SelectControl
-          label="Overlay placement"
+          label="Position"
           value={placement}
-          disabled={busy || !status.enabled || !status.overlaySupported}
+          disabled={busy || !status.overlaySupported}
           options={placementOptions.map(option => ({ id: option.id, label: option.label }))}
           onChange={value => {
             if (!placementOptions.some(option => option.id === value)) return;
@@ -117,23 +110,20 @@ export function OverlaySettings() {
         />}
       />
       <SettingsRow
-        title="Fine position"
-        description="Nudge the avatar in 20 px steps."
+        title="Nudge"
         control={<div className="flex flex-wrap gap-2">
-          {nudgeActions.map(([id, label]) => (
-            <Button key={id} type="button" size="sm" variant="outline" disabled={busy || !status.enabled}
-              onClick={() => void run(() => overlaySettingsAction(id))}>{label}</Button>
+          {nudgeActions.map(([id, label, Icon]) => (
+            <Button key={id} type="button" size="icon-sm" variant="outline" aria-label={label} title={label} disabled={busy}
+              onClick={() => void run(() => overlaySettingsAction(id))}><Icon aria-hidden="true" /></Button>
           ))}
         </div>}
       />
       <ToggleField
-        label="TTS auto-response"
+        label="Read replies aloud"
         selected={status.ttsAutoResponse}
-        disabled={busy || !status.enabled}
-        description="Speak assistant replies automatically when local voice is available."
+        disabled={busy}
         onChange={ttsAutoResponse => void run(() => updateOverlaySettings({ ttsAutoResponse }), setStatus)}
       />
-    </SettingsGroup>
     {message ? <SettingsFooter status={<StatusText role="status">{message}</StatusText>} /> : null}
   </SettingsSection>;
 }

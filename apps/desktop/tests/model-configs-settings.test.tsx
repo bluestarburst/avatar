@@ -49,7 +49,7 @@ it("seeds the default config from hardware and adds a model from the picker inst
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Add model" }));
   await user.click(await screen.findByRole("option", { name: /Claude Sonnet 4.5/ }));
-  await user.click(screen.getByRole("button", { name: "Save config" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(configs[0]?.entries).toEqual([
     { kind: "local", deviceId: "mac", engine: "ollama", model: "qwen3.5:4b" },
     { kind: "cloud", provider: "anthropic", model: "claude-sonnet-4-5" },
@@ -106,7 +106,7 @@ it("shows cloud models while a newly connected host loads and saves an installed
   expect(within(host).queryByRole("option", { name: /Gemma/ })).toBeNull();
   expect(screen.queryByRole("option", { name: /Inkling/ })).toBeNull();
   await user.click(within(host).getByRole("option", { name: /Qwen 3.5 4B/ }));
-  await user.click(screen.getByRole("button", { name: "Save config" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(config.entries[1]).toEqual({
     kind: "local", deviceId: "remote", engine: "ollama", model: "qwen3.5:4b",
   }));
@@ -223,7 +223,7 @@ it("creates and selects an empty config while a remote device read is still pend
   expect(reads).toBe(readsBeforeCreate);
   expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Performance");
   expect(screen.queryByRole("alert")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Delete config" }));
+  await user.click(screen.getByRole("button", { name: "Delete" }));
   await waitFor(() => expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Default"));
   release();
 });

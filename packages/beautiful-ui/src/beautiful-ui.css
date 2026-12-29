@@ -326,7 +326,6 @@ a {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  border-radius: 4px;
 }
 
 input:focus-visible,
@@ -1599,10 +1598,10 @@ th.is-colsel .records-header-icon {
   --shadow-floating: var(--shadow-overlay);
   --shadow-surface: var(--shadow-card);
   --shadow-popover: var(--shadow-overlay);
-  --radius: 10px;
-  --radius-control: 8px;
-  --radius-message: 10px;
-  --radius-composer: 14px;
+  --radius: 14px;
+  --radius-control: 12px;
+  --radius-message: 20px;
+  --radius-composer: 26px;
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 }
 
@@ -1639,8 +1638,7 @@ th.is-colsel .records-header-icon {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 24px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 24px;
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-overlay);
@@ -1670,10 +1668,10 @@ th.is-colsel .records-header-icon {
 }
 
 /* -- chat composer ----------------------------------------
- * One pill: attach, prompt, voice and send. `data-expanded` is set from the
+ * One pill: prompt, voice and send. `data-expanded` is set from the
  * measured wrap and turns it into a card with the controls underneath. */
 .assistant-composer {
-  --composer-control: 32px;
+  --composer-control: 36px;
   --composer-line: 22px;
   width: 100%;
   min-width: 0;
@@ -1685,9 +1683,9 @@ th.is-colsel .records-header-icon {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 8px 4px 12px;
-  border: 1px solid currentColor;
-  border-radius: 12px;
+  padding: 6px 8px 6px 16px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--red) 12%, transparent);
   color: var(--red);
   font-size: 13px;
   overflow-wrap: anywhere;
@@ -1712,7 +1710,7 @@ th.is-colsel .records-header-icon {
   column-gap: 6px;
   overflow: hidden;
   padding: 7px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: calc(var(--composer-control) / 2 + 8px);
   background: var(--surface);
   box-shadow: var(--shadow-card);
@@ -1735,12 +1733,12 @@ th.is-colsel .records-header-icon {
   resize: none;
   overflow-y: hidden;
   overflow-wrap: anywhere;
-  padding: calc((var(--composer-control) - var(--composer-line)) / 2) 4px calc((var(--composer-control) - var(--composer-line)) / 2) 10px;
+  padding: calc((var(--composer-control) - var(--composer-line)) / 2) 4px calc((var(--composer-control) - var(--composer-line)) / 2) 12px;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--ink);
-  font-size: 14px;
+  font-size: 15px;
   line-height: var(--composer-line);
 }
 .composer-input:focus-visible { outline: none; box-shadow: none; }
@@ -1779,7 +1777,6 @@ th.is-colsel .records-header-icon {
   max-width: 720px;
   margin: 12px auto 4px;
   padding: 12px 16px;
-  border-top: 1px solid var(--line);
   color: var(--ink-3);
   font-size: 13px;
   line-height: 1.45;
@@ -1793,8 +1790,8 @@ th.is-colsel .records-header-icon {
   align-self: flex-start;
   gap: 2px;
   margin-top: 4px;
-  padding: 2px;
-  border-radius: var(--radius-control);
+  padding: 3px;
+  border-radius: 9999px;
   background: var(--field);
 }
 .divergence-option {
@@ -1804,7 +1801,7 @@ th.is-colsel .records-header-icon {
   min-height: 28px;
   padding: 0 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 9999px;
   background: transparent;
   color: var(--ink-3);
   font: inherit;

@@ -22,9 +22,10 @@ it("is off by default, offers no agent toggle without a qualified Hermes API, an
   tauri();
   native.invoke.mockResolvedValue(status());
   render(<DeveloperApiSettings />);
-  expect(await screen.findByText("Stopped")).toBeTruthy();
-  expect(screen.getByText(/agent sharing is not offered/)).toBeTruthy();
-  expect(screen.queryByText("Connect a tool")).toBeNull();
+  expect((await screen.findByRole("switch", { name: "Let other apps use my models" })).getAttribute("aria-checked")).toBe("false");
+  expect(screen.queryByText("Available agents")).toBeNull();
+  expect(screen.queryByText("Shared models")).toBeNull();
+  expect(screen.queryByText("Connect an app")).toBeNull();
   expect(native.invoke.mock.calls.map(call => call[0])).toEqual([...Array(3).fill("assistant_desktop_t3_hermes"), "assistant_desktop_developer_api_status"]);
 });
 
@@ -33,19 +34,19 @@ it.each(["Hermes", "OpenCode", "Pi"])("connects %s independently of HTTP model s
   native.invoke.mockImplementation(async (command, args) =>
     command === "assistant_desktop_t3_hermes" ? args?.enabled ?? false : status());
   render(<DeveloperApiSettings />);
-  await userEvent.click(await screen.findByText(`Connect ${name} to T3 Code`));
+  await userEvent.click(await screen.findByRole("switch", { name }));
   await waitFor(() => expect(native.invoke).toHaveBeenCalledWith("assistant_desktop_t3_hermes", { agent: name.toLowerCase(), enabled: true }));
-  expect(screen.getByText("Stopped")).toBeTruthy();
+  expect(screen.getByRole("switch", { name: "Let other apps use my models" }).getAttribute("aria-checked")).toBe("false");
 });
 
 it("shares only explicitly chosen models by saving the whole settings document", async () => {
   tauri();
   native.invoke.mockImplementation(async (command: string, args?: { settings?: ApiSettings }) =>
-    command === "assistant_desktop_developer_api_configure" ? status(args!.settings) : status());
+    command === "assistant_desktop_developer_api_configure" ? status(args!.settings) : status({ enabled: true }));
   render(<DeveloperApiSettings />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("checkbox", { name: "qwen3.5:0.8b" }));
-  await waitFor(() => expect(native.invoke).toHaveBeenCalledWith("assistant_desktop_developer_api_configure", { settings: { ...base, models: ["qwen3.5:0.8b"] } }));
+  await waitFor(() => expect(native.invoke).toHaveBeenCalledWith("assistant_desktop_developer_api_configure", { settings: { ...base, enabled: true, models: ["qwen3.5:0.8b"] } }));
 });
 
 it("shows a new key once, then lists it without its secret and can revoke it", async () => {
@@ -70,7 +71,7 @@ it("shows a new key once, then lists it without its secret and can revoke it", a
   await user.click(screen.getByRole("button", { name: "I saved it" }));
   expect(screen.queryByTestId("developer-api-secret")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Revoke Cursor" }));
-  await waitFor(() => expect(screen.getByText("No active keys.")).toBeTruthy());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Revoke Cursor" })).toBeNull());
 });
 
 it("reports a busy port and an unavailable runtime instead of pretending to listen", async () => {
@@ -78,7 +79,7 @@ it("reports a busy port and an unavailable runtime instead of pretending to list
   native.invoke.mockResolvedValue(status({ enabled: true }, {}, { listenError: "Developer API port is unavailable; choose another port." }));
   render(<DeveloperApiSettings />);
   expect((await screen.findByRole("alert")).textContent).toContain("port is unavailable");
-  expect(screen.getByText("Not listening")).toBeTruthy();
+  expect(screen.getByText("Not running")).toBeTruthy();
   cleanup();
   native.invoke.mockResolvedValue({ ...status(), available: false, unavailableReason: "Only a loopback Ollama endpoint can be shared.", snapshot: null });
   render(<DeveloperApiSettings />);
@@ -106,4 +107,13 @@ it("selects an enrolled OpenCode host and can clear it while offline", async () 
   view.rerender(<DeveloperApiSettings hosts={[]} />);
   await userEvent.click(await screen.findByText("Selected host is offline"));
   await waitFor(() => expect(native.invoke).toHaveBeenCalledWith("assistant_desktop_inference_client", { deviceId: "" }));
+});
+
+it("keeps an issued key revocable while the external API is off", async () => {
+  tauri();
+  const key = { id: "k1", name: "Cursor", models: ["qwen3.5:0.8b"], agents: [], requestsPerMinute: 60, maxConcurrent: 1, expiresAt: 4_000_000_000, revoked: false, createdAt: 1, allowApprovals: false };
+  native.invoke.mockImplementation(async (command: string) => status({}, { keys: [{ ...key, revoked: command === "assistant_desktop_developer_api_revoke_key" }] }));
+  render(<DeveloperApiSettings />);
+  await userEvent.click(await screen.findByRole("button", { name: "Revoke Cursor" }));
+  await waitFor(() => expect(native.invoke.mock.calls.map(call => call[0])).toContain("assistant_desktop_developer_api_revoke_key"));
 });

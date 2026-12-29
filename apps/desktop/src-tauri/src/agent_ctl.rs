@@ -635,7 +635,7 @@ async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                         if let Some(target) = device_id {
                             let local_id = crate::device_identity::load_or_create(&app)?;
                             if target != &local_id {
-                                return Err("This command downloads to Ollama on this computer only. Use Local runtimes in Settings for the target device, or run the command there.".into());
+                                return Err("This command downloads to Ollama on this computer only. Use Settings → Computer for the target device, or run the command there.".into());
                             }
                         }
                     }

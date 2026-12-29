@@ -23,7 +23,7 @@ export function Disclosure({ title, children, defaultOpen, open, onOpenChange, k
   return <Collapsible.Root data-slot="disclosure" defaultOpen={defaultOpen} open={open}
     onOpenChange={next => onOpenChange?.(next)} className={cn("grid min-w-0 gap-2", className)}>
     <Collapsible.Trigger data-slot="disclosure-trigger" className={cn(buttonVariants({ variant: "ghost-muted", size: "sm" }),
-      "group -mx-2 justify-start self-start data-[panel-open]:text-foreground")}>
+      "group -ms-3 justify-self-start data-[panel-open]:text-foreground")}>
       <ChevronRight aria-hidden="true" className="transition-transform duration-150 group-data-[panel-open]:rotate-90 motion-reduce:transition-none" />
       {title}
     </Collapsible.Trigger>

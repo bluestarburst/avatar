@@ -30,11 +30,11 @@ it("reconnect reads status without restarting; updates require confirmation and 
   await user.click(screen.getByRole("button", { name: "Update and restart" }));
   await screen.findByText(/Downloading and verifying/);
   expect(request.mock.calls.map(([input]) => input.action)).toEqual(["status", "check", "prepare_update"]);
-  expect(screen.getByRole("button", { name: "Restart host" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "Restart Avatar" }).hasAttribute("disabled")).toBe(true);
   resolvePreparation({ ...ready, operationId: preparing!.operationId });
   await screen.findByText("Restart requested");
-  expect(screen.getByRole("button", { name: "Restart host" }).hasAttribute("disabled")).toBe(true);
-  expect(screen.getByRole("button", { name: "Refresh status" }).hasAttribute("disabled")).toBe(false);
+  expect(screen.getByRole("button", { name: "Restart Avatar" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "Refresh" }).hasAttribute("disabled")).toBe(false);
   expect(request.mock.calls.map(([input]) => input.action)).toEqual(["status", "check", "prepare_update", "execute"]);
   expect(request.mock.calls.at(-1)?.[0]).toEqual({ action: "execute", operationId: preparing!.operationId });
 });

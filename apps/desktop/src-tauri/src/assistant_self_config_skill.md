@@ -151,7 +151,7 @@ If there are multiple candidate models, engines, or compatible hosts, include 1 
 
 Only after receiving explicit user approval, run these steps in order:
 
-1. **Verify the destination.** On the executing desktop reread `avatar config read --hosts`. Proceed with the CLI only if the approved `deviceId` is the live local entry and the approved engine is Ollama. Use the target device's Local runtimes card in Settings for available remote or llama.cpp downloads. If the target is unavailable there, report the blocker. Never substitute this computer for the approved device. For approved configuration changes, create a named snapshot:
+1. **Verify the destination.** On the executing desktop reread `avatar config read --hosts`. Proceed with the CLI only if the approved `deviceId` is the live local entry and the approved engine is Ollama. Use the target device's engine card in Settings → Computer for available remote or llama.cpp downloads. If the target is unavailable there, report the blocker. Never substitute this computer for the approved device. For approved configuration changes, create a named snapshot:
    ```sh
    avatar config snapshot create --label "before-model-upgrade"
    ```

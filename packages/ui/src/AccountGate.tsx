@@ -158,7 +158,7 @@ export function AccountGate<Session>({
       ) : null}
     </div>;
     const accountControl = accountControlPresentation === "embedded" ? (
-      <SettingsSection title="Account" icon={UserRound} description="Your devices and conversations stay connected." aria-label="Avatar account">
+      <SettingsSection aria-label="Avatar account">
         <SettingsRow title="Signed in as" description={<span className="break-all">{mountedSession.account.email ?? "Avatar account"}</span>}
           control={<Button variant="outline" size="sm" disabled={busy} onClick={() => void runAccountAction(() => controller.signOut())}>
             <LogOut className="size-4" aria-hidden="true" />Sign out
@@ -166,9 +166,9 @@ export function AccountGate<Session>({
         {confirmDelete ? <SettingsRow title="Permanently delete this account?" control={<>
           <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>Cancel</Button>
           <Button variant="destructive" size="sm" disabled={busy} onClick={() => void runAccountAction(() => controller.deleteAccount())}>Delete</Button>
-        </>        } /> : <SettingsRow title="Delete account" description="Permanently removes your Avatar account."
+        </>        } /> : <SettingsRow title="Delete account"
           control={<Button variant="ghost" size="sm" className="text-destructive" onClick={() => setConfirmDelete(true)}>
-            <Trash2 className="size-4" aria-hidden="true" />Delete account
+            <Trash2 className="size-4" aria-hidden="true" />Delete…
           </Button>} />}
         {message ? <p className="whitespace-pre-line text-xs text-destructive [overflow-wrap:anywhere]" role="status">{message}</p> : null}
       </SettingsSection>
@@ -270,7 +270,7 @@ export function AccountGate<Session>({
         </div>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
           <span className="h-px flex-1 bg-border" aria-hidden="true" />
-          <span>or continue with email</span>
+          <span>or</span>
           <span className="h-px flex-1 bg-border" aria-hidden="true" />
         </div>
         <form className="space-y-4" onSubmit={submit}>
@@ -325,7 +325,7 @@ export function AccountGate<Session>({
     )}
   </>;
   const embeddedAccount = (
-    <SettingsSection title="Account" icon={UserRound} description="Use Avatar locally, or sign in to connect your devices and sync conversations." aria-label="Avatar account">
+    <SettingsSection description="Optional. Sign in to use Avatar on all your devices." aria-label="Avatar account">
       {signInForm}
     </SettingsSection>
   );
@@ -334,11 +334,8 @@ export function AccountGate<Session>({
       {renderLocal ? null : signedOutHeader}
       <section className="w-full max-w-sm rounded-3xl bg-surface/90 p-7">
         <div className="mb-6">
-          <p className="text-xs font-medium uppercase tracking-[0.18em] text-foreground">Avatar</p>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight">Your assistant, everywhere</h1>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            Sign in to connect your devices and keep conversations in sync.
-          </p>
+          <img src="/apple-touch-icon.png" alt="" className="mx-auto size-16 rounded-2xl" />
+          <h1 className="mt-4 text-center text-2xl font-semibold tracking-tight">Welcome to Avatar</h1>
         </div>
 
         {signInForm}
@@ -356,8 +353,7 @@ export function AccountGate<Session>({
         {signedOutHeader}
         <section className="w-full max-w-sm rounded-3xl bg-surface/90 p-7">
           <div className="mb-4">
-            <p className="text-xs font-medium uppercase tracking-[0.18em] text-foreground">Avatar</p>
-            <h1 className="mt-2 text-2xl font-semibold tracking-tight">Opening Avatar</h1>
+            <h1 className="text-center text-2xl font-semibold tracking-tight">Avatar</h1>
           </div>
           {signInForm}
         </section>

@@ -5,13 +5,13 @@ import { cn } from "./utils.js";
 
 /* Badge adapted from t3code's coss-ui badge (MIT, apps/web/src/components/ui/badge.tsx). */
 export const badgeVariants = cva(
-  "inline-flex h-5 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-sm border border-transparent px-1.5 text-xs font-medium [&_svg]:size-3 [&_svg]:shrink-0",
+  "inline-flex h-6 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2.5 text-xs font-medium [&_svg]:size-3 [&_svg]:shrink-0",
   {
     defaultVariants: { variant: "secondary" },
     variants: {
       variant: {
         secondary: "bg-hover text-foreground",
-        outline: "border-input text-foreground",
+        outline: "bg-hover text-muted-foreground",
         primary: "bg-primary text-primary-foreground",
         info: "bg-info/10 text-info-foreground",
         success: "bg-success/10 text-success-foreground",
@@ -39,11 +39,11 @@ export function Notice({ variant = "info", title, children, className, role, act
 }) {
   const Icon = noticeIcons[variant];
   return <div data-slot="notice" role={role ?? (variant === "error" ? "alert" : undefined)} className={cn(
-    "flex min-w-0 items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm",
-    variant === "info" && "border-border bg-secondary text-foreground",
-    variant === "success" && "border-success/25 bg-success/5 text-foreground",
-    variant === "warning" && "border-warning/30 bg-warning/5 text-foreground",
-    variant === "error" && "border-destructive/30 bg-destructive/5 text-foreground",
+    "flex min-w-0 items-start gap-2.5 rounded-xl px-4 py-3 text-sm",
+    variant === "info" && "bg-hover text-foreground",
+    variant === "success" && "bg-success/10 text-foreground",
+    variant === "warning" && "bg-warning/10 text-foreground",
+    variant === "error" && "bg-destructive/10 text-foreground",
     className)}>
     <Icon aria-hidden="true" className={cn("mt-0.5 size-4 shrink-0",
       variant === "info" && "text-muted-foreground", variant === "success" && "text-success-foreground",
@@ -68,5 +68,5 @@ export function StatusText({ tone = "muted", className, ...props }: ComponentPro
 }
 
 export function Kbd({ className, ...props }: ComponentProps<"kbd">) {
-  return <kbd className={cn("inline-flex h-5 min-w-5 items-center justify-center rounded-sm border border-border bg-secondary px-1 font-sans text-2xs font-medium text-muted-foreground", className)} {...props} />;
+  return <kbd className={cn("inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-hover px-1 font-sans text-2xs font-medium text-muted-foreground", className)} {...props} />;
 }

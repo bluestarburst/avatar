@@ -201,10 +201,10 @@ export function OnDeviceModelSettings({ client, storage, phoneDeviceId, host, ho
   const canInstall = Boolean(capability && capability.qualification !== "unqualified" && status?.runtimeSupported);
 
   return <>
-    <SettingsSection title="On-device model" description="One small model with no tools. Your desktop still handles anything that needs Hermes.">
-      <div className="rounded-lg border border-border/70 bg-surface/60 p-3 text-sm" role="status" aria-label="On-device model status">
+    <SettingsSection title="On-device model" description="A small model for simple chats when your computer is off.">
+      <div className="text-sm" role="status" aria-label="On-device model status">
         <div className="flex items-center justify-between gap-2">
-          <strong className="text-foreground">{status?.model.label ?? "On-device model"}</strong>
+          <strong className="text-foreground">{status?.model.label ?? "Small model"}</strong>
           <span className="text-xs font-medium text-foreground">{qualificationLabel(capability)}</span>
         </div>
         {sizeLabel ? <p className="mt-1 text-xs text-muted-foreground">{sizeLabel}</p> : null}
@@ -223,33 +223,38 @@ export function OnDeviceModelSettings({ client, storage, phoneDeviceId, host, ho
         {statusError ? <p role="alert" className="mt-2 text-xs text-destructive">{statusError}</p> : null}
       </div>
     </SettingsSection>
-    <SettingsSection title="Profile hosts" description="Each profile runs on your desktop. The on-device model can be an offline backup, or the host for lightweight chat you turn on.">
+    <SettingsSection title="Where profiles run">
       {profiles.length > 1 ? <SettingsRow title="Profile"
         control={<SelectControl label="Profile" value={profileId} onChange={setProfileId}
           options={profiles.map((profile) => ({ id: profile.profileId, label: profile.displayName }))} />} /> : null}
-      <SettingsRow title="Host"
-        control={<SelectControl label="Host" value={selectedId(route?.primary)} onChange={(id) => void saveRoute(findTarget(primaryOptions, id), route?.backup)}
+      <SettingsRow title="Runs on"
+        control={<SelectControl label="Runs on" value={selectedId(route?.primary)} onChange={(id) => void saveRoute(findTarget(primaryOptions, id), route?.backup)}
           options={toField(primaryOptions)} disabled={primaryOptions.length === 0} />} />
       {hiddenNote(primaryOptions)}
-      {!route ? <p className="text-xs text-muted-foreground">{host ? "Loading your desktop’s models…" : "Connect to your desktop host to choose a host."}</p> : null}
+      {!route ? <p className="text-xs text-muted-foreground">{host ? "Loading your computer’s models…" : "Connect to your computer first."}</p> : null}
       <SettingsRow title="Offline backup"
         control={<SelectControl label="Offline backup" value={route?.backup ? selectedId(route.backup) : NONE}
           onChange={(id) => void saveRoute(route?.primary, id === NONE ? undefined : findTarget(backupOptions, id))}
           disabled={!route}
-          options={[{ id: NONE, label: "No backup", description: "Turns wait for your desktop." },
+          options={[{ id: NONE, label: "No backup", description: "Messages wait for your computer" },
             ...toField(backupOptions.filter(({ deviceId }) => deviceId !== route?.primary.deviceId))]} />} />
-      <Textarea aria-label="Profile turn prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Try a turn for this profile" rows={2} />
+      <details>
+        <summary className="cursor-pointer py-1.5 text-sm font-medium text-muted-foreground">Try it</summary>
+        <div className="mt-2 grid gap-3">
+      <Textarea aria-label="Profile turn prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Ask this profile something" rows={2} />
       <div className="flex gap-2">
         <Button type="button" size="sm" variant="secondary" disabled={turnBusy || !prompt.trim()} onClick={() => void sendTurn()}>{turnBusy ? "Answering…" : "Send"}</Button>
         {turnBusy ? <Button type="button" size="sm" variant="ghost" onClick={() => void client?.cancel()}>Stop</Button> : null}
       </div>
-      {reply || replyLabel ? <div className="rounded-lg border border-border/70 p-3 text-sm" aria-label="Profile turn reply">
+      {reply || replyLabel ? <div className="rounded-lg bg-secondary p-3 text-sm" aria-label="Profile turn reply">
         {replyLabel ? <p className="text-xs font-medium text-muted-foreground">{replyLabel}</p> : null}
         {reply ? <p className="mt-1 whitespace-pre-wrap">{reply}</p> : null}
         {metrics ? <p className="mt-2 text-xs text-muted-foreground">
           {`TTFT ${metrics.firstTokenMs.toFixed(0)} ms · ${metrics.tokensPerSecond.toFixed(1)} tok/s · app memory ${formatMemoryGb(metrics.peakAppMemoryBytes)}${metrics.qualification === "wiring-test-only" ? " · wiring only" : ""}`}
         </p> : null}
       </div> : null}
+        </div>
+      </details>
     </SettingsSection>
   </>;
 }

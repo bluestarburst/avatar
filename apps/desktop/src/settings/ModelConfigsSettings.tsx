@@ -48,7 +48,7 @@ function withoutDynamic(config: ModelConfig): ModelConfig {
 }
 
 const FLOOR_FIELDS = [
-  { key: "firstTokenMs", title: "Longest first-token wait", unit: "s", toView: (value: number) => value / 1000, fromView: (value: number) => Math.round(value * 1000), min: 0.1, max: 600, step: 0.1 },
+  { key: "firstTokenMs", title: "Longest wait for a reply", unit: "s", toView: (value: number) => value / 1000, fromView: (value: number) => Math.round(value * 1000), min: 0.1, max: 600, step: 0.1 },
   { key: "minContextTokens", title: "Smallest context window", unit: "K tokens", toView: (value: number) => value / 1024, fromView: (value: number) => Math.round(value) * 1024, min: 4, max: 16384, step: 1 },
   { key: "minTokensPerSecond", title: "Slowest reply speed", unit: "tokens/s", toView: (value: number) => value, fromView: (value: number) => value, min: 0, max: 10000, step: 1 },
 ] as const satisfies readonly { key: keyof DynamicFloors; [field: string]: unknown }[];
@@ -57,7 +57,7 @@ function FloorsEditor({ configId, floors, onChange }: { configId: string; floors
   return <>{FLOOR_FIELDS.map(field => {
     const id = `floor-${configId}-${field.key}`;
     return <SettingsRow key={field.key} title={field.title} htmlFor={id}
-      description={field.key === "minContextTokens" ? "Measured on each computer. A model below a floor is used only when nothing better fits." : undefined}
+      description={field.key === "minContextTokens" ? "Smaller models are used only when nothing better fits." : undefined}
       control={<span className="inline-flex items-center gap-2">
         <Input id={id} type="number" className="w-24" min={field.min} max={field.max} step={field.step} value={field.toView(floors[field.key])}
           onChange={event => {
@@ -222,10 +222,10 @@ export function ModelConfigsSettings({ replica, subscribeReplica, replicaChanged
     });
   };
 
-  return <SettingsSection title="Model configs" aria-label="Model configs" description="A profile runs the first model in its config that it can reach and that fits the free GPU memory on that computer."
-    headerAction={<Button type="button" size="sm" variant="outline" aria-busy={pendingConfigs.length > 0} onClick={addConfig}><Plus aria-hidden="true" />New config</Button>}>
+  return <SettingsSection title="Model choices" aria-label="Model configs"
+    headerAction={<Button type="button" size="sm" variant="outline" aria-label="New config" aria-busy={pendingConfigs.length > 0} onClick={addConfig}><Plus aria-hidden="true" />New</Button>}>
     {pendingConfigs.length > 0 ? <StatusText role="status">Creating config…</StatusText> : null}
-    {configs.length > 1 ? <SettingsRow title="Config" description="Every signed-in device shares these configs."
+    {configs.length > 1 ? <SettingsRow title="Editing"
       control={<SelectControl label="Config" value={current?.configId ?? ""} options={configs.map(config => ({ id: config.configId, label: config.name }))} onChange={setSelected} />} /> : null}
     {current ? <ConfigEditor key={`${current.configId}:${JSON.stringify(current.entries)}:${current.name}:${JSON.stringify(current.dynamic ?? null)}`}
       config={current}
@@ -271,14 +271,14 @@ function ConfigEditor({ config, options, deviceName, error, onSave, onDelete, lo
     <SettingsRow title="Name" htmlFor={`config-name-${config.configId}`}
       control={<Input id={`config-name-${config.configId}`} className="w-60" value={draft.name} maxLength={128} required autoFocus={focusName}
         onChange={event => setDraft({ ...draft, name: event.target.value })} />} />
-    <ToggleField label="Dynamic mode" selected={Boolean(draft.dynamic)}
-      description="Each computer picks its best installed model that fits free GPU memory and these speed floors, shrinking to smaller models as other apps use the GPU. The models below are tried after those."
+    <ToggleField label="Choose automatically" selected={Boolean(draft.dynamic)}
+      description="Each computer uses the best installed model that fits."
       onChange={on => setDraft(on ? { ...draft, dynamic: draft.dynamic ?? { ...DEFAULT_DYNAMIC_FLOORS } } : withoutDynamic(draft))} />
     {draft.dynamic ? <FloorsEditor configId={config.configId} floors={draft.dynamic} onChange={dynamic => setDraft({ ...draft, dynamic })} /> : null}
     <SettingsRow title="Models" description={draft.dynamic
-      ? "Tried after this computer's own picks. Add a model from a connected provider or one installed on any of your devices."
-      : "Tried in order. A local model that does not fit free GPU memory is skipped unless it is set to run slower. Add a model from a connected provider or one installed on any of your devices."}>
-      {draft.entries.length ? <ol className="grid divide-y divide-border rounded-lg border border-border" aria-label="Entries">
+      ? "Tried in order if nothing on the computer fits."
+      : "Tried in order. A local model that does not fit is skipped unless you let it run slower."}>
+      {draft.entries.length ? <ol className="grid gap-1 rounded-lg bg-secondary p-1.5" aria-label="Entries">
         {draft.entries.map((entry, index) => {
           const text = label(entry);
           return <li key={entryKey(entry)} className="flex min-w-0 items-center gap-2 px-3 py-2">
@@ -301,9 +301,9 @@ function ConfigEditor({ config, options, deviceName, error, onSave, onDelete, lo
       <div className="sm:w-72">
         <ModelPickerPopover label="Add model" triggerLabel="Add model…" list={list} disabled={draft.entries.length >= 16}
           showOtherLocal={false} onShowOtherLocalChange={() => undefined} onOpen={onOpenPicker}
-          emptyText={loadingModels ? "Reading model inventories…" : options.some(option => option.candidate.available)
-            ? "All available models are already in this config."
-            : "No models are available. Connect a provider or a computer with installed models."}
+          emptyText={loadingModels ? "Loading models…" : options.some(option => option.candidate.available)
+            ? "You’ve added every available model."
+            : "No models yet. Connect a provider or install one."}
           onSelect={candidate => {
             const option = byKey.get(modelPickerKey(candidate.reference));
             if (option) setDraft({ ...draft, entries: [...draft.entries, option.entry].slice(0, 16) });
@@ -311,12 +311,12 @@ function ConfigEditor({ config, options, deviceName, error, onSave, onDelete, lo
       </div>
     </SettingsRow>
     <SettingsFooter status={error ? <span role="alert" className="text-destructive">{error}</span> : dirty ? "Unsaved changes" : undefined}>
-      {onDelete ? <Button type="button" size="sm" variant="ghost" onClick={onDelete}><Trash2 aria-hidden="true" />Delete config</Button> : null}
+      {onDelete ? <Button type="button" size="sm" variant="ghost" onClick={onDelete}><Trash2 aria-hidden="true" />Delete</Button> : null}
       <Button type="button" size="sm" variant="outline" disabled={!dirty || busy} onClick={() => setDraft(config)}>Discard</Button>
       <Button type="button" size="sm" disabled={!dirty || busy || !draft.name.trim()} onClick={() => {
         setBusy(true);
         void onSave(draft).catch(() => undefined).finally(() => setBusy(false));
-      }}>Save config</Button>
+      }}>Save</Button>
     </SettingsFooter>
   </>;
 }

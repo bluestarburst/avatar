@@ -28,7 +28,7 @@ it("manages an agent template and moves it to another computer with no computer 
   await user.type(screen.getByLabelText("Name"), "Offline worker");
   await user.click(screen.getByRole("button", { name: "Create profile" }));
   await user.click(await screen.findByRole("button", { name: /^Offline worker,/ }));
-  expect(screen.queryByRole("slider", { name: "Preferred reply length" })).toBeNull();
+  expect(screen.queryByRole("slider", { name: "Reply length" })).toBeNull();
   await user.click(screen.getByRole("switch", { name: "Show thinking" }));
   await user.type(await screen.findByLabelText("Instructions"), "Work offline");
   await user.click(screen.getByRole("combobox", { name: /Model config/ }));
@@ -58,7 +58,7 @@ it("saves Avatar's reply length and leaves the preference off other profiles", a
   render(<ProfilesSettings replica={replica as never} computers={[]} />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: /^Avatar,/ }));
-  const slider = await screen.findByRole("slider", { name: "Preferred reply length" });
+  const slider = await screen.findByRole("slider", { name: "Reply length" });
   expect(slider.getAttribute("aria-valuetext")).toBe("1–2 sentences");
   fireEvent.change(slider, { target: { value: "2" } });
   expect(slider.getAttribute("aria-valuetext")).toBe("A short paragraph");

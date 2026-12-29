@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, LoaderCircle, RefreshCw } from "lucide-react";
+import { Download, LoaderCircle } from "lucide-react";
 import type { HostMaintenanceRequest, HostMaintenanceResult } from "@assistant/core/conversation";
 import { Button } from "./components.js";
-import { SettingsFooter, SettingsSection } from "./settings.js";
+import { SettingsSection } from "./settings.js";
 
 export interface HostUpdatesSettingsProps {
   hostId: string;
@@ -39,7 +39,7 @@ export function HostUpdatesSettings({ hostId, hostName, connected, remote = fals
     pending.current = true;
     setError("");
     setConfirmation(undefined);
-    setBusy(action === "update" ? "Downloading and verifying the signed update…" : action === "restart" || action === "resume" ? "Preparing a safe restart…" : "Checking the host…");
+    setBusy(action === "update" ? "Downloading and verifying the update…" : action === "restart" || action === "resume" ? "Preparing a safe restart…" : "Checking…");
     try {
       let next: HostMaintenanceResult;
       if (action === "update" || action === "restart") {
@@ -49,13 +49,13 @@ export function HostUpdatesSettings({ hostId, hostName, connected, remote = fals
           : { action: "prepare_restart", operationId, issuedAtMs: Date.now() });
         if (next.operationId !== operationId) throw new Error("The host returned a different update request.");
       } else if (action === "resume") {
-        if (!current?.operationId || current.phase !== "ready") throw new Error("Refresh the host’s update status first.");
+        if (!current?.operationId || current.phase !== "ready") throw new Error("Refresh the update status first.");
         next = current;
       } else next = await capturedRequest({ action });
       if (!isCurrent()) return;
       if ((action === "update" || action === "restart" || action === "resume") && next.phase === "ready" && next.operationId) {
         setResult(next);
-        setBusy("Checking whether the host can restart safely…");
+        setBusy("Checking that it’s safe to restart…");
         // A correlated Ready reply is required before the client acknowledges
         // preparation. An uncertain timeout is never treated as permission.
         next = await capturedRequest({ action: "execute", operationId: next.operationId });
@@ -85,13 +85,12 @@ export function HostUpdatesSettings({ hostId, hostName, connected, remote = fals
   }, [hostId, connected]);
 
   const restarting = result?.phase === "restarting";
-  return <SettingsSection title={remote ? "Host updates" : "App updates"} icon={RefreshCw}
-    description={remote ? `Manage the running app on ${hostName}.` : "Install signed updates to this app."}>
+  return <SettingsSection aria-label="Updates">
     <div className="grid gap-1">
       {result ? <p className="text-sm font-medium leading-5 text-foreground [overflow-wrap:anywhere]">{result.product} · {result.currentVersion}{result.availableVersion ? ` → ${result.availableVersion}` : ""}</p> : null}
       <p role="status" aria-live="polite" className="flex min-h-5 items-start gap-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">
         {busy ? <LoaderCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 animate-spin motion-reduce:animate-none" /> : null}
-        <span>{!connected ? "Connect to your paired host to manage its app." : busy || result?.message || "Check for updates to this host’s running app."}</span>
+        <span>{!connected ? "Connect to your computer to update it." : busy || result?.message || ""}</span>
       </p>
       {error ? <p role="alert" className="whitespace-pre-line text-xs text-destructive [overflow-wrap:anywhere]">{error}</p> : null}
     </div>
@@ -104,11 +103,8 @@ export function HostUpdatesSettings({ hostId, hostName, connected, remote = fals
     </div> : <div className="flex flex-wrap items-center gap-2">
       <Button variant="outline" size="sm" disabled={!connected || Boolean(busy) || restarting} onClick={() => void perform("check")}>Check for updates</Button>
       {result?.availableVersion && result.phase !== "ready" ? <Button size="sm" disabled={!connected || Boolean(busy) || restarting} onClick={() => setConfirmation("update")}><Download className="size-4" aria-hidden="true" />Install {result.availableVersion}</Button> : null}
-      {result?.phase === "ready" ? <Button size="sm" disabled={!connected || Boolean(busy)} onClick={() => void perform("resume")}>Restart to finish</Button> : <Button variant="outline" size="sm" disabled={!connected || Boolean(busy) || restarting} onClick={() => setConfirmation("restart")}>Restart {remote ? "host" : "app"}</Button>}
-      <Button variant="ghost" size="sm" disabled={!connected || Boolean(busy)} onClick={() => void perform("status")}>Refresh status</Button>
+      {result?.phase === "ready" ? <Button size="sm" disabled={!connected || Boolean(busy)} onClick={() => void perform("resume")}>Restart to finish</Button> : <Button variant="outline" size="sm" disabled={!connected || Boolean(busy) || restarting} onClick={() => setConfirmation("restart")}>Restart Avatar</Button>}
+      <Button variant="ghost" size="sm" disabled={!connected || Boolean(busy)} onClick={() => void perform("status")}>Refresh</Button>
     </div>}
-    <SettingsFooter status={remote
-      ? "Updates use the host’s release channel and signing key. A missed check leaves the host unchanged."
-      : "After an update, Avatar refreshes managed Hermes and bundled engines. External runtimes are never auto-updated."} />
   </SettingsSection>;
 }

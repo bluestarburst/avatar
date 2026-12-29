@@ -8,26 +8,20 @@ import { WelcomeConversation } from "@assistant/beautiful-ui/site/WelcomeConvers
 afterEach(cleanup);
 
 describe("new conversation welcome", () => {
-  it("routes a suggestion to the agent command and offers a new set", async () => {
+  it("sends a suggestion as soon as it is pressed", async () => {
     const user = userEvent.setup();
     const onSuggestion = vi.fn();
-    const onOpenTimeline = vi.fn();
     render(<WelcomeConversation
       firstName="Morgan"
       composer={<div>Composer</div>}
       approval={null}
       ready
       onSuggestion={onSuggestion}
-      onOpenTimeline={onOpenTimeline}
     />);
 
-    expect(screen.getByText("Hello Morgan.")).toBeTruthy();
+    expect(screen.getByText("Hi Morgan! What’s up?")).toBeTruthy();
     expect(screen.getByText("Composer")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Help me plan my day" }));
-    expect(onSuggestion).toHaveBeenCalledWith("Help me plan my day");
-    await user.click(screen.getByRole("button", { name: "Shuffle suggestions" }));
-    expect(screen.getByRole("button", { name: "Review a plan with me" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Open Avatar timeline →" }));
-    expect(onOpenTimeline).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "Plan my day" }));
+    expect(onSuggestion).toHaveBeenCalledWith("Plan my day");
   });
 });

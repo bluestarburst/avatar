@@ -435,8 +435,8 @@ it("persists Avatar llama.cpp launch overrides per hardware tier and keeps them 
     await user.click(await screen.findByRole("option", { name: "64K" }));
     await user.click(within(settings).getByRole("combobox", { name: "Draft" }));
     await user.click(await screen.findByRole("option", { name: "Draft off" }));
-    await user.click(within(settings).getByRole("button", { name: "Save for this hardware" }));
-    expect(within(settings).getByText(/your saved choice/)).toBeTruthy();
+    await user.click(within(settings).getByRole("button", { name: "Save" }));
+    expect(within(settings).getByRole("button", { name: "Reset" })).toBeTruthy();
     expect((await screen.findByRole("note", { name: "Recommended default" })).textContent)
       .toContain("64K");
     expect((await screen.findByRole("note", { name: "Recommended default" })).textContent)
@@ -445,7 +445,7 @@ it("persists Avatar llama.cpp launch overrides per hardware tier and keeps them 
     render(<ProviderPages><LocalEngineCards client={local} runtime={runtime} onSnapshot={() => undefined} /></ProviderPages>);
     await openProvider("Avatar llama.cpp");
     expect(within(await screen.findByRole("group", { name: "Avatar llama.cpp launch settings" }))
-      .getByText(/your saved choice/)).toBeTruthy();
+      .getByRole("button", { name: "Reset" })).toBeTruthy();
     expect((await screen.findByRole("note", { name: "Recommended default" })).textContent).toContain("64K");
   } finally {
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;

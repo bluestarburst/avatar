@@ -70,7 +70,7 @@ export function ProfilesSettings({ replica, computers }: ProfilesSettingsProps) 
   };
 
   if (!replica) {
-    return <SettingsSection title="Profiles" aria-label="Profiles" description="Profiles appear here once this phone has synced with your account." />;
+    return <SettingsSection title="Profiles" aria-label="Profiles" description="Your profiles will appear here in a moment." />;
   }
   return <ProfilesPanel
     profiles={profiles}

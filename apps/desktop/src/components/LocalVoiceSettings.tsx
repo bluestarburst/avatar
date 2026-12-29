@@ -80,29 +80,28 @@ export function LocalVoiceSettings({ installationAllowed, model = "pocket", onVo
     } catch (error) { if (alive.current) setError(String(error)); }
     finally { pending.current = false; if (alive.current) setBusy(false); }
   }
-  return <SettingsSection title="Local voice" description="Pocket TTS with its built-in voice is the default and runs on the CPU. OmniVoice speaks in the voice of a reference clip you choose.">
+  return <SettingsSection title="Avatar’s voice">
     <SettingsRow title="Speech engine"
-      description={model === "pocket" ? "A reference clip of your own needs Hugging Face voice-cloning access on this device; without it Pocket uses the built-in voice." : "OmniVoice needs a reference clip. It uses the GPU on Apple Silicon and NVIDIA."}
       control={<SelectControl label="Speech engine" value={model} disabled={busy} options={[
-        { id: "pocket", label: "Pocket TTS", description: "Default · built-in voice · CPU" },
-        { id: "omnivoice", label: "OmniVoice", description: "Your reference clip · GPU" },
+        { id: "pocket", label: "Pocket TTS", description: "Works on any computer" },
+        { id: "omnivoice", label: "OmniVoice", description: "Copies a voice clip · needs a GPU" },
       ]} onChange={value => { if (value === "omnivoice" || value === "pocket") { setSetup(undefined); setError(""); onVoiceSelected?.(value); } }} />} />
     <SettingsRow title="Voice"
-      description="To use a voice of your own, choose a speech clip between 1 and 120 seconds, under 25 MiB. Voice components and model weights download only when you install."
-      status={<span className="text-foreground">{reference?.name ?? "No reference clip chosen"}</span>}
-      control={<Button variant="outline" disabled={busy || !installationAllowed} onClick={() => void choose()}>Choose reference audio</Button>} />
-    {builtin ? null : <Field label="Reference transcript">
+      description={reference?.name ?? "Choose a speech clip, 1 to 120 seconds long"}
+      status={model === "pocket" && !builtin ? "Copying a voice with Pocket TTS needs Hugging Face access on this computer." : undefined}
+      control={<Button variant="outline" disabled={busy || !installationAllowed} onClick={() => void choose()}>Choose a clip</Button>} />
+    {builtin ? null : <Field label="What the clip says">
       <Textarea value={transcript} rows={4} maxLength={10_000} readOnly={reference?.selectionId === "installed"} disabled={busy || !installationAllowed}
         onChange={event => { draftChanged.current = true; setTranscript(event.target.value); }} />
     </Field>}
     <SettingsFooter status={<>
       {setup && setup.state !== "error" ? <span role="status" className="block text-foreground">{setup.message}</span> : null}
-      {!installationAllowed ? <span className="block">This session uses installed runtimes only. Voice installation is disabled.</span> : null}
+      {!installationAllowed ? <span className="block">Voice installation is turned off for this session.</span> : null}
       {error || setup?.state === "error" ? <span role="alert" className="block text-destructive-foreground">{error || setup?.message}</span> : null}
     </>}>
-      {model === "pocket" && !builtin ? <Button variant="outline" disabled={busy || !installationAllowed} onClick={() => void useBuiltin()}>Use the built-in voice</Button> : null}
-      <Button disabled={busy || !installationAllowed || !ready}
-        onClick={() => void install()}>{busy ? "Preparing voice…" : setup?.installed ? "Update voice" : "Install local voice"}</Button>
+      {model === "pocket" && !builtin ? <Button variant="outline" disabled={busy || !installationAllowed} onClick={() => void useBuiltin()}>Use built-in voice</Button> : null}
+      <Button variant={setup?.installed ? "outline" : "default"} disabled={busy || !installationAllowed || !ready}
+        onClick={() => void install()}>{busy ? "Preparing voice…" : setup?.installed ? "Update voice" : "Install voice"}</Button>
     </SettingsFooter>
   </SettingsSection>;
 }

@@ -31,7 +31,7 @@ function vramCapOptions(current: number | null) {
   const caps: number[] = [...VRAM_CAPS_GB];
   if (current !== null && !caps.includes(current)) caps.push(current);
   return [
-    { id: COMPUTER_LIMIT, label: "Use computer limit" },
+    { id: COMPUTER_LIMIT, label: "Same as computer" },
     ...caps.sort((left, right) => left - right).map(gb => ({ id: String(gb), label: `${gb} GB` })),
   ];
 }
@@ -43,8 +43,8 @@ const choices = (values: readonly number[], current: number, label: (value: numb
   [...new Set([...values, current])].sort((a, b) => a - b).map(value => ({ id: String(value), label: label(value) }));
 
 const BACKGROUND_PURPOSE_TEXT: Record<ProfileBackgroundPolicy["purpose"], string> = {
-  curiosity: "Reads, learns, plays and makes small things of its own while you are away.",
-  personality: "Reads finished conversations and suggests the companion's mood, style, gestures and memories for you to review.",
+  curiosity: "Reads, learns and makes small things of its own while you are away.",
+  personality: "Reads finished chats and suggests changes to Avatar’s style and memories for you to review.",
 };
 
 /** When and where a background profile runs. Its one computer is also its only spawn device. */
@@ -60,9 +60,9 @@ function BackgroundControls({ hosts, policy, disabled, onChange }: {
   return <>
     <SettingsRow title="Background work" description={BACKGROUND_PURPOSE_TEXT[policy.purpose]} />
     <ToggleField label="Run in the background" selected={policy.enabled} disabled={disabled}
-      description="Runs only after you and every other profile have been idle for a while. Anything you do stops it."
+      description="Only while you’re away. It stops when you come back."
       onChange={enabled => onChange({ ...policy, enabled })} />
-    <SettingsRow title="Runs on" description="One computer runs it, so there is one set of notes."
+    <SettingsRow title="Runs on"
       control={<SelectControl label="Runs on" value={policy.ownerDeviceId} disabled={disabled}
         options={owner.map(host => ({ id: host.id, label: host.online ? host.name : `${host.name} (offline)` }))}
         onChange={ownerDeviceId => onChange({ ...policy, ownerDeviceId })} />} />
@@ -119,18 +119,17 @@ function ProfileList({ profiles, status = "ready", error, onRefresh, notice, onO
   notice: string; onOpen(profile: ProfileSummary): void; onCreate(): void;
 }) {
   return <SettingsSection title="Profiles" aria-label="Profiles"
-    description="Templates for the main Avatar chat and worker agents. Stored on every device and run on their allowed computers."
     headerAction={<>
-      <Button type="button" size="sm" variant="outline" onClick={onCreate}><Plus className="size-4" aria-hidden="true" />New profile</Button>
+      <Button type="button" size="sm" variant="outline" onClick={onCreate} aria-label="New profile"><Plus className="size-4" aria-hidden="true" />New</Button>
       {onRefresh ? <Button type="button" size="sm" variant="ghost" onClick={onRefresh} disabled={status === "loading"}><RefreshCw className="size-4" aria-hidden="true" />Refresh</Button> : null}
     </>}>
     {notice ? <p role="status" className="text-xs text-muted-foreground">{notice}</p> : null}
     {status === "loading" && !profiles.length ? <p role="status" className="text-xs text-muted-foreground">Loading profiles…</p> : null}
     {status === "error" ? <p role="alert" className="whitespace-pre-line text-xs text-destructive [overflow-wrap:anywhere]">{error || "Profiles could not be loaded."}</p> : null}
     {status === "ready" && !profiles.length ? <p className="text-xs text-muted-foreground">No profiles yet. Create one to get started.</p> : null}
-    {profiles.length ? <ul data-flush className="m-0 list-none divide-y divide-border" aria-label="Profiles">
+    {profiles.length ? <ul data-flush className="m-0 list-none" aria-label="Profiles">
       {profiles.map(profile => <li key={profile.id}>
-        <button type="button" className="flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left text-foreground transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        <button type="button" className="flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 px-5 py-3 text-left text-foreground transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           aria-label={`${profile.displayName}, ${profile.hostName}, ${modelLabel(profile)}`}
           onClick={() => onOpen(profile)}>
           <span className="grid min-w-0 flex-1 gap-0.5">
@@ -170,7 +169,7 @@ function SpawnDevices({ hosts, selected, configId, maySpawn, disabled, onChange 
 }) {
   // One switch row per computer, so the choice reads like every other setting.
   return <>
-    <SettingsRow title="Runs on" description={selected.length ? "New messages run on the first selected computer." : "New messages can run on any computer."} />
+    <SettingsRow title="Runs on" description={selected.length ? "The first one you chose is used first." : "Any computer"} />
     {hosts.length ? hosts.map(host => {
       const allowed = maySpawn?.(host.id, configId) !== false;
       const checked = selected.includes(host.id);
@@ -295,7 +294,6 @@ function EditProfile({ profile, hosts, configs, maySpawn, loadProfile, saveProfi
   }
 
   return <SettingsSection title={profile.displayName} aria-label={`Edit ${profile.displayName}`}
-    description={`Runs on ${profile.hostName}`}
     headerAction={<BackButton onBack={onBack} />}>
     {loadError ? <div className="grid justify-items-start gap-2">
       <p role="alert" className="whitespace-pre-line text-xs text-destructive [overflow-wrap:anywhere]">{loadError}</p>
@@ -304,8 +302,8 @@ function EditProfile({ profile, hosts, configs, maySpawn, loadProfile, saveProfi
     {!detail && !loadError ? <p role="status" className="text-xs text-muted-foreground">Loading profile…</p> : null}
     {conflict ? <p role="alert" className="text-xs text-muted-foreground">{CONFLICT_NOTICE}</p> : null}
     {detail?.note ? <p className="text-xs text-muted-foreground">{detail.note}</p> : null}
-    {profile.protected ? <p className="text-xs text-muted-foreground">This built-in profile configures the main Avatar chat and cannot be deleted.</p> : null}
-    <form data-flush className="divide-y divide-border [&>*:not([data-flush])]:px-4 [&>*:not([data-flush])]:py-3" onSubmit={save} aria-label="Profile details">
+    {profile.protected ? <p className="text-xs text-muted-foreground">This is your main Avatar chat. It can’t be deleted.</p> : null}
+    <form data-flush className="[&>*:not([data-flush])]:px-5 [&>*:not([data-flush])]:py-2.5" onSubmit={save} aria-label="Profile details">
       <SettingsRow title="Name" htmlFor={`${fieldId}-name`}
         control={<Input id={`${fieldId}-name`} value={detail ? form.displayName : profile.displayName} maxLength={128} required disabled={fieldsLocked}
           onChange={event => { setForm({ ...form, displayName: event.target.value }); setSaved(false); }} />} />
@@ -318,10 +316,8 @@ function EditProfile({ profile, hosts, configs, maySpawn, loadProfile, saveProfi
           onChange={event => { setForm({ ...form, instructions: event.target.value }); setSaved(false); }} />
       </SettingsRow>
       <ToggleField label="Show thinking" selected={form.showThinking} disabled={fieldsLocked}
-        description="Show reasoning in chat when the model supports thinking."
         onChange={showThinking => { setForm({ ...form, showThinking }); setSaved(false); }} />
-      {isAvatar ? <SettingsRow title="Preferred reply length" htmlFor={`${fieldId}-reply-length`}
-        description="You can always ask Avatar for more detail."
+      {isAvatar ? <SettingsRow title="Reply length" htmlFor={`${fieldId}-reply-length`}
         control={<div className="grid gap-1">
           <input id={`${fieldId}-reply-length`} type="range" min={0} max={REPLY_LENGTHS.length - 1} step={1}
             value={replyLengthIndex} aria-valuetext={replyLength} disabled={fieldsLocked}
@@ -335,14 +331,14 @@ function EditProfile({ profile, hosts, configs, maySpawn, loadProfile, saveProfi
         onChange={background => { setForm({ ...form, background, spawnDeviceIds: [background.ownerDeviceId] }); setSaved(false); }} />
         : <SpawnDevices hosts={hosts} selected={form.spawnDeviceIds} configId={form.modelConfigId} maySpawn={maySpawn} disabled={fieldsLocked}
           onChange={spawnDeviceIds => { setForm({ ...form, spawnDeviceIds }); setSaved(false); }} />}
-      {configs?.length ? <SettingsRow title="Model config"
+      {configs?.length ? <SettingsRow title="Model"
         control={<SelectControl label="Model config" value={form.modelConfigId} disabled={fieldsLocked}
           options={configs.map(config => ({ id: config.id, label: config.name }))}
           onChange={modelConfigId => { setForm({ ...form, modelConfigId }); setSaved(false); }} />} />
-        : <p className="text-xs text-muted-foreground">Uses the Default model config.</p>}
-      <SettingsRow title="Max GPU memory"
-        description="Cap GPU memory for this profile’s local model. Models larger than this cap offload extra layers to system RAM (slower than a smaller model that fits in VRAM)."
-        control={<SelectControl label="Max GPU memory" disabled={fieldsLocked}
+        : <p className="text-xs text-muted-foreground">Uses the default model.</p>}
+      <SettingsRow title="GPU memory limit"
+        description="Bigger models still run, but slower."
+        control={<SelectControl label="GPU memory limit" disabled={fieldsLocked}
           value={form.maxVramGb === null ? COMPUTER_LIMIT : String(form.maxVramGb)}
           options={vramCapOptions(form.maxVramGb)}
           onChange={value => { setForm({ ...form, maxVramGb: value === COMPUTER_LIMIT ? null : Number(value) }); setSaved(false); }} />} />
@@ -354,7 +350,7 @@ function EditProfile({ profile, hosts, configs, maySpawn, loadProfile, saveProfi
       </SettingsFooter>
     </form>
     {!profile.protected ? confirmDelete ? <div role="group" aria-label="Confirm delete" className="grid gap-3">
-      <p className="text-sm text-foreground">Delete {profile.displayName} on every device? Its template and settings are removed from each computer. This can’t be undone.</p>
+      <p className="text-sm text-foreground">Delete {profile.displayName} on every device? This can’t be undone.</p>
       <div className="flex flex-wrap items-center justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" onClick={() => setConfirmDelete(false)} disabled={deleting}>Cancel</Button>
         <Button type="button" size="sm" variant="destructive" onClick={() => void remove()} disabled={deleting}>{deleting ? "Deleting…" : "Delete"}</Button>
@@ -395,15 +391,15 @@ function CreateProfile({ hosts, configs, maySpawn, templates = DEFAULT_PROFILE_T
     }
   }
 
-  return <SettingsSection title="New profile" aria-label="New profile" description="Choose where it runs and what to start from."
+  return <SettingsSection title="New profile" aria-label="New profile"
     headerAction={<BackButton onBack={onBack} />}>
-    <form data-flush className="divide-y divide-border [&>*:not([data-flush])]:px-4 [&>*:not([data-flush])]:py-3" onSubmit={submit} aria-label="New profile details">
+    <form data-flush className="[&>*:not([data-flush])]:px-5 [&>*:not([data-flush])]:py-2.5" onSubmit={submit} aria-label="New profile details">
       <SpawnDevices hosts={hosts} selected={hostIds} configId={configId} maySpawn={maySpawn} disabled={busy} onChange={setHostIds} />
-      {configs?.length ? <SettingsRow title="Model config"
+      {configs?.length ? <SettingsRow title="Model"
         control={<SelectControl label="Model config" value={configId} disabled={busy}
           options={configs.map(config => ({ id: config.id, label: config.name }))} onChange={setConfigId} />} /> : null}
-      <SettingsRow title="Starting template"
-        control={<SelectControl label="Starting template" value={template} onChange={setTemplate} disabled={busy}
+      <SettingsRow title="Start from"
+        control={<SelectControl label="Start from" value={template} onChange={setTemplate} disabled={busy}
           options={templates.map(item => ({ id: item.id, label: item.label, description: item.description }))} />} />
       <SettingsRow title="Name" htmlFor={nameId}
         control={<Input id={nameId} value={name} onChange={event => setName(event.target.value)} maxLength={128} required disabled={busy} placeholder="Research assistant" />} />

@@ -1075,25 +1075,25 @@ const conversationNoticePresentation: Record<
 > = {
   offline: {
     title: "Agent host offline",
-    description: "Cached history is still available. New messages will remain queued until the host reconnects.",
+    description: "You can still read past chats. New messages will send when your computer reconnects.",
     icon: WifiOff,
     className: "bg-secondary/80",
   },
   syncing: {
     title: "Syncing conversation history",
-    description: "Saved history remains available while this device catches up with the host.",
+    description: "Catching up with your computer.",
     icon: RefreshCw,
     className: "bg-primary/10",
   },
   queued: {
-    title: "Changes queued for the host",
-    description: "Your change is stored on this device and will be delivered when the host is reachable.",
+    title: "Waiting for your computer",
+    description: "This will send when your computer is on.",
     icon: Clock3,
     className: "bg-amber-500/12",
   },
   failure: {
     title: "Conversation could not be loaded",
-    description: "Your cached history was not changed. Try syncing with the host again.",
+    description: "Nothing was lost. Try again.",
     icon: CircleAlert,
     className: "bg-destructive/10",
   },

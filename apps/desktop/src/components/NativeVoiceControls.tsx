@@ -5,10 +5,9 @@ import type { NativeVoiceState } from "../nativeVoiceSession.js";
 export function NativeVoiceControls({ state, disabled, onStart, onStop }: {
   state: NativeVoiceState; disabled: boolean; onStart(): void; onStop(): void;
 }) {
-  return <SettingsSection title="Voice conversation"
-    description="Talk with the assistant hands-free using local Parakeet and your selected voice. Your microphone audio stays on this Mac. Say “stop” or use Stop voice to finish.">
+  return <SettingsSection title="Talk to Avatar">
     <SettingsRow title="Hands-free voice"
-      description="First use prepares local voice components and downloads about 480 MB of Parakeet and Silero VAD models. Typed and spoken messages share your main chat."
+      description="Your audio stays on this computer. The first start downloads about 480 MB."
       status={<>
         <span role="status" aria-live="polite" className="block">{state.status}</span>
         {state.error ? <span role="alert" className="block text-destructive-foreground">{state.error}</span> : null}

@@ -21,9 +21,9 @@ export function LaunchAtLoginSettings() {
       .catch(error => setMessage(error instanceof Error ? error.message : String(error)))
       .finally(() => setBusy(false));
   };
-  return <SettingsSection title="Startup" description="Scheduled work, such as a daily brief or the avatar's own exploring, runs only while Avatar is open.">
-    <ToggleField label="Launch at login" selected={state.enabled} disabled={busy} onChange={change}
-      description="Start Avatar when you sign in to this computer. It opens quietly with just the avatar." />
+  return <SettingsSection title="Startup">
+    <ToggleField label="Open at login" selected={state.enabled} disabled={busy} onChange={change}
+      description="Scheduled tasks only run while Avatar is open." />
     {message ? <StatusText>{message}</StatusText> : null}
   </SettingsSection>;
 }

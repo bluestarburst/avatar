@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ToggleField, SettingsRow, SettingsSection, StatusText } from "../design/index.js";
+import { ToggleField, SettingsSection, StatusText } from "../design/index.js";
 import { getDeveloperApiStatus } from "../tauriBridge.js";
 import type { DeviceRuntimeClient } from "../settings/deviceRuntimeClient.js";
 
@@ -31,15 +31,11 @@ export function InferenceHostingSettings({ client, enabled }: {
       setBusy(false);
     }
   }, [client, enabled]);
-  return <SettingsSection title="Enrolled inference hosting"
-    description="Let other Avatar devices on your account call this computer's shared models through assistant.inference.v1. Cloud provider keys never leave this host.">
-    <SettingsRow title="Host shared models for enrolled devices"
-      description={developerApiEnabled
-        ? "Uses the same shared-model list as Settings → Developer API."
-        : "Turn on Developer API and share at least one model before enabling remote hosting."}
-      control={<ToggleField label="Host shared models for enrolled devices" selected={selected}
-        disabled={!client.online || busy || !client.local || !developerApiEnabled}
-        onChange={value => void save(value)} />} />
+  return <SettingsSection title="Sharing">
+    <ToggleField label="Share models with my devices" selected={selected}
+      description={developerApiEnabled ? "Cloud provider keys stay on this computer." : "First turn on the external API and share a model in Developer."}
+      disabled={!client.online || busy || !client.local || !developerApiEnabled}
+      onChange={value => void save(value)} />
     {message ? <StatusText role="alert" tone="error">{message}</StatusText> : null}
   </SettingsSection>;
 }

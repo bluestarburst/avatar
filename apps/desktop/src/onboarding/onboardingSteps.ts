@@ -94,22 +94,22 @@ export function canAdvanceFromModels(input: { modelReady: boolean }): boolean {
 export const ONBOARDING_STEP_COPY: Record<OnboardingStepId, { title: string; description: string }> = {
   install: {
     title: "Getting Avatar ready",
-    description: "Avatar is installing what it needs and checking what this computer can do. There is nothing to choose.",
+    description: "This takes a few minutes. You don’t need to do anything.",
   },
   models: {
     title: "Let’s set up your AI",
-    description: "Avatar picks what suits this computer and leaves room for your other apps. Your chats stay on your devices.",
+    description: "Avatar picks what suits this computer. Your chats stay on your devices.",
   },
   defaults: {
     title: "Finishing up",
-    description: "Avatar is saving the recommended settings. You can change any of them later in Settings.",
+    description: "Choosing the best settings for this computer.",
   },
   account: {
-    title: "Reach your other computers",
-    description: "Optional. Sign in to use Avatar on this computer from your phone or another computer.",
+    title: "Use Avatar everywhere",
+    description: "Sign in to chat from your phone and other computers.",
   },
   voice: {
-    title: "Spoken replies",
-    description: "Optional. Avatar can read its replies aloud. Skip this if you prefer reading.",
+    title: "Give Avatar a voice",
+    description: "You can change this later.",
   },
 };
