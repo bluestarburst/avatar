@@ -684,7 +684,7 @@ describe("MobileApp", () => {
       const { clips, generated } = setup("pocket", false, false, false);
       fireEvent.click(await screen.findByRole("button", { name: "Avatar preferences" }));
       fireEvent.click(await screen.findByRole("button", { name: /^Voice$/ }));
-      fireEvent.click(await screen.findByRole("button", { name: "Preview voice" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
       expect(await screen.findByText(/reference/i, { selector: "[role=alert], [role=status], [role=alert] *, [role=status] *" })).toBeTruthy();
       expect(generated).toHaveLength(0);
       expect(clips).toHaveLength(0);
