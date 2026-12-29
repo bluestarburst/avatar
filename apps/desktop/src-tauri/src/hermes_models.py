@@ -2579,6 +2579,17 @@ class ModelsBridge:
                     raise AdapterValidationError('Invalid Bot Chat history request')
                 from hermes_delegation import read_bot_chat_history
                 return await asyncio.to_thread(read_bot_chat_history, params['sessionId'], params.get('afterSeq', 0))
+            if operation == 'bot_approvals_read':
+                if set(params) != {'operation', 'deliveries'}:
+                    raise AdapterValidationError('Invalid teammate approval request')
+                from hermes_delegation import read_bot_approvals
+                return await asyncio.to_thread(read_bot_approvals, params['deliveries'])
+            if operation == 'bot_approval_answer':
+                if set(params) != {'operation', 'deliveryId', 'profileId', 'promptId', 'generation', 'choice'}:
+                    raise AdapterValidationError('Invalid teammate approval answer')
+                from hermes_delegation import answer_bot_approval
+                return await asyncio.to_thread(answer_bot_approval, params['deliveryId'], params['profileId'],
+                                               params['promptId'], params['generation'], params['choice'])
             if operation in {'profiles_list', 'profile_read', 'profile_create', 'profile_save', 'profile_delete'}:
                 # List/read never need a working model and must stay available on
                 # the ACP owner so Settings can recover providers. Mutations stay

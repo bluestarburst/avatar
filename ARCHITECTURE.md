@@ -27,7 +27,9 @@ are in [docs/testing-strategy.md](docs/testing-strategy.md).
   (Tauri host and controller), `apps/mobile` (Tauri controller),
   `apps/avatar-web` (website) and `apps/firebase/auth-broker` (browser sign-in). Firebase Functions, admission policy, signing and infrastructure live in a separate private repository. The desktop local path mounts without an account session. Hosted development uses the same publishable configuration as installed clients, with an independent development identity.
 - **Website.** `apps/avatar-web` is avatar.openrtc.app, one Cloudflare Worker
-  of static assets. `/` is the prerendered landing. `/app/` is the browser
+  of static assets. `/` is the prerendered landing. `/privacy/`, `/terms/` and
+  `/support/` are prerendered pages that need no JavaScript; the phone and web
+  apps link to them, and the App Store listing requires them. `/app/` is the browser
   controller: the phone's `MobileApp`, built from `apps/mobile` source with the
   site, behind the same account gate and on OpenRTC's browser/WASM runtime
   (`OpenRTC(...)` via `createBrowserOpenRtcClient`, never `openrtc/native` or
@@ -44,11 +46,10 @@ are in [docs/testing-strategy.md](docs/testing-strategy.md).
   (those verify workspace envelopes against the enrollment host epoch, not the
   account workspace id).
   `public/_headers` gives the landing a strict CSP and lifts it on `/app/*` and
-  `/assets/*`; `/app/` is `noindex`. Firebase Auth lists avatar.openrtc.app as
-  an authorized domain. The OpenRTC developer app's
-  `capabilityManifest.allowedOrigins` must include
-  `https://avatar.openrtc.app` (and local Vite origins used in development) or
-  browser assertion exchange returns 403. Desktop and web ship without a character model.
+  `/assets/*`; `/app/` is `noindex`. A deployment's Firebase Auth must
+  list the site as an authorized domain, and its OpenRTC app's
+  `capabilityManifest.allowedOrigins` must include the site's origin (and local
+  Vite origins used in development), or browser assertion exchange returns 403. Desktop and web ship without a character model.
 
 ## Contributor desktop
 
@@ -789,6 +790,15 @@ To retire or rename a profile:
   and results return to the conversation as report cards. Setup's profile
   refresh deletes the retired `advanced-delegation` plugin from existing
   installs.
+- **Teammate approvals.** A teammate's own approval request waits in that
+  teammate's gateway. While its worker thread runs, the desktop asks that
+  gateway every two seconds (`bot_approvals_read`, over Hermes' documented
+  `hermes gateway attach --json` and WebSocket), shows the request in the worker
+  thread on every device, and returns the answer (`bot_approval_answer`). It
+  joins the teammate's session only while a request waits: Hermes parks a
+  teammate's question for an attached viewer instead of declining it. Teammates
+  asked by other teammates, and work reconnected after an app restart, are not
+  watched; their requests time out.
 - **Worker results belong to one conversation.** When the conversation binds a
   companion session it records Hermes' newest Bot Chat admission as
   `botHistoryAfterSeq` in the binding. `read_bot_chat_history` returns only
@@ -1214,10 +1224,8 @@ To retire or rename a profile:
   has no files to search and is never sent one; the person presses Save there.
   To change files on another computer, that computer plans the change and names the
   exact files, the person approves them where they are asking, and the plan runs once
-  there if it still names the same files. The desktop shows its own approvals and
-  also records file approvals with the running reply
-  (`ConversationHostService.shareOwnerApprovals`), so the person can answer on the
-  phone. The first answer counts.
+  there if it still names the same files. The person can answer on the phone,
+  as with every change held for them (`ConversationHostService.syncHostApprovals`).
 - **Cross-profile status.** Every Hermes profile home enables the
   `assistant-status` plugin and its `assistant_status` toolset. The
   `avatar_profiles_status` tool runs `avatar profiles status`, which composes
@@ -1465,7 +1473,10 @@ The desktop host's streaming cadence is traceable with `ASSISTANT_DISPATCH_TRACE
   `model-configs put|remove`, `profiles put|remove`, `ollama residency set`,
   `devices revoke|restore`, `engines update`, `skills reset`, `ui call`) holds until the owner answers the composer approval
   card, bound to that exact command, single use, 150 s expiry
-  (`self_config_approval.rs`, `agent_ctl.rs`). Windows checks the app's job
+  (`self_config_approval.rs`, `agent_ctl.rs`). While a reply runs, the account's
+  other devices show the same request under it
+  (`ConversationHostService.syncHostApprovals`); the first answer wins. With
+  nothing running, or a request too long to show whole, only the desktop card asks. Windows checks the app's job
   object. macOS and Linux use the socket peer PID, owned process groups, and OS
   parent ancestry to recognize managed processes. Unix callers whose identity
   cannot be verified require approval for changes. A verified owner terminal

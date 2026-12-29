@@ -13,6 +13,8 @@ const trayOutput = resolve(root, '.artifacts/icon-generation/tray');
 execFileSync(process.execPath, [resolve(root, 'apps/desktop/node_modules/@tauri-apps/cli/tauri.js'),
   'icon', resolve(icons, 'tray.svg'), '--output', trayOutput, '--png', '64'], { stdio: 'inherit' });
 copyFileSync(resolve(trayOutput, '64x64.png'), resolve(icons, 'tray.png'));
+// `tauri icon` writes RGBA. App Store Connect rejects a 1024px icon with an alpha channel, so save
+// ios/AppIcon-512@2x.png as RGB after regenerating; scripts/tests/ios-privacy-manifest.test.mjs checks it.
 const mobile = resolve(root, 'apps/mobile/src-tauri/icons');
 mkdirSync(mobile, { recursive: true });
 copyFileSync(resolve(icons, 'icon.png'), resolve(mobile, 'icon.png'));

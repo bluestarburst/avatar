@@ -32,6 +32,18 @@ function nonNegativeInt(value: number | null | undefined): number | undefined {
     : undefined;
 }
 
+/** Hermes names why it recommends a model with a key; people read these sentences. */
+const RECOMMENDATION_REASONS: Record<string, string> = {
+  "product-default": "The recommended model for this hardware.",
+  "best-quality-resident": "The best model that fits in this computer's memory.",
+  "speed-gated-quality": "The best model that stays fast on this computer.",
+};
+
+function readableReason(value: string | null | undefined): string | undefined {
+  const reason = trimmed(value, 512);
+  return reason ? RECOMMENDATION_REASONS[reason] ?? reason : undefined;
+}
+
 function projectLocalRuntime(
   result: HermesLocalRuntimeStatusResult | undefined,
 ): DeviceLocalRuntimeProjection | undefined {
@@ -106,7 +118,7 @@ function projectLocalRuntime(
         }];
       })
     : undefined;
-  const reason = trimmed(result.auto?.reason ?? result.reason, 512);
+  const reason = readableReason(result.auto?.reason ?? result.reason);
   return {
     supported,
     running: Boolean(result.running),

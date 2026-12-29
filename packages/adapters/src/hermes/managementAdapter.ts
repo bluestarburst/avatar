@@ -382,6 +382,8 @@ export type HermesModelsCommand =
   | { operation: "configure"; configuration: AssistantTeamConfiguration }
   | { operation: "role_routing_status" }
   | { operation: "bot_chat_history_read"; sessionId: string; afterSeq?: number }
+  | { operation: "bot_approvals_read"; deliveries: { deliveryId: string; profileId: string }[] }
+  | { operation: "bot_approval_answer"; deliveryId: string; profileId: string; promptId: string; generation: number; choice: string }
   | { operation: "role_routing_save"; roleRouting: RoleRoutingConfiguration; localDeviceId?: string; applyLocalProfiles?: boolean }
   | { operation: "role_execute"; profileId: string; prompt: string; modelOverride?: HermesModelReference }
   | { operation: "goal_pause" | "goal_resume"; taskId: string }
@@ -413,6 +415,7 @@ export type HermesModelsCommand =
 export interface HermesModelsResult extends Partial<HermesModelsStatus> {
   changed?: boolean;
   botHistory?: import("../harnessAdapter.js").HermesBotChatHistory;
+  botApprovals?: { deliveryId: string; profileId: string; promptId: string; generation: number; command: string; description: string; choices: string[] }[];
   /** The app's own characters and this computer's Avatar mode; only `profile_read` of the Avatar profile reports them. */
   avatarCharacters?: { mode: "assistant" | "avatar"; assistant: { name: string; instructions: string }; avatar: { name: string; instructions: string } };
   status: "ok" | "busy" | "unsupported" | "unavailable" | "conflict";

@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { syncIosAppIcons } from "./lib/ios-app-icons.mjs";
+import { addIosPrivacyManifest } from "./lib/ios-privacy-manifest.mjs";
+import { addIosPublicKey } from "./lib/ios-public-key.mjs";
 import { patchIosCallInfo, patchIosFilesInfo } from "./ios-generated-project.mjs";
 
 // Tauri regenerates gen/apple; keep the Firebase iOS OAuth URL scheme and
@@ -10,12 +12,13 @@ import { patchIosCallInfo, patchIosFilesInfo } from "./ios-generated-project.mjs
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const apple = join(root, "apps/mobile/src-tauri/gen/apple");
 const spec = join(apple, "project.yml");
-const clientId = "624882169377-3mre9l207ttl01iaqurqhae720u1qh71.apps.googleusercontent.com";
-const reversedClientId = `com.googleusercontent.apps.${clientId.slice(0, -".apps.googleusercontent.com".length)}`;
-const publicKey = process.env.VITE_OPENRTC_API_KEY?.trim();
-if (publicKey && !/^pk_(?:live|test)_[A-Za-z0-9_-]+$/.test(publicKey)) {
-  throw new Error("VITE_OPENRTC_API_KEY must be an OpenRTC publishable app key.");
+// The iOS OAuth client of the Firebase project this build signs in to.
+const clientId = process.env.AVATAR_IOS_GOOGLE_CLIENT_ID?.trim();
+if (clientId && !/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(clientId)) {
+  throw new Error("AVATAR_IOS_GOOGLE_CLIENT_ID must be an iOS OAuth client ID.");
 }
+if (!clientId) console.warn("AVATAR_IOS_GOOGLE_CLIENT_ID is not set, so this build has no Google sign-in.");
+const publicKey = process.env.VITE_OPENRTC_API_KEY?.trim();
 
 let project;
 try {
@@ -32,7 +35,7 @@ function addAfter(marker, addition) {
 
 const versionLine = project.match(/^        CFBundleVersion: [^\n]+\n/m)?.[0];
 if (!versionLine) throw new Error("The generated iOS project has no bundle version.");
-addAfter(versionLine, `        GIDClientID: "${clientId}"\n`);
+if (clientId) addAfter(versionLine, `        GIDClientID: "${clientId}"\n`);
 project = patchIosFilesInfo(patchIosCallInfo(project));
 if (!project.includes("        CFBundleURLTypes:")) {
   addAfter(versionLine,
@@ -42,7 +45,10 @@ if (!project.includes("        CFBundleURLTypes:")) {
       + "              - openrtc-avatar\n"
       + "              - openrtc-assistant\n");
 }
-addAfter("              - openrtc-avatar\n", `              - ${reversedClientId}\n`);
+if (clientId) {
+  addAfter("              - openrtc-avatar\n",
+    `              - com.googleusercontent.apps.${clientId.slice(0, -".apps.googleusercontent.com".length)}\n`);
+}
 const entitlements = "    entitlements:\n      path: assistant-mobile_iOS/assistant-mobile_iOS.entitlements\n";
 if (!project.includes(entitlements + "      properties:\n")) {
   if (!project.includes(entitlements)) throw new Error("The generated iOS project has no entitlement section.");
@@ -58,16 +64,8 @@ project = project.replace(
   /      - path: Externals\n(?:        excludes:\n          - "\*\*\/\*\.a"\n)*/,
   '      - path: Externals\n        excludes:\n          - "**/*.a"\n',
 );
-// Xcode invokes the Rust build in a separate environment. Project build
-// settings carry the same publishable key as Vite; never pass account tokens.
-if (publicKey) {
-  const setting = `        VITE_OPENRTC_API_KEY: "${publicKey}"\n`;
-  if (/^        VITE_OPENRTC_API_KEY:.*\n/m.test(project)) {
-    project = project.replace(/^        VITE_OPENRTC_API_KEY:.*\n/m, setting);
-  } else {
-    addAfter("        ENABLE_BITCODE: false\n", setting);
-  }
-}
+if (publicKey) project = addIosPublicKey(project, publicKey);
+project = addIosPrivacyManifest(project);
 writeFileSync(spec, project);
 syncIosAppIcons();
 execFileSync("xcodegen", ["generate", "--spec", spec], { cwd: apple, stdio: "inherit" });

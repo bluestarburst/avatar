@@ -391,6 +391,8 @@ export class HermesHarnessCommandExecutor {
       case "device.runtimes.manageModels": {
         const commandFields = asRecord(command.command);
         if (typeof commandFields.operation !== "string" || !commandFields.operation) throw new Error("Invalid Hermes models command.");
+        // Another device answers approvals through the conversation, which binds the exact action and records who decided.
+        if (commandFields.operation === "bot_approval_answer") throw new Error("Approvals are answered in the conversation.");
         // Hermes owns the operation-specific command validation.
         return this.requireDeviceRuntimes().manageModels(commandFields as HermesModelsCommand);
       }

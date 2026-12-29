@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Hosted /app/ must ship exactly one OpenRTC browser WASM runtime and must not
-// embed the native-only factory string (same contract as Plutonium's hosted check).
+// embed the native-only factory string.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 

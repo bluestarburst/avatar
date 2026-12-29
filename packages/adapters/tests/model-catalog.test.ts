@@ -178,7 +178,7 @@ describe("device model catalog", () => {
         running: false,
         backend: null,
         availableBackends: ["cuda", "cpu"],
-        auto: { mode: "manual", status: "eligible", activeCandidateId: null, activeVariantId: null, cacheValid: false, recheckRecommended: false, reason: "Server stopped." },
+        auto: { mode: "manual", status: "eligible", activeCandidateId: null, activeVariantId: null, cacheValid: false, recheckRecommended: false, reason: "best-quality-resident" },
       },
     });
     expect(stoppedCatalog.connections.find((entry) => entry.connectionId === "llamacpp")?.models).toEqual([
@@ -198,6 +198,7 @@ describe("device model catalog", () => {
       running: false,
       mode: "manual",
       autoStatus: "eligible",
+      reason: "The best model that fits in this computer's memory.",
     });
 
     const unsupportedCatalog = buildDeviceModelCatalog({

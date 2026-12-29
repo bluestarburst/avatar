@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { hostedAccountPlatform, readAccountEntitlementDenial, setAccountDeviceProfile, accountDeviceProfile } from "../src/accountEntitlements.js";
 
 describe("account entitlement denials", () => {
@@ -19,6 +19,16 @@ describe("account entitlement denials", () => {
       limit: 2,
       devices: [{ deviceId: "laptop", name: "Old laptop", platform: "macos", lastSeenAt: "2026-11-02T08:30:00.000Z" }],
     });
+  });
+
+  it("tells an iPad, whose web view calls itself a Mac, from a Mac", () => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    const userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15";
+    vi.stubGlobal("navigator", { userAgent, maxTouchPoints: 5 });
+    expect(hostedAccountPlatform()).toBe("ios");
+    vi.stubGlobal("navigator", { userAgent, maxTouchPoints: 0 });
+    expect(hostedAccountPlatform()).toBe("macos");
+    vi.unstubAllGlobals();
   });
 
   it("reports a browser as web and keeps the device label bounded", () => {

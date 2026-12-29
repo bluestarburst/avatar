@@ -690,7 +690,8 @@ def register(ctx):
             continuity = await prompt('Still just chatting, Teto—what did you just ask me? No tools or tasks.', 'qa-continuity')
             assert 'day' in continuity['reply'].lower() and not any(denial in continuity['reply'].lower() for denial in ("didn't ask", "did not ask", "haven't asked")), continuity
             memory = await prompt('What is my name, and what do I like to do?', 'qa-memory')
-            assert 'bryant' in memory['reply'].lower() and any(v in memory['reply'].lower() for v in ('walk', 'avatar')), memory
+            owner = os.environ['ASSISTANT_E2E_OWNER_NAME'].lower()  # The name in the memory this run is given.
+            assert owner in memory['reply'].lower() and any(v in memory['reply'].lower() for v in ('walk', 'avatar')), memory
             preference = await prompt('What do I like doing for a quiet break away from coding?', 'qa-specific-preference')
             assert 'walk' in preference['reply'].lower(), preference
             ambiguity = await prompt('Please send it to them.', 'qa-ambiguity')

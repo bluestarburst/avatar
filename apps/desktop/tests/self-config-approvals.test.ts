@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { selfConfigApproval, sharedFileApprovals } from "../src/selfConfigApprovals.js";
+import { selfConfigApproval, heldSelfConfigApprovals } from "../src/selfConfigApprovals.js";
 
 describe("self-configuration approval card", () => {
   it("shows the agent's exact command with once-only choices", () => {
@@ -23,11 +23,14 @@ describe("self-configuration approval card", () => {
     expect(approval.allowAlways).toBeUndefined();
   });
 
-  it("gives the phone only changes to files, and only with every file named", () => {
+  it("gives the phone each change whole, and keeps one too long to show on this computer", () => {
     const row = (id: string, command: string, value: string) => ({ id, title: "Move this file?", detail: "No other file is replaced.", command,
       summary: [{ label: "Move", value }, { label: "On", value: "DESK" }] });
-    expect(sharedFileApprovals([row("a", "", "C:\\a.txt → C:\\b\\a.txt"), row("b", "avatar models pull x", "x"), row("c", "", "x".repeat(70_000))])).toEqual([
-      { id: "self-config:a", title: "Move this file?", description: "No other file is replaced.", command: "Move: C:\\a.txt → C:\\b\\a.txt\nOn: DESK" },
+    const once = { title: "Move this file?", allowSession: false, allowAlways: false };
+    expect(heldSelfConfigApprovals([row("a", "", "C:\\a.txt → C:\\b\\a.txt"), row("b", "avatar models pull x", "x"),
+      row("c", "", "x".repeat(70_000)), row("d", "avatar config apply", "x".repeat(16_000))])).toEqual([
+      { ...once, permissionRequestId: "self-config:a", description: "No other file is replaced.", command: "Move: C:\\a.txt → C:\\b\\a.txt\nOn: DESK" },
+      { ...once, permissionRequestId: "self-config:b", description: "No other file is replaced.\nMove: x\nOn: DESK", command: "avatar models pull x" },
     ]);
   });
 });

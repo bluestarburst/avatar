@@ -117,6 +117,7 @@ import {
   isAgentScreenFrameVisible,
   mainThreadId,
   parseConversationWorkspaceDiagnostics,
+  openApproval,
   recordedApprovalChoice,
   serializeConversationWorkspaceDiagnostics,
   transcriptMessages,
@@ -244,7 +245,7 @@ import { AssistantChatStage } from "@assistant/beautiful-ui/site/AssistantChatSt
 import { DockedApprovalPrompt } from "@assistant/beautiful-ui/site/BeautifulApprovalPrompt";
 import { findLatestPendingApprovalPrompt } from "@assistant/beautiful-ui/site/parseApprovalPrompt";
 import { ApprovalCenter, type PendingApproval } from "./components/ApprovalCenter.js";
-import { SELF_CONFIG_APPROVAL_PREFIX, selfConfigApproval, sharedFileApprovals } from "./selfConfigApprovals.js";
+import { SELF_CONFIG_APPROVAL_PREFIX, heldSelfConfigApprovals, selfConfigApproval } from "./selfConfigApprovals.js";
 import {
   canonicalJwk,
   desktopsToEnroll,
@@ -3542,7 +3543,14 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
     const approval = [...approvals, ...workspaceApprovals, ...selfConfigApprovals].find((candidate) => candidate.id === id);
     if (!approval) throw new Error("The permission is no longer available.");
     if (approval.kind === "self-config") {
-      if (!await decideNativeSelfConfigApproval(id.slice(SELF_CONFIG_APPROVAL_PREFIX.length), allow)) {
+      // Once the request also shows on other devices, one register settles whichever answer came first.
+      if (Object.values(desktopWorkspace.projections).some(({ approvals: shared, runs }) => shared.some(row =>
+        row.permissionRequestId === id && row.status === "pending"
+        && runs.some(run => run.runId === row.runId && run.state === "running")))) {
+        const controller = visibleLocalControllerRef.current;
+        if (!controller) throw new Error("The permission owner is unavailable.");
+        await controller.decideApproval(id, allow ? "allow_once" : "deny_once");
+      } else if (!await decideNativeSelfConfigApproval(id.slice(SELF_CONFIG_APPROVAL_PREFIX.length), allow)) {
         throw new Error("The configuration approval service is unavailable.");
       }
       setSelfConfigApprovals((current) => current.filter((candidate) => candidate.id !== id));
@@ -3846,7 +3854,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
       return conversationBusy({ runs: [run], streaming: [] });
     });
   const foregroundWork = pendingPromptCount > 0 || nativeVoiceState.active || nativeVoiceState.pending ||
-    Object.values(desktopWorkspace.projections).some(row => activeRuns(row).length > 0 || row.streaming.length > 0 || row.approvals.length > 0);
+    Object.values(desktopWorkspace.projections).some(row => activeRuns(row).length > 0 || row.streaming.length > 0 || row.approvals.some(openApproval));
   useEffect(() => {
     if (foregroundWork && isTauriEnvironment()) {
       void invoke("assistant_desktop_activity_mark", { source: "foreground" }).catch(() => {});
@@ -3899,7 +3907,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           return next.length === current.length && next.every((row, index) => row.id === current[index]?.id)
             ? current : next;
         });
-        await workspaceHostServiceRef.current?.shareOwnerApprovals(sharedFileApprovals(pending), async (id, allow) => {
+        await workspaceHostServiceRef.current?.syncHostApprovals(heldSelfConfigApprovals(pending), async (id, allow) => {
           if (!await decideNativeSelfConfigApproval(id.slice(SELF_CONFIG_APPROVAL_PREFIX.length), allow)) throw new Error("This approval is no longer available.");
         });
       } catch {
@@ -4419,9 +4427,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   const workspaceApprovals: PendingApproval[] = Object.values(desktopWorkspace.projections)
     .flatMap((projection) => projection.approvals.filter((approval) =>
       projection.runs.some((run) => run.runId === approval.runId && run.state === "running")))
-    // This computer already shows its own approvals. They are in the thread for the phone.
+    .filter(openApproval)
+    // This computer asks with the self-configuration card, which shows more than the shared one.
     .filter((approval) => !approval.permissionRequestId.startsWith(SELF_CONFIG_APPROVAL_PREFIX))
-    .filter((approval) => approval.status === "pending" || recordedApprovalChoice(approval.status))
     .map((approval) => ({
       id: `workspace:${approval.permissionRequestId}`,
       kind: "workspace",
@@ -4612,7 +4620,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           return {
             openRuns: rows.filter(row => activeRuns(row).length > 0).length + pendingPromptCount + (desktopWorkspaceReady ? 0 : 1),
             streaming: rows.reduce((n, row) => n + row.streaming.length, 0),
-            approvals: rows.reduce((n, row) => n + row.approvals.length, 0),
+            approvals: rows.reduce((n, row) => n + row.approvals.filter(openApproval).length, 0),
             voiceActive: nativeVoiceState.active || nativeVoiceState.pending,
             lastInputAtMs: lastInteraction.current,
           };

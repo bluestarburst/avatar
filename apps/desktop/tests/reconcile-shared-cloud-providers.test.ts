@@ -30,9 +30,9 @@ describe("planSharedCloudProviderReconcile", () => {
   it("disconnects unmanaged native custom endpoints that never entered the replica", () => {
     const plan = planSharedCloudProviderReconcile({
       rows: [{ kind: "cloud_provider_put", providerId: "anthropic" }],
-      configuredApiKeyIds: ["anthropic", "bryant-pro-edge0"],
+      configuredApiKeyIds: ["anthropic", "workstation-edge0"],
     });
-    expect(plan.disconnect).toEqual(["bryant-pro-edge0"]);
+    expect(plan.disconnect).toEqual(["workstation-edge0"]);
   });
 
   it("disconnects every configured API key when the replica has none", () => {

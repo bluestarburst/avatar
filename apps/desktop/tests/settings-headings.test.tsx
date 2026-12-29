@@ -54,8 +54,8 @@ describe("settings headings", () => {
   });
 
   it("leaves heading sizes to SettingsHeading in every settings file", () => {
-    // Whole-app shells and the sign-in screen only mount settings; settings.tsx defines the levels.
-    const exempt = /[\\/](?:AccountGate|MobileApp|settings|desktop[\\/]src[\\/]ui)\.tsx$/;
+    // Whole-app shells and the sign-in and consent screens only mount settings; settings.tsx defines the levels.
+    const exempt = /[\\/](?:AccountGate|AiConsent|MobileApp|settings|desktop[\\/]src[\\/]ui)\.tsx$/;
     const files = ["apps/desktop/src", "apps/mobile/src", "packages/ui/src"].flatMap(sources)
       .filter(file => !exempt.test(file))
       .map(file => ({ file, text: readFileSync(file, "utf8") }))

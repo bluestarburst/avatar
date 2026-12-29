@@ -30,7 +30,7 @@ async function published(path){
   });
  }
 }
-const pages={'/':{file:'index.html',marker:'One assistant.'},'/app/':{file:'app/index.html',marker:'Chat · Avatar'}};
+const pages={'/':{file:'index.html',marker:'One assistant.'},'/app/':{file:'app/index.html',marker:'Chat · Avatar'},'/privacy/':{file:'privacy/index.html',marker:'Privacy Policy'},'/terms/':{file:'terms/index.html',marker:'Terms of Service'},'/support/':{file:'support/index.html',marker:'Avatar Support'}};
 // A new deployment takes a few seconds to reach every edge.
 async function current(path,file){
  for(let attempt=1;;attempt++){
@@ -43,7 +43,7 @@ async function current(path,file){
 for(const [path,{file,marker}] of Object.entries(pages)){
  const {response,body}=await current(path,file);if(!body.includes(marker))throw Error(`Wrong page at ${path}`);
  const csp=response.headers.get('content-security-policy');
- if(path==='/'&&!csp?.includes("frame-ancestors 'none'"))throw Error('Missing landing security headers');
+ if(path!=='/app/'&&!csp?.includes("frame-ancestors 'none'"))throw Error('Missing landing security headers');
  if(path==='/app/'&&(csp||!response.headers.get('x-robots-tag')?.includes('noindex')))throw Error('The web app must carry noindex and no landing CSP');
  if(response.headers.get('x-frame-options')!=='DENY')throw Error(`Published ${path} can be framed`);
 }

@@ -1342,23 +1342,31 @@ function CreateHermesTaskSheet({
   );
 }
 
-export function MobileApprovalCenter({
-  approvals,
-  onDecision,
-}: {
-  approvals: Array<{
-    permissionRequestId: string;
-    title: string;
-    description: string;
-    command?: string | null;
-    allowSession?: boolean;
-    allowAlways?: boolean;
-  }>;
+interface MobileApproval {
+  permissionRequestId: string;
+  title: string;
+  description: string;
+  command?: string | null;
+  allowSession?: boolean;
+  allowAlways?: boolean;
+}
+
+/** Every request that waits: each one expires by itself, so none may hide behind another. */
+export function MobileApprovalCenter({ approvals, onDecision }: {
+  approvals: MobileApproval[];
   onDecision(id: string, decision: ApprovalChoice | "cancel"): Promise<void>;
 }) {
-  const [error, setError] = useState("");
   if (approvals.length === 0) return null;
-  const approval = approvals[0]!;
+  return <div className="mx-auto mb-2 grid max-h-[60dvh] w-full max-w-[720px] gap-2 overflow-y-auto">
+    {approvals.map((approval) => <MobileApprovalRequest key={approval.permissionRequestId} approval={approval} onDecision={onDecision} />)}
+  </div>;
+}
+
+function MobileApprovalRequest({ approval, onDecision }: {
+  approval: MobileApproval;
+  onDecision(id: string, decision: ApprovalChoice): Promise<void>;
+}) {
+  const [error, setError] = useState("");
   async function decide(decision: ApprovalChoice) {
     setError("");
     try {
@@ -1368,7 +1376,7 @@ export function MobileApprovalCenter({
     }
   }
   return (
-    <section className="mx-auto mb-2 w-full max-w-[720px]" aria-label="Approval request">
+    <section aria-label="Approval request">
       <ApprovalCard liveApproval={{
         title: approval.title,
         detail: approval.description,
@@ -2494,7 +2502,7 @@ function mobileLocalAutoStatusLabel(runtime: DeviceLocalRuntimeProjection): stri
     case "ready":
       return "Ready";
     case "eligible":
-      return "Eligible (stopped)";
+      return "Not running";
     case "installing":
       return "Setting up";
     case "stale":

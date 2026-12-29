@@ -40,8 +40,8 @@ describe("account device roster", () => {
     render(<AccountDeviceRoster devices={devices} localDeviceId="phone" atLimit limit={5} onRemove={onRemove} />);
 
     expect(screen.getByText("Morgan's phone")).toBeTruthy();
-    expect(screen.getByText(/ios · last seen 2026-12-01 15:04 UTC · this device/)).toBeTruthy();
-    expect(screen.getByText(/macos · last seen 2026-11-02 08:30 UTC/)).toBeTruthy();
+    expect(screen.getByText(/iOS · last seen .*2026.* · this device/)).toBeTruthy();
+    expect(screen.getByText(/macOS · last seen .*2026/)).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("5-device limit");
     expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
 

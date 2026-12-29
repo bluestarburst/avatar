@@ -137,10 +137,10 @@ describe("desktop replicated history wiring", () => {
   });
 
   it.each([
-    { spawn: ["bryant-pro"], connected: [], executor: "bryant-pro" },
-    { spawn: ["offline", "bryant-pro"], connected: ["bryant-pro"], executor: "bryant-pro" },
-    { spawn: ["host", "bryant-pro"], connected: ["bryant-pro"], executor: "host" },
-    { spawn: [], connected: ["bryant-pro"], executor: "bryant-pro" },
+    { spawn: ["workstation"], connected: [], executor: "workstation" },
+    { spawn: ["offline", "workstation"], connected: ["workstation"], executor: "workstation" },
+    { spawn: ["host", "workstation"], connected: ["workstation"], executor: "host" },
+    { spawn: [], connected: ["workstation"], executor: "workstation" },
     { spawn: [], connected: [], executor: "host" },
   ])("queues for $executor with preferred computers $spawn and connected computers $connected", async ({ spawn, connected, executor }) => {
     const native = nativeStore();
@@ -156,7 +156,7 @@ describe("desktop replicated history wiring", () => {
         if (request.type === "model_configs") return [{
           kind: "model_config_put", configId: "default", name: "Default",
           entries: [
-            { kind: "local", deviceId: "bryant-pro", engine: "llamacpp", model: "inkling-2-mini" },
+            { kind: "local", deviceId: "workstation", engine: "llamacpp", model: "inkling-2-mini" },
             { kind: "local", deviceId: "host", engine: "ollama", model: "test-model" },
           ],
         }];
@@ -168,10 +168,10 @@ describe("desktop replicated history wiring", () => {
         return native.invoke(request);
       },
       accountId: "account-uid", hostDeviceId: "host", hostDisplayName: "MacBook",
-      listPairedDevices: async () => [record("bryant-pro")],
+      listPairedDevices: async () => [record("workstation")],
       routes: () => ({ connectedDevices: connected.map(deviceId => ({ deviceId })) }), send: async () => undefined, committed,
     });
-    expect(await history.hasRemoteExecutor("assistant-companion")).toBe(executor === "bryant-pro" && connected.includes(executor));
+    expect(await history.hasRemoteExecutor("assistant-companion")).toBe(executor === "workstation" && connected.includes(executor));
     await history.execution!.submitLocalTurn("assistant-companion", "Use Windows-Host");
     expect(native.requests).toContainEqual(expect.objectContaining({
       type: "author", streamId: "thread:assistant-companion", event: expect.objectContaining({
