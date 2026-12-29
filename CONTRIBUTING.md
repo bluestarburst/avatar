@@ -126,40 +126,16 @@ directory; that override is rejected by non-debug desktop builds.
 
 ## Website
 
-`apps/avatar-web` builds avatar.openrtc.app: the landing at `/` and the
-browser app at `/app/`, which is the current phone app built from
-`apps/mobile` source. Every deploy rebuilds both, so the browser app always
-matches the commit you deploy.
+`apps/avatar-web` builds the website: the landing at `/`, the legal and support
+pages, and the browser app at `/app/`, which is the current phone app built from
+`apps/mobile` source.
 
 ```bash
 pnpm --filter @assistant/avatar-web dev   # http://127.0.0.1:4590/ and /app/
-pnpm avatar:web:deploy:dry-run            # test, build, check, wrangler dry run
-pnpm avatar:web:deploy                    # publish, then verify the live site
+pnpm avatar:web:build
 ```
 
-The deploy reads the public client values (`VITE_OPENRTC_API_KEY`,
-`VITE_ASSISTANT_FIREBASE_*`) and `CLOUDFLARE_ACCOUNT_ID` from the repository
-variables, so a local `.env` never reaches production. Wrangler needs a login
-or `CLOUDFLARE_API_TOKEN`. `scripts/verify-avatar-web.mjs` then checks that
-the live landing, web app entry script and headers equal the local build.
-The **Avatar website** workflow runs the same script; dispatching it needs
-owner approval.
-
-## OpenRTC Source Co-Development
-
-Use the full workspace only when changing OpenRTC native bridge code and
-Assistant together:
-
-```bash
-git clone --recurse-submodules https://github.com/bluestarburst/openrtc-workspace.git
-cd openrtc-workspace
-corepack enable
-pnpm install
-pnpm --dir assistant test:workspace:openrtc-native-contracts
-```
-
-Do not copy Plutonium, portfolio, notebook, sample-game, proxy, or boilerplate
-credentials into Assistant.
+Deployment is done by the maintainers and is not part of this repository.
 
 ## Validate Before PR
 

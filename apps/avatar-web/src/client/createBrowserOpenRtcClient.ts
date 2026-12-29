@@ -2,8 +2,7 @@ import { OpenRTC, type Options, type Client } from "openrtc";
 
 /**
  * Hosted web controller factory. Always the published browser/WASM OpenRTC
- * client — never openrtc/native or the Tauri IPC bridge (see Plutonium's
- * createPlutoOpenRtcClient when bridge is null).
+ * client — never openrtc/native or the Tauri IPC bridge.
  */
 export async function createBrowserOpenRtcClient(options: Options): Promise<Client> {
   return OpenRTC({

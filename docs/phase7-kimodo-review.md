@@ -15,7 +15,7 @@ Decision date: 2026-12-21 · Milestone: `P7.1` · Tracker: [avatar-living-charac
 ## 2. Local Requirements & Host Headroom
 
 - **Total optional disk download:** **~2.40 GB** (`1.13 GB` Kimodo-SOMA + `~1.20 GB` Qwen3-0.6B + `67 MB` adapter) plus Python/PyTorch/CUDA (or a quantized `kimodo.cpp` binary).
-- **Local host (`BRYANT-PRO`, RTX 4090 24.5 GB VRAM):**
+- **Measured desktop host (RTX 4090, 24.5 GB VRAM):**
   - Local `llama-server` (`Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS`) uses **~19.8 GB VRAM**, leaving **~4.7 GB free VRAM**.
   - `Kimodo-SOMA-RP-v1` + `Qwen3-0.6B` adapter fits in that ~4.7 GB headroom (`~1.86–2.43 GB` bf16; `~0.85 GB` 4-bit), whereas stock Kimodo with Llama-3-8B (`~17.2 GB`) does **not** fit alongside local inference.
   - On 8–16 GB laptops or CPU-only devices, procedural motion + IK (`0 VRAM`, `0.0022 ms` p95) remains mandatory.

@@ -78,7 +78,7 @@ describe.skipIf(!replicaHarnessAvailable)("a phone's prompt to an agent's main t
 describe("mobile/web agentPromptSubmission model-config routing", () => {
   const conversation: ProfileTemplate = {
     templateId: "assistant-companion", displayName: "Conversation", description: "", instructions: "",
-    protected: true, spawnDeviceIds: [], modelConfigId: "bryant-ollama", startingTemplate: null,
+    protected: true, spawnDeviceIds: [], modelConfigId: "workstation-ollama", startingTemplate: null,
   };
 
   it("skips an offline first assignment for the next permitted online executor", () => {
@@ -104,17 +104,17 @@ describe("mobile/web agentPromptSubmission model-config routing", () => {
       enrolledHostEpoch: "macbook-epoch",
       agent: conversation,
       modelConfig: {
-        configId: "bryant-ollama",
+        configId: "workstation-ollama",
         name: "WINDOWS-HOST Qwen",
         entries: [
-          { kind: "local", deviceId: "bryant-pro", engine: "ollama", model: "qwen3.5:4b" },
+          { kind: "local", deviceId: "workstation", engine: "ollama", model: "qwen3.5:4b" },
           { kind: "local", deviceId: "macbook", engine: "ollama", model: "gemma4:latest" },
         ],
       },
-      connectedDeviceIds: new Set(["macbook", "bryant-pro"]),
+      connectedDeviceIds: new Set(["macbook", "workstation"]),
       nowMs: 1_000,
     });
-    expect(submission.executorDeviceId).toBe("bryant-pro");
+    expect(submission.executorDeviceId).toBe("workstation");
     expect(submission.turn.expectedExecutorEpoch).toBeNull();
   });
 
@@ -130,10 +130,10 @@ describe("mobile/web agentPromptSubmission model-config routing", () => {
       enrolledHostEpoch: "macbook-epoch",
       agent: conversation,
       modelConfig: {
-        configId: "bryant-ollama",
+        configId: "workstation-ollama",
         name: "WINDOWS-HOST Qwen",
         entries: [
-          { kind: "local", deviceId: "bryant-pro", engine: "ollama", model: "qwen3.5:4b" },
+          { kind: "local", deviceId: "workstation", engine: "ollama", model: "qwen3.5:4b" },
           { kind: "local", deviceId: "macbook", engine: "ollama", model: "gemma4:latest" },
         ],
       },

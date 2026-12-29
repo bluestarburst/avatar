@@ -113,7 +113,7 @@ cause; do not reset the user’s Hermes home to “try again.”
 
 ## Enrolled inference — never OpenRTC Proxy
 
-Cross-device model access (Mac client → Windows-Host host, OpenCode/T3, etc.)
+Cross-device model access (Mac client → Windows host, OpenCode/T3, etc.)
 uses **only** Avatar's enrolled inference path: the client's loopback OpenAI
 adapter forwards HTTP over Avatar's existing OpenRTC mesh
 (`assistant.inference.v1` / `inference.request`) to the opt-in host. That mesh
@@ -151,4 +151,4 @@ Hermes owns.
   values and local process settings. Keep `OPENRTC_SECRET_KEY`, provider API
   keys, service accounts and signing material in the secret store.
 - Assistant's dev, staging and prod identities are its own. Never reuse
-  Plutonium, Portfolio or OpenRTC operator credentials.
+  another product's or OpenRTC operator credentials.

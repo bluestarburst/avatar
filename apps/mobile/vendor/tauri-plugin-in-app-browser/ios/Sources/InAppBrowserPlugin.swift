@@ -75,7 +75,7 @@ private final class AppleAuthorizationDelegate: NSObject, ASAuthorizationControl
               let idToken = String(data: tokenData, encoding: .utf8),
               !idToken.isEmpty else {
             completion(.failure(NSError(
-                domain: "PlutoniumNativeAuth",
+                domain: "AvatarNativeAuth",
                 code: 1,
                 userInfo: [NSLocalizedDescriptionKey: "Apple did not return an identity token"]
             )))
@@ -140,7 +140,7 @@ class InAppBrowserPlugin: Plugin {
         let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
         guard status == errSecSuccess else {
             throw NSError(
-                domain: "PlutoniumNativeAuth",
+                domain: "AvatarNativeAuth",
                 code: Int(status),
                 userInfo: [NSLocalizedDescriptionKey: "Secure random generation failed"]
             )

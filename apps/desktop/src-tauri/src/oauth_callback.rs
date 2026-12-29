@@ -15,7 +15,7 @@ pub struct OAuthCallbackState {
     pending: Mutex<Option<String>>,
 }
 
-// Start once at desktop startup, as Plutonium does. The listener never runs
+// Start once at desktop startup. The listener never runs
 // in a release build; a failed bind leaves provider auth visibly unavailable.
 pub fn start_debug_callback_server(app: AppHandle) -> Result<u16, String> {
     if !cfg!(debug_assertions) {
