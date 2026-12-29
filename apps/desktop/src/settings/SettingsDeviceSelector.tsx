@@ -62,7 +62,7 @@ export function SettingsDeviceSelector({ devices, value, plain, onChange }: {
   onChange(id: string): void;
 }) {
   if (devices.length < 2) return null;
-  return <div className={cn("flex flex-wrap items-center gap-2 text-sm text-muted-foreground", !plain && "px-5")}>
+  return <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
     {plain ? null : <span>Settings for</span>}
     <SelectControl label="Device" size="sm" className="w-auto min-w-36 max-w-full" value={value} onChange={onChange}
       options={devices.map((device) => ({ id: device.id, label: device.name, description: device.local ? "This device" : device.online ? "Online" : "Offline" }))} />

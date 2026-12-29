@@ -1,7 +1,7 @@
 import { ChevronLeft } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ProviderIcon } from "../components/ProviderIcon.js";
-import { Badge, Button, cn } from "../design/index.js";
+import { Badge, Button, SettingsHeading, cn } from "../design/index.js";
 
 /*
  * The provider shelf and the page behind each tile. A tile and its page are the
@@ -28,9 +28,9 @@ export function ProviderPages({ aside, children }: {
     last.current = open;
   }, [open]);
   return <Pages.Provider value={value}>
-    <div ref={root} className="grid min-w-0 gap-10">
-      {open ? <div className="-mx-2 -mb-4 flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <Button ref={back} variant="ghost-muted" size="sm" onClick={() => setOpen(undefined)}>
+    <div ref={root} className="grid min-w-0 gap-8">
+      {open ? <div className="-mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <Button ref={back} variant="ghost-muted" size="sm" className="-ms-3" onClick={() => setOpen(undefined)}>
           <ChevronLeft aria-hidden="true" />All providers
         </Button>
         {aside}
@@ -50,12 +50,12 @@ export function ProviderStatement({ title, children, lit, action }: {
 }) {
   const { open, aside } = useProviderPages();
   if (open) return null;
-  return <section aria-label="Your AI" className="grid min-w-0 gap-6 px-1 pb-2 pt-4">
+  return <section aria-label="Your AI" className="grid min-w-0 gap-5">
     <div className="grid min-w-0 gap-2.5" role="status">
-      <h2 className="flex min-w-0 items-center gap-3.5 text-display font-medium tracking-tight text-foreground">
+      <SettingsHeading level="feature" className="flex items-center gap-3">
         {title}
         {lit ? <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-success shadow-[0_0_14px_3px_color-mix(in_srgb,var(--ds-success)_45%,transparent)]" /> : null}
-      </h2>
+      </SettingsHeading>
       {children ? <div className="max-w-[28rem] text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">{children}</div> : null}
     </div>
     {action || aside ? <div className="flex min-w-0 flex-wrap items-center gap-2">{action}{aside}</div> : null}
@@ -77,9 +77,9 @@ export function ProviderGrid({ title, description, status, loading, children }: 
   useEffect(() => setCaption(undefined), [open]);
   return <Caption.Provider value={setCaption}>
     <section aria-label={title} className={open ? "contents" : "grid min-w-0 gap-4"}>
-      {open ? null : <header className="grid gap-3 px-1">
+      {open ? null : <header className="grid gap-3">
         <div className="grid min-w-0 gap-0.5">
-          <h3 className="text-sm font-medium text-foreground">{title}</h3>
+          <SettingsHeading level="section">{title}</SettingsHeading>
           <p className="text-xs text-muted-foreground">
             <span className={caption ? "sr-only" : undefined}>{description}</span>
             {caption ? <span aria-hidden="true">{caption}</span> : null}
@@ -142,14 +142,14 @@ export function ProviderCard({ id, provider, kind, name, label, description, bad
     </button>;
   }
   return <div role="group" aria-label={`${name} settings`} className="grid min-w-0 gap-6">
-    <div className="flex min-w-0 flex-wrap items-center gap-4 px-1">
+    <div className="flex min-w-0 flex-wrap items-center gap-4">
       <ProviderIcon provider={provider} kind={kind} className="size-9 shrink-0 text-foreground" />
       <div className="grid min-w-0 flex-[1_1_14rem] gap-0.5">
-        <h2 className="flex flex-wrap items-center gap-2 text-xl font-medium tracking-tight text-foreground">
+        <SettingsHeading level="feature" className="flex flex-wrap items-center gap-2">
           {name}
           {badge ? <Badge variant={badge.variant}>{badge.label}</Badge> : null}
           {isDefault ? <Badge variant="info">Default</Badge> : null}
-        </h2>
+        </SettingsHeading>
         <p className="text-sm text-muted-foreground">{description}</p>
       </div>
       {action}

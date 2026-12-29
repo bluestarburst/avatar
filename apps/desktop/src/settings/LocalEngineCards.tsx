@@ -180,7 +180,7 @@ export function LocalEngineCards({ client, runtime, chats, download, onSnapshot,
 
   const here = client.local ? "this computer" : "that computer";
   const setup = (label: string, variant: "default" | "ghost-muted") => autoPlan && client.online
-    ? <Button variant={variant} size={variant === "default" ? "default" : "sm"} className={variant === "default" ? undefined : "-ms-2.5"} disabled={autoBusy} onClick={() => void runAutoSetup()}>{label}</Button> : null;
+    ? <Button variant={variant} size={variant === "default" ? "default" : "sm"} className={variant === "default" ? undefined : "-ms-3.5"} disabled={autoBusy} onClick={() => void runAutoSetup()}>{label}</Button> : null;
   const primary = chats?.local ?? autoPlan?.steps[0];
   const state = primary && states[primary.engine];
   // Without a saved choice, only an engine that is running shows that this computer is set up.

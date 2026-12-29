@@ -194,6 +194,23 @@ through `apps/desktop/src/design/index.ts`. No T3 Code package, color palette,
 settings behavior or data flow was imported. The font stack applies to settings
 only; chat keeps its bundled fonts.
 
+### Settings headings
+
+Every settings title goes through `SettingsHeading` in `packages/ui/src/settings.tsx`;
+`SettingsLayout` and `SettingsSection` already use it.
+
+| Level | Size | Use |
+| --- | --- | --- |
+| `page` | 28px | The page title, once, drawn by the layout |
+| `feature` | 20px | The one thing a page or subpage opens with |
+| `section` | 16px | The name of a card or group |
+| row title | 14px | `SettingsRow` and `ToggleField` |
+
+Headings, and any text outside a card, start at the left edge of the column,
+level with the cards. Do not add left padding to them.
+`apps/desktop/tests/settings-headings.test.tsx` fails when a level is not
+smaller than the one above it, or when a settings file sizes its own heading.
+
 ## Source-installed conversation patterns
 
 `@assistant/ui` keeps its conversation presentation source for other consumers

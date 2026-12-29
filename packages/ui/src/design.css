@@ -209,8 +209,9 @@
    *   text-xs  12px  descriptions, helper/error text, metadata
    *   text-sm  14px  body, labels, controls, settings row titles, chat
    *   text-base 16px section titles
-   *   text-xl  20px  page titles
-   *   text-display 28px  one opening statement on a page
+   *   text-xl  20px  what a page or subpage opens with
+   *   text-display 28px  page titles, and nothing else on the page
+   * In settings, use SettingsHeading instead of picking a heading size.
    */
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 1rem;

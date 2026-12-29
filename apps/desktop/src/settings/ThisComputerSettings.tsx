@@ -7,7 +7,7 @@ import { InferenceHostingSettings } from "../components/InferenceHostingSettings
 import { LaunchAtLoginSettings } from "../components/LaunchAtLoginSettings.js";
 import { RuntimeInstallationsSettings } from "../components/RuntimeInstallationsSettings.js";
 import { SetupActivity } from "../components/SetupActivity.js";
-import { Button, SelectControl, SettingsRow, SettingsSection, StatusText } from "../design/index.js";
+import { Button, SelectControl, SettingsHeading, SettingsRow, SettingsSection, StatusText } from "../design/index.js";
 import type { DeviceRuntimeClient } from "./deviceRuntimeClient.js";
 import { OpenCodeSettings } from "./OpenCodeSettings.js";
 import { useDeviceRuntime } from "./useDeviceRuntime.js";
@@ -82,9 +82,9 @@ export function ThisComputerSettings({ client, replica, onSaved, onOpenProviders
     {error ? <StatusText role="alert" tone="error">{error}</StatusText> : null}
     <div className="grid min-w-0 gap-8">
       <fieldset disabled={!client.online} className="grid min-w-0 gap-8 border-0 p-0">
-        {snapshot ? <StatusText role="status" aria-label="Detected local engine" className="px-5">{detail}</StatusText> : null}
+        {snapshot ? <StatusText role="status" aria-label="Detected local engine">{detail}</StatusText> : null}
         <section aria-label="Setup status and diagnostics" className="grid gap-2">
-          <h2 className="px-5 text-sm font-medium leading-6 text-muted-foreground">Setup</h2>
+          <SettingsHeading level="section">Setup</SettingsHeading>
           <SetupActivity logs={[]} setup={setup} nativeDiagnostics={client.local} liveRuntimeProgress
             download={component?.component && component.completed != null ? { component: component.component, completed: component.completed, total: component.total ?? undefined } : undefined}
             modelDownload={modelDownload?.model && modelDownload.phase === "downloading" ? { ...modelDownload, model: modelDownload.model } : undefined}

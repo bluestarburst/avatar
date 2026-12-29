@@ -4,6 +4,31 @@ import { Switch } from "./switch.js";
 import { cn } from "./lib/utils.js";
 
 /*
+ * Settings headings. Each level is smaller than the one above it, so nothing on
+ * a page can outgrow its title. Settings files must not size their own headings
+ * (enforced by apps/desktop/tests/settings-headings.test.tsx):
+ *   page     28px  the page title, once, drawn by SettingsLayout
+ *   feature  20px  the one thing a page or subpage opens with
+ *   section  16px  the name of a card or group
+ * Row titles inside a card are 14px. Headings and any text outside a card start
+ * at the column's left edge, level with the cards: give them no left padding.
+ */
+export const settingsHeadingLevels = {
+  page: { tag: "h1", className: "text-display font-semibold tracking-tight" },
+  feature: { tag: "h2", className: "text-xl font-semibold" },
+  section: { tag: "h2", className: "text-base font-semibold" },
+} as const;
+
+export function SettingsHeading({ level, className, ...props }: Omit<ComponentProps<"h2">, "className"> & {
+  level: keyof typeof settingsHeadingLevels;
+  /** Layout only (flex, gap); size, weight and colour come from the level. */
+  className?: string;
+}) {
+  const { tag: Tag, className: levelClass } = settingsHeadingLevels[level];
+  return <Tag data-settings-heading={level} className={cn("min-w-0 text-foreground [overflow-wrap:anywhere]", className, levelClass)} {...props} />;
+}
+
+/*
  * Settings composition after t3code's settingsLayout (MIT,
  * apps/web/src/components/settings/settingsLayout.tsx). A section is a titled
  * borderless card of rows. Every row is at least 56px tall with the same inset;
@@ -20,11 +45,11 @@ export function SettingsSection({ title, description, icon: Icon, actions, heade
 }) {
   const headingId = useId();
   return <section data-slot="settings-section" aria-labelledby={props["aria-label"] || !title ? undefined : headingId} className={cn("grid min-w-0 gap-2.5", className)} {...props}>
-    {title || description || headerAction ? <header className="flex min-h-7 items-end justify-between gap-4 px-5">
+    {title || description || headerAction ? <header className="flex min-h-7 items-end justify-between gap-4">
       <div className="grid min-w-0 gap-0.5">
-        {title ? <h2 id={headingId} className="flex items-center gap-2 text-sm font-medium leading-6 text-muted-foreground">
+        {title ? <SettingsHeading level="section" id={headingId} className="flex items-center gap-2">
           {Icon ? <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" /> : null}{title}
-        </h2> : null}
+        </SettingsHeading> : null}
         {description ? <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{description}</p> : null}
       </div>
       {headerAction ? <div className="flex shrink-0 items-center gap-2">{headerAction}</div> : null}

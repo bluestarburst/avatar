@@ -235,6 +235,6 @@ function ExternalApi() {
         control={<span aria-live="polite" className="text-muted-foreground">{snapshot.activeRequests} active · {snapshot.acceptedRequests} accepted · {snapshot.rejectedRequests} rejected</span>} />
     </SettingsSection>
     </> : null}
-    {message ? <p role="status" className="px-1 text-xs text-muted-foreground">{message}</p> : null}
+    {message ? <p role="status" className="text-xs text-muted-foreground">{message}</p> : null}
   </>;
 }
