@@ -45,12 +45,18 @@ describe("mobile Devices settings", () => {
     expect(screen.getByRole("group", { name: "Remove Old Laptop" })).toBeTruthy();
   });
 
-  it("hides offline OpenRTC presence ghosts that are outside the cloud account ledger", () => {
+  it("shows each account device once with its live status, and hides offline ghosts outside the account", () => {
     const ghosts = [
       ...account,
       { deviceId: "ghost", openRtcDeviceId: "rtc-ghost", displayName: "Old Laptop", platform: "macos" as const, online: false },
     ];
-    render(<DevicesSettings devices={online} accountDevices={ghosts} accountLedgerIds={["desk", "laptop"]} localDeviceId="phone" />);
+    render(<DevicesSettings devices={online} accountDevices={ghosts} localDeviceId="phone" enrolledHostDeviceId="desk" account={{
+      devices: [["phone", "This phone"], ["rtc-desk", "Studio Desktop"], ["laptop", "Old Laptop"]].map(([deviceId, name]) => ({ deviceId: deviceId!, name: name!, platform: "macos", lastSeenAt: "2026-12-20T10:00:00.000Z" })),
+      removedDevices: [], onRemove: vi.fn(), onRestore: vi.fn(),
+    }} />);
+    expect(screen.getAllByText("Studio Desktop")).toHaveLength(1);
+    expect(screen.getByText("online · answering chats")).toBeTruthy();
+    expect(screen.getByText(/^macOS · last seen /u)).toBeTruthy();
     expect(screen.getAllByText("Old Laptop")).toHaveLength(1);
     expect(screen.queryByText("ghost")).toBeNull();
   });

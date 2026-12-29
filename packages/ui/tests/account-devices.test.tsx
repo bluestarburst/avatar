@@ -2,7 +2,7 @@
 
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AccountDeviceRoster, useAccountDeviceLedger } from "../src/AccountDevices.js";
+import { AccountDeviceRoster, accountDeviceNotice, useAccountDeviceLedger } from "../src/AccountDevices.js";
 
 const account = vi.hoisted(() => ({ listed: [] as { deviceId: string }[], refuse: false, registered: [] as string[], denial: null as object | null, listeners: new Set<() => void>() }));
 vi.mock("@assistant/core/auth", async (original) => ({
@@ -37,17 +37,18 @@ const devices = [
 describe("account device roster", () => {
   it("shows the name, platform, and last seen time, and removes a stale device", async () => {
     const onRemove = vi.fn(async () => undefined);
-    render(<AccountDeviceRoster devices={devices} localDeviceId="phone" atLimit limit={5} onRemove={onRemove} />);
+    render(<AccountDeviceRoster devices={devices} localDeviceId="phone" notice={accountDeviceNotice({ atLimit: true, limit: 5 })} onRemove={onRemove} />);
 
     expect(screen.getByText("Morgan's phone")).toBeTruthy();
-    expect(screen.getByText(/iOS · last seen .*2026.* · this device/)).toBeTruthy();
+    expect(screen.getByText("This device")).toBeTruthy();
     expect(screen.getByText(/macOS · last seen .*2026/)).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("5-device limit");
-    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Remove / })).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Old laptop" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove device" }));
     await waitFor(() => expect(onRemove).toHaveBeenCalledWith("laptop"));
+    expect((await screen.findByRole("status")).textContent).toBe("Old laptop was removed.");
   });
 
   it("restores a removed device, but not the one in use", async () => {

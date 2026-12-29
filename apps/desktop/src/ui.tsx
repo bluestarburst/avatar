@@ -59,7 +59,7 @@ import { useOnboarding } from "./onboarding/useOnboarding.js";
 import { setupVisibilityEvent } from "./useNativeSetup.js";
 import { DEFAULT_MAX_VRAM_PERCENT } from "@assistant/core/harness-fleet";
 import { motion, useReducedMotion } from "framer-motion";
-import { AccountDeviceRoster, HostUpdatesSettings, AssistantCallPanel, ChatDiagnosticsBar, reachableDeviceIds, resolveChatDiagnostics, useAccountDeviceLedger, useForgottenDevices, useModelConfigs, useProfileTemplates } from "@assistant/ui";
+import { accountDeviceNotice, HostUpdatesSettings, AssistantCallPanel, ChatDiagnosticsBar, reachableDeviceIds, resolveChatDiagnostics, useAccountDeviceLedger, useForgottenDevices, useModelConfigs, useProfileTemplates } from "@assistant/ui";
 import { lastAccountEntitlementDenial, subscribeAccountEntitlementDenial } from "@assistant/core/auth";
 import { getAvatarMode, nativeAppMaintenance, setCharacterHere } from "./tauriBridge.js";
 import * as tauriBridge from "./tauriBridge.js";
@@ -4765,25 +4765,17 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
   const entitlementBlocked = entitlementDenial?.reason === "device-limit"
     || entitlementDenial?.reason === "hosted-cap"
     || entitlementDenial?.reason === "device-revoked";
-  const desktopDevices = <>
-    {accountLedger.ready ? <AccountDeviceRoster
-      devices={accountLedger.devices}
-      localDeviceId={localDeviceId}
-      atLimit={accountLedger.atLimit}
-      limit={accountLedger.limit}
-      message={accountLedger.message || (entitlementBlocked ? entitlementDenial?.message : "")}
-      removedDevices={accountLedger.removedDevices}
-      onRemove={accountLedger.remove}
-      onRestore={accountLedger.restore}
-    /> : null}
-    <EnrolledDevices snapshot={meshSnapshot} localDeviceId={localDeviceId} localName={localDisplayName}
+  const desktopDevices = <EnrolledDevices snapshot={meshSnapshot} localDeviceId={localDeviceId} localName={localDisplayName}
     forked={forkedDevices}
     hostReady={hostPairingReady && meshStarted}
     startupFailure={meshStartFailed ? meshStartupDiagnostic || "Device sync could not start." : undefined}
     pairedDevices={pairedDevices} forgotten={forgottenDevices}
-    accountLedgerIds={accountLedger.ready ? accountLedger.devices.map(device => device.deviceId) : undefined}
-    onRevoke={revokeAuthorizedDevice} onRestore={restoreAuthorizedDevice} onRemove={removeOfflineDevice} />
-  </>;
+    account={accountLedger.ready ? {
+      devices: accountLedger.devices, removedDevices: accountLedger.removedDevices,
+      notice: accountDeviceNotice({ ...accountLedger, message: accountLedger.message || (entitlementBlocked ? entitlementDenial?.message : "") }),
+      onRemove: accountLedger.remove, onRestore: accountLedger.restore,
+    } : undefined}
+    onRevoke={revokeAuthorizedDevice} onRestore={restoreAuthorizedDevice} onRemove={removeOfflineDevice} />;
 
   return (
     <div ref={presentationShellRef} style={{ display: "contents" }} data-assistant-shell-open={presentationShellOpen ? "true" : "false"}>
@@ -5268,9 +5260,9 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
               && device.capabilities.some(c => c.id === "assistant.inference.v1" && c.kind === "host"))} /> : undefined}
             permissions={<>
               <AgentApprovalSettings harness={harnessRef.current} />
-              <SettingsSection title="Workspace" description="The folder Avatar reads and writes when you ask it to work with files." aria-label="Avatar workspace">
-                <SettingsRow aria-label="This desktop's project folder" title="This desktop's project folder"
-                  description="New conversations hosted here use this folder for Hermes file and terminal tools. Existing conversations keep their folder."
+              <SettingsSection title="Files">
+                <SettingsRow aria-label="Project folder" title="Project folder"
+                  description="Where Avatar works with files. Chats you already started keep their folder."
                   control={<>
                     {hermesWorkspace ? <Button variant="ghost" disabled={hermesWorkspaceBusy} onClick={() => void clearHermesWorkspace()}>Use home</Button> : null}
                     <Button variant="outline" disabled={hermesWorkspaceBusy} onClick={() => void chooseHermesWorkspace()}>

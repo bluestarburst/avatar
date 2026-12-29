@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { emitTo } from "@tauri-apps/api/event";
-import { Button, SettingsSection, StatusText, ToggleField } from "../design/index.js";
+import { Button, SettingsRow, SettingsSection, StatusText, ToggleField } from "../design/index.js";
 import { getAvatarMode, setAvatarMode, setMoveWindows, type AvatarModeStatus } from "../tauriBridge.js";
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : typeof error === "string" ? error : "The desktop character could not change.";
@@ -62,10 +62,8 @@ export function AvatarModeSettings({ applyCharacter, onChanged, children, elsewh
       <StatusText>{`The character is on ${elsewhere} now. It follows you to the computer you use.`}</StatusText>
       <Button variant="outline" onClick={onBringHere}>Bring here</Button>
     </div>}
-    {status.enabled && status.overlaySupported && !elsewhere && <Button variant="outline" disabled={busy}
-      onClick={() => void emitTo("avatar", "avatar-replay-reactions").catch(error => setMessage(messageOf(error)))}>
-      Replay recent reactions
-    </Button>}
+    {status.enabled && status.overlaySupported && !elsewhere && <SettingsRow title="Recent reactions" control={<Button variant="outline" disabled={busy}
+      onClick={() => void emitTo("avatar", "avatar-replay-reactions").catch(error => setMessage(messageOf(error)))}>Replay</Button>} />}
     {message ? <div><StatusText role="status">{message}</StatusText></div> : null}
   </SettingsSection>{status.enabled && status.overlaySupported ? children : null}</>;
 }

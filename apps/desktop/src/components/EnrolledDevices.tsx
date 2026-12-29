@@ -1,4 +1,5 @@
 import type { BrowserMeshSnapshot, PairedDeviceRecord } from "@assistant/core/browser";
+import { accountDeviceDetail, type AccountDeviceRow } from "@assistant/ui";
 import { DeviceAccessPanel, type DeviceAccessRow } from "./DeviceAccessPanel.js";
 
 /**
@@ -15,7 +16,7 @@ export function EnrolledDevices({
   localName,
   snapshot,
   pairedDevices = [],
-  accountLedgerIds,
+  account,
   hostReady = true,
   startupFailure,
   forked = [],
@@ -29,15 +30,21 @@ export function EnrolledDevices({
   snapshot?: BrowserMeshSnapshot;
   pairedDevices?: PairedDeviceRecord[];
   /**
-   * Durable device ids from the hosted account ledger. When present, offline
-   * unpaired OpenRTC presence entries outside this set are hidden.
+   * The hosted account ledger. Its devices are always listed; offline unpaired
+   * OpenRTC presence entries outside it are hidden.
    */
-  accountLedgerIds?: readonly string[];
+  account?: {
+    devices: readonly AccountDeviceRow[];
+    removedDevices: readonly (AccountDeviceRow & { removedAt: string })[];
+    notice?: string;
+    onRemove(deviceId: string): Promise<void>;
+    onRestore(deviceId: string): Promise<void>;
+  };
   hostReady?: boolean;
   startupFailure?: string;
   /** Roster devices whose signed history forked. */
   forked?: readonly { deviceId: string; displayName: string; revoked: boolean }[];
-  /** Devices the user removed. Hidden while offline; they return when they connect. */
+  /** Devices forgotten on this computer because no ledger lists them. Hidden while offline; they return when they connect. */
   forgotten?: readonly string[];
   onRevoke?(deviceId: string): Promise<void>;
   onRestore?(deviceId: string, expectedRevokedAt: string): Promise<void>;
@@ -52,7 +59,8 @@ export function EnrolledDevices({
     const id = aliases.get(access.deviceId) ?? access.deviceId;
     if (!accessById.has(id) || id === access.deviceId) accessById.set(id, access);
   }
-  const ledger = accountLedgerIds ? new Set(accountLedgerIds) : null;
+  // An empty ledger is one that failed to load: it always holds this computer.
+  const ledger = account?.devices.length ? new Map(account.devices.map(device => [device.deviceId, device])) : null;
   const inLedger = (id: string, openRtcDeviceId?: string) =>
     Boolean(ledger?.has(id) || (openRtcDeviceId !== undefined && ledger?.has(openRtcDeviceId)));
   // Cloud ledger is the durable allowlist. Until it loads, keep the full
@@ -72,24 +80,29 @@ export function EnrolledDevices({
       ids.delete(id);
     }
   }
+  // A ledger device OpenRTC no longer shows still belongs to the account.
+  for (const id of ledger?.keys() ?? []) ids.add(aliases.get(id) ?? id);
   if (selfId) ids.delete(selfId);
   const hidden = new Set(forgotten);
   for (const id of ids) {
     const presence = inventory.get(id);
     const removed = hidden.has(id) || (presence !== undefined && hidden.has(presence.openRtcDeviceId));
-    if (removed && !connected.has(id) && !presence?.online && !accessById.has(id)) ids.delete(id);
+    if (removed && !inLedger(id, presence?.openRtcDeviceId) && !connected.has(id) && !presence?.online && !accessById.has(id)) ids.delete(id);
   }
   const remoteRows = [...ids].map((id): DeviceAccessRow => {
     const presence = inventory.get(id);
     const live = connected.get(id);
-    const displayName = live?.displayName || presence?.displayName;
+    const listed = ledger?.get(id) ?? (presence && ledger?.get(presence.openRtcDeviceId));
+    const displayName = live?.displayName || presence?.displayName || listed?.name;
     const name = displayName && displayName !== id && displayName !== presence?.openRtcDeviceId
       ? displayName : `Device ${id.slice(0, 8)}`;
-    const platform = live?.platform ?? presence?.platform;
+    const platform = live?.platform ?? presence?.platform ?? listed?.platform;
     return {
       id, name, phone: platform === "ios" || platform === "android",
       state: live ? "Connected" : presence?.online ? "Online" : hostReady && snapshot?.accountDevices ? "Offline" : "Unknown",
       access: accessById.get(id),
+      detail: listed && !live && !presence?.online ? accountDeviceDetail(listed) : undefined,
+      accountId: listed?.deviceId,
     };
   }).sort((a, b) => a.name.localeCompare(b.name));
   const selfName = localName || snapshot?.localDevice.displayName || "This computer";
@@ -106,6 +119,7 @@ export function EnrolledDevices({
     return access && !access.revokedAt
       ? [`History from ${device.displayName} forked and will recover automatically the next time it connects.`] : [];
   });
-  return <DeviceAccessPanel hostReady={hostReady} startupFailure={startupFailure} notices={notices}
-    pairedDevices={pairedDevices} devices={devices} onRevoke={onRevoke} onRestore={onRestore} onRemove={onRemove} />;
+  return <DeviceAccessPanel hostReady={hostReady} startupFailure={startupFailure}
+    notices={account?.notice ? [account.notice, ...notices] : notices} account={account} localDeviceId={selfId}
+    devices={devices} onRevoke={onRevoke} onRestore={onRestore} onRemove={onRemove} />;
 }

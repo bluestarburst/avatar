@@ -40,7 +40,7 @@ it("opens setup without enabling anything; saves once, masks and clears the toke
   const configure = vi.fn<HermesDiscordGateway["configure"]>(() => new Promise(done => { resolve = done; }));
   const gateway = { status: vi.fn(async () => off), configure, check: vi.fn(), restart: vi.fn() };
   const user = userEvent.setup(); render(<DiscordSettings gateway={gateway} />);
-  const toggle = await screen.findByRole("switch", { name: "Discord communication" });
+  const toggle = await screen.findByRole("switch", { name: "Message Avatar on Discord" });
   expect((toggle as HTMLInputElement).checked).toBe(false);
   await user.click(toggle);
   expect(configure).not.toHaveBeenCalled();
@@ -71,9 +71,9 @@ it("reconciles a failed change read-only instead of auto-enabling or restarting 
   const status = vi.fn().mockResolvedValueOnce(configured).mockResolvedValue({ ...configured, enabled: true });
   const configure = vi.fn(async () => { throw new Error("Change could not be confirmed."); });
   const user = userEvent.setup(); render(<DiscordSettings gateway={{ status, configure, check: vi.fn(), restart: vi.fn() }} />);
-  await user.click(await screen.findByRole("switch", { name: "Discord communication" }));
+  await user.click(await screen.findByRole("switch", { name: "Message Avatar on Discord" }));
   await screen.findByRole("alert");
   expect(configure).toHaveBeenCalledTimes(1);
   expect(status).toHaveBeenCalledTimes(2);
-  expect((screen.getByRole("switch", { name: "Discord communication" }) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByRole("switch", { name: "Message Avatar on Discord" }) as HTMLInputElement).checked).toBe(true);
 });
