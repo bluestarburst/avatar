@@ -1179,6 +1179,9 @@ export class TauriHermesHarnessAdapter implements HarnessAdapter {
   private readonly eventSubscribers = new Set<(event: NativeHarnessEvent) => void>();
   private eventSubscription?: Promise<() => void>;
 
+  /** The approvals teammates waited on at the last read; an answer names exactly one of them. */
+  private readonly teammateApprovals = new Map<string, { deliveryId: string; profileId: string; promptId: string; generation: number }>();
+
   private async subscribeNativeEvents(listener: (event: NativeHarnessEvent) => void): Promise<() => void> {
     this.eventSubscribers.add(listener);
     this.eventSubscription ??= listen<NativeHarnessEvent>("assistant://harness-event", event => {
@@ -1221,6 +1224,18 @@ export class TauriHermesHarnessAdapter implements HarnessAdapter {
     return result.botHistory;
   }
 
+  async readTeammateApprovals(deliveries: readonly { deliveryId: string; profileId: string }[]) {
+    const result = await this.manageModels({ operation: "bot_approvals_read", deliveries: [...deliveries] });
+    if (result.status !== "ok" || !result.botApprovals) throw new Error("Hermes could not read its teammates' approvals.");
+    this.teammateApprovals.clear();
+    return result.botApprovals.map(({ deliveryId, profileId, promptId, generation, command, description, choices }) => {
+      const permissionRequestId = `${TEAMMATE_APPROVAL_PREFIX}${promptId}`;
+      this.teammateApprovals.set(permissionRequestId, { deliveryId, profileId, promptId, generation });
+      return { deliveryId, permissionRequestId, title: "Tool approval", description, command: command || null,
+        allowSession: choices.includes("session"), allowAlways: choices.includes("always") };
+    });
+  }
+
   async manageModels(command: import("@assistant/adapters/browser").HermesModelsCommand): Promise<import("@assistant/adapters/browser").HermesModelsResult> {
     // Management reads (status, OAuth, profile list) must remain
     // reachable when the active model provider cannot resolve. Starting the
@@ -1231,7 +1246,7 @@ export class TauriHermesHarnessAdapter implements HarnessAdapter {
       const reason = tauriErrorMessage(error, "Hermes harness could not start.");
       const readOnly = ["status", "refresh", "profiles_list", "profile_read", "profile_model_status", "approvals_read",
         "oauth_start", "oauth_poll", "oauth_cancel", "connect", "disconnect",
-        "local_runtime_status", "local_runtime_auto_plan", "role_routing_status", "bot_chat_history_read", "strata_status",
+        "local_runtime_status", "local_runtime_auto_plan", "role_routing_status", "bot_chat_history_read", "bot_approvals_read", "strata_status",
         "local_engines_list", "local_engine_probe"].includes(command.operation);
       if (!readOnly) {
         return { status: "unavailable", reason, nextAction: "Sign in again" };
@@ -1628,11 +1643,16 @@ export class TauriHermesHarnessAdapter implements HarnessAdapter {
   }
 
   async respondToPermission(requestId: string, decision: PermissionDecision): Promise<void> {
+    if (requestId.startsWith(TEAMMATE_APPROVAL_PREFIX)) {
+      const request = this.teammateApprovals.get(requestId);
+      const choice = hermesApprovalChoice(decision);
+      if (!request || !choice) throw new Error("This teammate no longer waits for that approval.");
+      const result = await this.manageModels({ operation: "bot_approval_answer", ...request, choice });
+      if (result.status !== "ok") throw new Error("Hermes did not confirm this teammate's approval.");
+      return;
+    }
     if (requestId.startsWith("hermes-native-work-v1:")) {
-      const choice = decision.outcome === "cancelled"
-        ? (decision.optionId === undefined ? "deny" : undefined)
-        : new Map([["allow_once", "once"], ["allow_session", "session"], ["allow_always", "always"], ["deny_once", "deny"]])
-          .get(decision.optionId ?? "");
+      const choice = hermesApprovalChoice(decision);
       if (!choice) throw new Error("Native Hermes work supports only an offered approval choice.");
       await nativeWorkPermissionControl(requestId, "answer", { choice });
       return;
@@ -1788,6 +1808,14 @@ export function nativePermissionRequestId(promptRequestId: string, payload: unkn
     }
   }
   throw new Error("Hermes permission event did not include a request id.");
+}
+
+const TEAMMATE_APPROVAL_PREFIX = "hermes-teammate-approval:";
+
+function hermesApprovalChoice(decision: PermissionDecision): string | undefined {
+  if (decision.outcome === "cancelled") return decision.optionId === undefined ? "deny" : undefined;
+  return new Map([["allow_once", "once"], ["allow_session", "session"], ["allow_always", "always"], ["deny_once", "deny"]])
+    .get(decision.optionId ?? "");
 }
 
 function parseNativeWorkPermissionId(id: string): { deliveryId: string; nativeRequestId: string } {

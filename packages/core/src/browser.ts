@@ -2195,7 +2195,7 @@ async function createControlPlaneClient(
   const useNative = runtime === "native" || (runtime === "auto" && isTauriEnvironment());
   if (useNative) {
     // Keep native SDK + Tauri bridge out of the hosted web graph until a
-    // Tauri shell actually needs them (same split Plutonium uses for web).
+    // Tauri shell actually needs them.
     const [{ OpenRTC }, { createBridge }] = await Promise.all([
       import("openrtc/native"),
       import("openrtc-tauri/ipc"),
@@ -2351,8 +2351,17 @@ function assistantBrowserDeviceDefaults(role: AssistantBrowserDeviceRole): Pick<
   return {
     deviceIdStorageKey: "openrtc-assistant.mobile.deviceId",
     deviceIdPrefix: "mobile",
-    defaultDisplayName: "Mobile",
+    defaultDisplayName: controllerDeviceName(globalThis.navigator),
   };
+}
+
+/** What the person calls the device in their hand. iOS gives apps no more specific name. */
+export function controllerDeviceName(device?: Pick<Navigator, "userAgent" | "maxTouchPoints">): string {
+  const agent = device?.userAgent ?? "";
+  if (/iphone/i.test(agent)) return "iPhone";
+  // An iPad's web view calls itself a Mac; no Mac has a touch screen.
+  if (/ipad/i.test(agent) || (/mac/i.test(agent) && (device?.maxTouchPoints ?? 0) > 1)) return "iPad";
+  return /android/i.test(agent) ? "Android device" : "Browser";
 }
 
 function stableBrowserDeviceId(params: {

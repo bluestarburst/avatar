@@ -55,7 +55,8 @@ export function hostedAccountPlatform(): string {
   const tauri = typeof globalThis !== "undefined" && ("__TAURI_INTERNALS__" in globalThis || "__TAURI__" in globalThis);
   const ua = typeof navigator === "undefined" ? "" : navigator.userAgent;
   const os = /android/i.test(ua) ? "android"
-    : /iphone|ipad/i.test(ua) ? "ios"
+    // An iPad's web view calls itself a Mac; no Mac has a touch screen.
+    : /iphone|ipad/i.test(ua) || (/mac/i.test(ua) && navigator.maxTouchPoints > 1) ? "ios"
       : /mac/i.test(ua) ? "macos"
         : /win/i.test(ua) ? "windows"
           : /linux/i.test(ua) ? "linux"

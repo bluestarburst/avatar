@@ -33,6 +33,7 @@ export function AccountGate<Session>({
   accountControlTriggerClassName,
   accountControlLabel,
   signedOutHeader,
+  legal,
   renderSignedOut,
   renderLocal,
 }: {
@@ -44,6 +45,8 @@ export function AccountGate<Session>({
   accountControlTriggerClassName?: string;
   accountControlLabel?: string;
   signedOutHeader?: React.ReactNode;
+  /** Privacy and terms links, shown when signing in and beside the embedded account controls. */
+  legal?: React.ReactNode;
   /** Platform layout for the authentication surface before a session exists. */
   renderSignedOut?(surface: React.ReactNode): React.ReactNode;
   /** Native hosts can use local services without enrolling an account. */
@@ -171,6 +174,7 @@ export function AccountGate<Session>({
             <Trash2 className="size-4" aria-hidden="true" />Delete…
           </Button>} />}
         {message ? <p className="whitespace-pre-line text-xs text-destructive [overflow-wrap:anywhere]" role="status">{message}</p> : null}
+        {legal}
       </SettingsSection>
     ) : (
           <ActionPopover
@@ -339,6 +343,7 @@ export function AccountGate<Session>({
         </div>
 
         {signInForm}
+        {legal ? <div className="mt-6">{legal}</div> : null}
       </section>
     </main>
   );

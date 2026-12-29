@@ -95,7 +95,7 @@ export function AccountDeviceRoster({
           <div className="flex min-h-8 items-center gap-3">
             <span className="grid min-w-0 flex-1 gap-0.5">
               <strong className="block truncate text-sm font-medium leading-5">{device.name}</strong>
-              <span className="text-xs text-muted-foreground">{device.platform} · last seen {formatLastSeen(device.lastSeenAt)}{local ? " · this device" : ""}</span>
+              <span className="text-xs text-muted-foreground">{platformName(device.platform)} · last seen {formatLastSeen(device.lastSeenAt)}{local ? " · this device" : ""}</span>
             </span>
             {onRemove && !local && confirming !== device.deviceId
               ? <Button type="button" variant="ghost" size="sm" onClick={() => { setError(""); setConfirming(device.deviceId); }}>Remove</Button>
@@ -118,7 +118,7 @@ export function AccountDeviceRoster({
         {restorable.map((device) => <div key={device.deviceId} className="flex min-h-8 items-center gap-3 py-3">
           <span className="grid min-w-0 flex-1 gap-0.5">
             <strong className="block truncate text-sm font-medium leading-5">{device.name}</strong>
-            <span className="text-xs text-muted-foreground">{device.platform} · removed {formatLastSeen(device.removedAt)} · {device.deviceId.slice(0, 8)}</span>
+            <span className="text-xs text-muted-foreground">{platformName(device.platform)} · removed {formatLastSeen(device.removedAt)} · {device.deviceId.slice(0, 8)}</span>
           </span>
           <Button type="button" variant="ghost" size="sm" aria-label={`Restore ${device.name}`} disabled={Boolean(restoring)}
             onClick={() => void restore(device.deviceId)}>{restoring === device.deviceId ? "Restoring…" : "Restore"}</Button>
@@ -129,10 +129,16 @@ export function AccountDeviceRoster({
   </SettingsSection>;
 }
 
+const PLATFORM_NAMES: Record<string, string> = { ios: "iOS", macos: "macOS", windows: "Windows", android: "Android", linux: "Linux", web: "Web" };
+
+function platformName(platform: string): string {
+  return PLATFORM_NAMES[platform] ?? platform;
+}
+
 function formatLastSeen(value: string): string {
   const parsed = Date.parse(value);
   if (!Number.isFinite(parsed)) return "unknown";
-  return new Date(parsed).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+  return new Date(parsed).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
 /**

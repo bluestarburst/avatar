@@ -2,10 +2,15 @@
 
 Hermes owns every handoff: message_agent delivery, the teammate's run and the reply notification.
 This module only reads the durable records Hermes already keeps, so the app can show each teammate's
-work as a task thread. It never starts, continues, retries or resumes work.
+work as a task thread. It never starts, continues, retries or resumes work. The one thing it writes is
+the owner's answer to an approval a teammate's turn is waiting on.
 """
 import json
+import os
 import re
+import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 
@@ -223,6 +228,145 @@ def _stock_worker(root, delivery_id, profile, brief, follow=False):
         'reportWrites': _report_writes(messages) if status == 'settled' and row.outcome == 'completed' else {},
         **({'turns': [(messages, status == 'settled' and row.outcome == 'completed'), *woken]} if follow else {}),
     }
+
+
+def _working_session(root, delivery_id, profile):
+    """The teammate session whose turn runs this delivery now, or None."""
+    from bots.live_delivery import read_delivery_result
+
+    if (not isinstance(profile, str) or profile == PROFILE or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', profile)
+            or not isinstance(delivery_id, str) or not re.fullmatch(r'(?:[a-f0-9]{32}|[a-f0-9]{64})', delivery_id)):
+        raise ValueError('Name the teammate handoff')
+    home = root if profile == 'default' else root / 'profiles' / profile
+    if home.resolve() != home.absolute() or not (home / 'state.db').is_file():
+        return None
+    receipt = read_delivery_result(home, delivery_id)
+    if (not isinstance(receipt, dict) or receipt.get('delivery_id') != delivery_id or receipt.get('status') != 'claimed'
+            or not isinstance(receipt.get('profile_home'), str) or Path(receipt['profile_home']).resolve() != home.resolve()
+            or not isinstance(receipt.get('session_id'), str) or not isinstance(receipt.get('admission_id'), str)):
+        return None
+    return home, receipt['session_id'], {receipt['admission_id'], receipt.get('retry_admission_id')}
+
+
+class _TeammateGateway:
+    """One client of a teammate's gateway, over Hermes' documented edge for outside programs:
+    `hermes gateway attach --json` names the socket, and its JSON-RPC carries the calls."""
+
+    def __init__(self, home):
+        from websockets.sync.client import connect
+
+        attached = subprocess.run(
+            [sys.executable, '-m', 'hermes_cli.main', 'gateway', 'attach', '--json'], capture_output=True, text=True,
+            encoding='utf-8', env={**os.environ, 'HERMES_HOME': str(home)}, stdin=subprocess.DEVNULL, timeout=30,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if attached.returncode:
+            raise RuntimeError("The teammate's Hermes gateway is not ready")
+        target = json.loads(attached.stdout)
+        self._socket = connect(target['url'], subprotocols=target['protocols'], proxy=None, ping_interval=None,
+                               open_timeout=10, max_size=8 * 1024 * 1024)
+        self._sequence = 0
+
+    def rpc(self, method, **params):
+        self._sequence += 1
+        self._socket.send(json.dumps({'jsonrpc': '2.0', 'id': self._sequence, 'method': method, 'params': params}))
+        deadline = time.monotonic() + 15
+        while True:
+            frame = json.loads(self._socket.recv(timeout=max(0.0, deadline - time.monotonic())))
+            if frame.get('id') != self._sequence or 'method' in frame:
+                continue  # an event, or a request to every viewer
+            if 'error' in frame:
+                raise RuntimeError(f"The teammate's gateway refused {method}")
+            return frame['result']
+
+    def close(self):
+        self._socket.close()
+
+
+# Finding a gateway starts a Hermes process, so a watched teammate keeps its connection between reads.
+_GATEWAY_KEPT_SECONDS = 30
+_gateways = {}
+_gateways_lock = threading.Lock()
+_bot_approvals_lock = threading.Lock()
+
+
+def _drop_gateway(home, gateway):
+    with _gateways_lock:
+        kept = _gateways.get(home)
+        if kept is None or kept[0] is not gateway:
+            return
+        del _gateways[home]
+        kept[1].cancel()
+    gateway.close()
+
+
+def _with_waiting_turn(home, session_id, admissions, use):
+    """Call ``use(gateway, approvals)`` while attached to this delivery's own turn, if it waits on someone.
+
+    Hermes lists which sessions wait without joining them. Joining is brief on purpose: while a viewer
+    is attached, a teammate's question waits for that viewer instead of being declined at once."""
+    with _bot_approvals_lock:
+        with _gateways_lock:
+            kept = _gateways.pop(home, None)
+            if kept:
+                kept[1].cancel()
+        gateway = kept[0] if kept else _TeammateGateway(home)
+        try:
+            result = _visit_waiting_turn(gateway, session_id, admissions, use)
+        except BaseException:
+            gateway.close()
+            raise
+        expiry = threading.Timer(_GATEWAY_KEPT_SECONDS, _drop_gateway, (home, gateway))
+        expiry.daemon = True
+        with _gateways_lock:
+            _gateways[home] = gateway, expiry
+        expiry.start()
+        return result
+
+
+def _visit_waiting_turn(gateway, session_id, admissions, use):
+    listed = gateway.rpc('session.active_list')['sessions']
+    if not any(row['id'] == session_id and row['status'] == 'waiting' for row in listed):
+        return None
+    turn = gateway.rpc('session.resume', session_id=session_id, omit_messages=True)
+    try:
+        if not any(row['admission_id'] in admissions and row['status'] == 'started' for row in turn['pending']):
+            return None
+        return use(gateway, [prompt for prompt in turn['prompts'] if prompt['kind'] == 'approval'])
+    finally:
+        gateway.rpc('session.detach', session_id=session_id, subscription_id=turn['subscription_id'])
+
+
+def read_bot_approvals(deliveries):
+    """The approvals these handoffs' own turns wait on. Hermes redacts commands before listing them."""
+    if not isinstance(deliveries, list) or len(deliveries) > MAX_CHILDREN:
+        raise ValueError('Name the teammate handoffs')
+    waiting = []
+    for delivery in deliveries:
+        if not isinstance(delivery, dict) or set(delivery) != {'deliveryId', 'profileId'}:
+            raise ValueError('Name the teammate handoffs')
+        working = _working_session(_root(), delivery['deliveryId'], delivery['profileId'])
+        for prompt in (_with_waiting_turn(*working, lambda _gateway, approvals: approvals) or []) if working else []:
+            waiting.append({**delivery, 'promptId': prompt['prompt_id'], 'generation': prompt['execution_generation'],
+                            'command': _text(prompt.get('command')), 'description': _text(prompt.get('description')),
+                            'choices': prompt['choices']})
+    return {'status': 'ok', 'botApprovals': waiting}
+
+
+def answer_bot_approval(delivery_id, profile, prompt_id, generation, choice):
+    """Give the owner's answer to exactly the approval they were shown."""
+    def answer(gateway, approvals):
+        shown = next((prompt for prompt in approvals if prompt['prompt_id'] == prompt_id
+                      and prompt['execution_generation'] == generation), None)
+        if shown is None or choice not in shown['choices']:
+            return None
+        return gateway.rpc('approval.respond', session_id=working[1], prompt_id=prompt_id,
+                           execution_generation=generation, choice=choice)
+
+    working = _working_session(_root(), delivery_id, profile)
+    result = _with_waiting_turn(*working, answer) if working else None
+    if not isinstance(result, dict) or result.get('status') != 'resolved':
+        return {'status': 'conflict', 'reason': 'The teammate no longer waits for this approval.'}
+    return {'status': 'ok'}
 
 
 def _delegation(root, delivery_id, profile):

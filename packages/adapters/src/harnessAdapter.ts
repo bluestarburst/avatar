@@ -219,7 +219,20 @@ export interface HermesBotChatHistory {
   headSeq: number;
 }
 
+/** A dangerous action a teammate's Hermes gateway holds until the owner answers. */
+export interface TeammateApproval {
+  deliveryId: string;
+  permissionRequestId: string;
+  title: string;
+  description: string;
+  command: string | null;
+  allowSession: boolean;
+  allowAlways: boolean;
+}
+
 export interface HarnessAdapter {
+  /** What the teammates working on these handoffs wait for. Answered through `respondToPermission`. */
+  readTeammateApprovals?(deliveries: readonly { deliveryId: string; profileId: string }[]): Promise<TeammateApproval[]>;
   /** Only work admitted after `afterSeq` (the binding's watermark) is returned. */
   readBotChatHistory?(sessionId: string, afterSeq?: number): Promise<HermesBotChatHistory | undefined>;
   readonly metadata: HarnessMetadata;

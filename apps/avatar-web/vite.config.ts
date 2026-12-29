@@ -7,8 +7,8 @@ import tailwindcss from "@tailwindcss/vite";
 import wasm from "vite-plugin-wasm";
 
 // One site: the landing at / and the browser controller (the phone app, built
-// from apps/mobile source) at /app/. OpenRTC WASM wiring follows Plutonium's
-// hosted web config: vite-plugin-wasm, exclude openrtc from optimizeDeps, and
+// from apps/mobile source) at /app/. OpenRTC's WASM needs three
+// things: vite-plugin-wasm, exclude openrtc from optimizeDeps, and
 // stub native/Tauri entries so the web graph cannot construct them.
 const here = dirname(fileURLToPath(import.meta.url));
 const assistantRoot = resolve(here, "../..");
@@ -51,6 +51,9 @@ export default defineConfig({
       input: {
         landing: resolve(here, "index.html"),
         app: resolve(here, "app/index.html"),
+        privacy: resolve(here, "privacy/index.html"),
+        terms: resolve(here, "terms/index.html"),
+        support: resolve(here, "support/index.html"),
       },
     },
   },

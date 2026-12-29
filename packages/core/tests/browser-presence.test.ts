@@ -6,6 +6,7 @@ import {
   assistantBrowserOpenRtcConfigFromEnv,
   assistantUserScopedOpenRtcOptions,
   browserOpenRtcConfigFromEnv,
+  controllerDeviceName,
   createAssistantBrowserOpenRtcControlPlaneFromEnv,
   createBrowserCapability,
   createDeviceEnrollmentRequest,
@@ -23,6 +24,15 @@ const testIdentity = {
     getAssertion: async () => "test-assertion",
   },
 };
+
+it.each([
+  ["Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15", 5, "iPhone"],
+  ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", 5, "iPad"],
+  ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", 0, "Browser"],
+  ["Mozilla/5.0 (Linux; Android 16; Pixel 10)", 5, "Android device"],
+])("names the controller %s with %i touch points", (userAgent, maxTouchPoints, name) => {
+  expect(controllerDeviceName({ userAgent, maxTouchPoints })).toBe(name);
+});
 
 describe("browser conversation presence", () => {
   const now = Date.parse("2026-07-23T12:00:00.000Z");
@@ -211,7 +221,7 @@ describe("browser conversation presence", () => {
     expect(desktop).toMatchObject({ displayName: "Desktop" });
     expect(desktop).not.toHaveProperty("spaceKey");
     expect(desktop?.deviceId).toMatch(/^desktop-/);
-    expect(mobile).toMatchObject({ displayName: "Mobile" });
+    expect(mobile).toMatchObject({ displayName: "Browser" });
     expect(mobile).not.toHaveProperty("spaceKey");
     expect(mobile?.deviceId).toMatch(/^mobile-/);
   });
@@ -366,7 +376,7 @@ describe("browser conversation presence", () => {
     await plane.announce();
 
     expect(update).toHaveBeenCalledWith("native-runtime-id", expect.objectContaining({
-      deviceName: "Mobile",
+      deviceName: "Browser",
     }));
     expect(JSON.parse(update.mock.calls[0]![1].metadata).assistantDevice.deviceId).toMatch(/^mobile-/);
   });

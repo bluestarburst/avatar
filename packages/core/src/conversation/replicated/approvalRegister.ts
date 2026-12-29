@@ -14,6 +14,11 @@ export function recordedApprovalChoice(status: ApprovalStateEvent["status"] | un
   return status === "denied_once" ? "deny_once" : undefined;
 }
 
+/** Waiting for the owner, or decided and not yet confirmed by whoever asked. Anything else is history. */
+export function openApproval(approval: { status: ApprovalStateEvent["status"] }): boolean {
+  return approval.status === "pending" || recordedApprovalChoice(approval.status) !== undefined;
+}
+
 /** A decision as the executor receives it: a command bound to the exact action it asked about. */
 export interface ApprovalDecisionCommand {
   commandId: string;

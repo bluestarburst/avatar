@@ -1,5 +1,7 @@
 import { MobileAuthViewport } from "./MobileAuthViewport.js";
 import { createRoot } from "react-dom/client";
+import { AiConsentGate } from "./AiConsent.js";
+import { LegalLinks } from "./LegalLinks.js";
 import { MobileApp } from "./MobileApp.js";
 import { loadMobileE2eRuntimeConfig } from "./runtimeE2eConfig.js";
 import { AccountGate } from "@assistant/ui";
@@ -53,9 +55,11 @@ if (runtimeE2eConfig?.openRtcAuth) {
     }),
   });
   createRoot(app).render(
-    <AccountGate controller={authController} accountControlPlacement="inline" accountControlPresentation="embedded" accountControlLabel="Account" renderSignedOut={(surface) => <MobileAuthViewport>{surface}</MobileAuthViewport>}>
-      {(session, _account, accountControl) => (
-        <MobileApp runtimeE2eConfig={runtimeE2eConfig} authSession={session} accountControl={accountControl} />
+    <AccountGate controller={authController} accountControlPlacement="inline" accountControlPresentation="embedded" accountControlLabel="Account" legal={<LegalLinks />} renderSignedOut={(surface) => <MobileAuthViewport>{surface}</MobileAuthViewport>}>
+      {(session, account, accountControl) => (
+        <AiConsentGate accountId={account.uid} accountControl={accountControl}>
+          {(controls) => <MobileApp runtimeE2eConfig={runtimeE2eConfig} authSession={session} accountControl={controls} />}
+        </AiConsentGate>
       )}
     </AccountGate>,
   );

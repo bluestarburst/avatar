@@ -33,7 +33,7 @@ import type {
   DecideApprovalInput,
 } from "@assistant/core/conversation";
 import { localAssistantRoleBindings, managedAssistantRoleBindings, type AssistantRoleBindings } from "@assistant/core/harness-fleet";
-import { approvalSummaries, approvalSummary, decideApprovalRegister, savedApprovalDecision } from "@assistant/core/conversation";
+import { approvalSummaries, approvalSummary, decideApprovalRegister, openApproval, savedApprovalDecision } from "@assistant/core/conversation";
 import { computerApprovalAction, unavailableComputerCapture, UNAVAILABLE_COMPUTER_CAPTURE } from "./hermesComputerUsePresentation.js";
 import { ModelRouteUnavailableError } from "./settings/applyModelRoute.js";
 import { observeTurn } from "./settings/routeState.js";
@@ -115,6 +115,22 @@ function sanitizeReplyMetrics(metrics: import("@assistant/adapters/browser").Rep
   }
   return Object.keys(result).length > 0 ? result : undefined;
 }
+
+/** A request something on this computer holds open outside a harness prompt, until the owner answers. */
+export interface HeldApproval {
+  permissionRequestId: string;
+  title: string;
+  description: string;
+  command: string | null;
+  allowSession: boolean;
+  allowAlways: boolean;
+}
+
+/** Passes the answer to whatever on this computer holds the request. */
+type HostApprovalAnswer = (permissionRequestId: string, allow: boolean) => Promise<void>;
+
+/** How often a working teammate's Hermes gateway is asked whether it waits on the owner. */
+const TEAMMATE_APPROVAL_INTERVAL_MS = 2_000;
 
 export interface ConversationHostServiceOptions {
   replicatedExecution?: {
@@ -204,9 +220,6 @@ interface PreparedTurn {
   work: Promise<{ route: string | null; sessionId: string; inputs?: string } | undefined>;
 }
 
-/** Something Avatar itself waits for the person to allow, such as moving their files. */
-export interface OwnerApproval { id: string; title: string; description: string; command: string }
-
 export class ConversationHostService {
   private readonly replicatedExecution?: ConversationHostServiceOptions["replicatedExecution"];
   private readonly repository: ExecutorStore;
@@ -233,7 +246,10 @@ export class ConversationHostService {
   private readonly conversationQueues = new Map<string, Promise<void>>();
   /** Decisions on one approval are applied one at a time, so the first one wins. */
   private readonly approvalQueues = new Map<string, Promise<unknown>>();
-  private readonly ownerApprovals = new Map<string, { conversationId: string; answer(allow: boolean): Promise<void> }>();
+  /** Open registers of requests the harness prompt does not own, by request, with who holds them. */
+  private readonly heldApprovals = new Map<string, { source: string; conversationId: string; answer?: HostApprovalAnswer }>();
+  private heldApprovalQueue: Promise<void> = Promise.resolve();
+  private teammateApprovalObservation?: ReturnType<typeof setTimeout>;
   private admissions: Promise<void> = Promise.resolve();
   private unsubscribeReplica?: () => void;
   private readonly activeControllers = new Map<string, AbortController>();
@@ -279,7 +295,9 @@ export class ConversationHostService {
     return transcript?.removedMessageIds?.includes(messageId) ?? false;
   }
 
-  private readonly backgroundRuns = new Map<string, { run: ConversationRunSummary; parts: CanonicalConversationPart[]; text: string; sequence: number; sessionId: string; recovered?: boolean }>();
+  private readonly backgroundRuns = new Map<string, { run: ConversationRunSummary; parts: CanonicalConversationPart[]; text: string; sequence: number; sessionId: string; recovered?: boolean;
+    /** The profile whose own Bot Chat runs this work, when Hermes Bot Mode handed it over. */
+    teammate?: string }>();
 
   constructor(options: ConversationHostServiceOptions) {
     this.repository = options.repository;
@@ -735,11 +753,11 @@ export class ConversationHostService {
       && [selected, input.decision].some(choice => choice === "allow_session" || choice === "allow_always")) {
       throw new Error("The permission response does not match its recorded scope.");
     }
-    return this.approvalTurn(input.permissionRequestId, () => this.applyDecision(input, decision));
+    return this.queueApproval(input.permissionRequestId, () => this.applyDecision(input, decision));
   }
 
-  private async approvalTurn<T>(permissionRequestId: string, work: () => Promise<T>): Promise<T> {
-    const next = (this.approvalQueues.get(permissionRequestId) ?? Promise.resolve()).catch(() => undefined).then(work);
+  private async queueApproval<T>(permissionRequestId: string, change: () => Promise<T>): Promise<T> {
+    const next = (this.approvalQueues.get(permissionRequestId) ?? Promise.resolve()).catch(() => undefined).then(change);
     this.approvalQueues.set(permissionRequestId, next);
     try {
       return await next;
@@ -749,31 +767,71 @@ export class ConversationHostService {
   }
 
   /**
-   * Shows Avatar's own approvals with the running reply, so the person can answer on the phone they
-   * are asking from. The first answer counts, and one that is no longer waiting closes everywhere.
+   * Show the changes Avatar waits for the person to allow on every device, under the reply that
+   * waits for them. The first answer counts, and one that is no longer waiting closes everywhere. With nothing running there is no thread to show them in, so only this computer's card asks.
    */
-  async shareOwnerApprovals(waiting: readonly OwnerApproval[], answer: (id: string, allow: boolean) => Promise<void>): Promise<void> {
-    if (this.disposed || !this.metadata || (!waiting.length && !this.ownerApprovals.size)) return;
-    const running = (await this.repository.listRecoverableRuns()).filter(run => run.state === "running");
-    const run = running.find(value => this.assistantIdentity(value.conversationId)) ?? running[0];
-    for (const { id, ...shown } of waiting) {
-      if (!run || this.ownerApprovals.has(id)) continue;
-      const subject = { permissionRequestId: id, conversationId: run.conversationId, runId: run.runId, toolCallId: id, ...shown };
-      await this.approvalTurn(id, async () => {
-        if (this.ownerApprovals.has(id)) return;
-        await this.writeApproval({ ...subject, approvalSubjectDigest: await conversationWorkspaceValueDigest(subject), allowSession: false, allowAlways: false,
-          requestedAtMs: Date.now(), status: "pending", decidedAtMs: null, decidedByDeviceId: null, decisionCommandId: null, decisionDigest: null });
-        this.ownerApprovals.set(id, { conversationId: run.conversationId, answer: allow => answer(id, allow) });
+  async syncHostApprovals(pending: readonly HeldApproval[], answer: HostApprovalAnswer): Promise<void> {
+    if (this.disposed || !this.metadata || !this.replicatedExecution?.recordApproval) return;
+    if (!pending.length && ![...this.heldApprovals.values()].some(held => held.source === "host")) return;
+    const running = pending.length
+      ? (await this.repository.listRecoverableRuns()).filter(run => run.state === "running")
+        .sort((left, right) => Number(Boolean(this.assistantIdentity(right.conversationId))) - Number(Boolean(this.assistantIdentity(left.conversationId))))
+      : [];
+    await this.syncHeldApprovals("host", pending.map(approval => ({ approval, run: running[0] })), answer);
+  }
+
+  /** Make the registers of one holder match what it still holds. */
+  private syncHeldApprovals(source: string, held: readonly { approval: HeldApproval; run?: ConversationRunSummary }[],
+    answer?: HostApprovalAnswer): Promise<void> {
+    const sync = this.heldApprovalQueue.then(async () => {
+      if (this.disposed) return;
+      for (const { approval, run } of held) {
+        if (!run || this.heldApprovals.has(approval.permissionRequestId)) continue;
+        const { permissionRequestId, title, description, command, allowSession, allowAlways } = approval;
+        const toolCallId = permissionRequestId;
+        await this.writeApproval({ permissionRequestId, conversationId: run.conversationId, runId: run.runId, toolCallId,
+          approvalSubjectDigest: await conversationWorkspaceValueDigest({ permissionRequestId, conversationId: run.conversationId,
+            runId: run.runId, toolCallId, command, allowSession, allowAlways }),
+          title: title.slice(0, 512), description: description.slice(0, 16_000), command, allowSession, allowAlways,
+          requestedAtMs: Date.now(), status: "pending", decidedAtMs: null, decidedByDeviceId: null,
+          decisionCommandId: null, decisionDigest: null });
+        this.heldApprovals.set(permissionRequestId, { source, conversationId: run.conversationId, answer });
+      }
+      const open = new Set(held.map(({ approval }) => approval.permissionRequestId));
+      for (const [permissionRequestId, known] of this.heldApprovals) {
+        if (known.source !== source || open.has(permissionRequestId)) continue;
+        // Answered elsewhere, expired or withdrawn. An answer being applied right now settles it first.
+        await this.queueApproval(permissionRequestId, async () => {
+          const register = await this.approvalRegister(known.conversationId, permissionRequestId);
+          if (register && openApproval(register)) await this.writeApproval({ ...register, status: "expired" });
+        });
+        this.heldApprovals.delete(permissionRequestId);
+      }
+    });
+    this.heldApprovalQueue = sync.catch(() => undefined);
+    return sync;
+  }
+
+  /** Hermes holds a teammate's approval in the teammate's own gateway, which reports only finished work here. */
+  private observeTeammateApprovals(): void {
+    if (this.disposed || this.teammateApprovalObservation !== undefined || !this.harness.readTeammateApprovals) return;
+    const working = () => [...this.backgroundRuns.entries()].flatMap(([deliveryId, owned]) =>
+      owned.teammate ? [{ deliveryId, profileId: owned.teammate }] : []);
+    if (!working().length && ![...this.heldApprovals.values()].some(held => held.source === "teammate")) return;
+    this.teammateApprovalObservation = setTimeout(() => {
+      void (async () => {
+        const deliveries = working();
+        const waiting = deliveries.length ? await this.harness.readTeammateApprovals!(deliveries) : [];
+        await this.syncHeldApprovals("teammate", waiting.flatMap(({ deliveryId, ...approval }) => {
+          const run = this.backgroundRuns.get(deliveryId)?.run;
+          return run ? [{ approval, run }] : [];
+        }));
+        // A gateway that cannot answer now says nothing about what it holds, so the cards stay.
+      })().catch(() => undefined).finally(() => {
+        this.teammateApprovalObservation = undefined;
+        this.observeTeammateApprovals();
       });
-    }
-    for (const [id, { conversationId }] of this.ownerApprovals) {
-      if (waiting.some(approval => approval.id === id)) continue;
-      await this.approvalTurn(id, async () => {
-        const register = await this.approvalRegister(conversationId, id);
-        if (register?.status === "pending") await this.writeApproval({ ...register, status: "expired" });
-        this.ownerApprovals.delete(id);
-      });
-    }
+    }, TEAMMATE_APPROVAL_INTERVAL_MS);
   }
 
   private async applyDecision(input: DecideApprovalInput, decision: PermissionDecision): Promise<ApprovalDecisionResult> {
@@ -795,13 +853,10 @@ export class ConversationHostService {
       permissionRequestId: input.permissionRequestId, approval: approvalSummary(state),
     });
     if (decided.status === "applied") return result(decided);
-    const owner = this.ownerApprovals.get(input.permissionRequestId);
-    if (owner) {
-      await owner.answer(input.decision === "allow_once");
-    } else {
-      if (!replay) await this.writeApproval(decided);
-      await this.harness.respondToPermission(input.permissionRequestId, decision);
-    }
+    if (!replay) await this.writeApproval(decided);
+    const answer = this.heldApprovals.get(input.permissionRequestId)?.answer;
+    if (answer) await answer(input.permissionRequestId, input.decision === "allow_once");
+    else await this.harness.respondToPermission(input.permissionRequestId, decision);
     const applied: ApprovalStateEvent = { ...decided, status: "applied" };
     await this.writeApproval(applied);
     return result(applied);
@@ -856,6 +911,7 @@ export class ConversationHostService {
     this.unsubscribeNotices?.();
     this.unsubscribeNotices = undefined;
     clearTimeout(this.botHistoryObservation);
+    clearTimeout(this.teammateApprovalObservation);
     for (const controller of this.activeControllers.values()) controller.abort();
     await this.waitForIdle();
     await this.harness.stop();
@@ -1114,7 +1170,9 @@ export class ConversationHostService {
       // calls stay; the live text and events still settle the reply.
       const committed = await this.savedReply(conversationId, `result:${digest}`);
       const parts = committed?.parts.filter(part => part.kind === "tool").map((part, ordinal) => ({ ...part, ordinal })) ?? [];
-      this.backgroundRuns.set(turn.deliveryId, { run: started, parts, text: "", sequence: 0, sessionId: turn.sessionId });
+      this.backgroundRuns.set(turn.deliveryId, { run: started, parts, text: "", sequence: 0, sessionId: turn.sessionId,
+        ...(turn.sourceSessionId.startsWith("profile/") && turn.profileId ? { teammate: turn.profileId } : {}) });
+      this.observeTeammateApprovals();
       await this.notifyCommitted(conversationId, started);
       this.publishBackgroundProfile(turn, conversationId);
       // The task is durable before Hermes can perform even its first tool call.

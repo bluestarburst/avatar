@@ -244,7 +244,12 @@ export class FirebaseAssistantAuthController implements AssistantAuthController 
   async deleteAccount(): Promise<void> {
     const user = this.requireAppAuth().currentUser;
     if (!user) throw new Error("Sign in before deleting the account.");
-    await deleteUser(user);
+    try {
+      await deleteUser(user);
+    } catch (error) {
+      if ((error as { code?: string })?.code !== "auth/requires-recent-login") throw error;
+      throw new Error("For your security, sign out, sign in again, then delete your account.");
+    }
     await this.signOut();
   }
 

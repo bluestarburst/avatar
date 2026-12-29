@@ -121,20 +121,20 @@ describe.skipIf(!replicaHarnessAvailable)("a phone and the computers that host i
     desk.hermes.hold = new Promise<void>(resolve => { finish = resolve; });
     await phone.sendConversationPrompt("move the lease", DEFAULT_AGENT_ID);
     await vi.waitFor(() => expect(desk.hermes.prompts).toHaveLength(1), WAIT);
-    const waiting = (id: string) => ({ id: `self-config:${id}`, title: "Move this file?", description: "No other file is replaced.", command: "Move: C:\\Docs\\lease.txt → C:\\Docs\\Taxes\\lease.txt\nOn: desk" });
+    const waiting = (id: string) => ({ allowSession: false, allowAlways: false, permissionRequestId: `self-config:${id}`, title: "Move this file?", description: "No other file is replaced.", command: "Move: C:\\Docs\\lease.txt → C:\\Docs\\Taxes\\lease.txt\nOn: desk" });
     const answers: unknown[] = [];
     const answer = async (id: string, allow: boolean) => { answers.push([id, allow]); };
 
-    await service.shareOwnerApprovals([waiting("a")], answer);
+    await service.syncHostApprovals([waiting("a")], answer);
     await vi.waitFor(() => expect(phone.view().approvals).toMatchObject([{ title: "Move this file?", command: waiting("a").command, allowSession: false, allowAlways: false }]), WAIT);
     await phone.decideApproval("self-config:a", "allow_once");
     await vi.waitFor(() => expect(answers).toEqual([["self-config:a", true]]), WAIT);
-    await service.shareOwnerApprovals([], answer);
+    await service.syncHostApprovals([], answer);
 
     // Answered at the computer: it closes on the phone without asking Avatar again.
-    await service.shareOwnerApprovals([waiting("b")], answer);
+    await service.syncHostApprovals([waiting("b")], answer);
     await vi.waitFor(() => expect(phone.view().approvals).toMatchObject([{ permissionRequestId: "self-config:b" }]), WAIT);
-    await service.shareOwnerApprovals([], answer);
+    await service.syncHostApprovals([], answer);
     await vi.waitFor(() => expect(phone.view().approvals).toEqual([]), WAIT);
     expect(answers).toHaveLength(1);
     expect(desk.hermes.decisions).toEqual([]);

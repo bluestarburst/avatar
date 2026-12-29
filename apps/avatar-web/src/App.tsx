@@ -3,6 +3,7 @@ import {
  Activity,ArrowDownToLine,ArrowRight,AudioLines,Bot,Cpu,ExternalLink,Globe,HardDriveDownload,KeyRound,
  Laptop,Monitor,Phone,Route,ShieldCheck,Smartphone,Sparkles,Users,Waypoints,type LucideProps,
 } from 'lucide-react';
+import {SiteFooter} from './legal/LegalPage';
 import {avatarDownloads,RELEASE_REPO,RELEASES_URL,type AvatarDownload} from './releases';
 
 type Icon=ComponentType<LucideProps>;
@@ -117,7 +118,7 @@ export function App(){
 
    <section className="section questions"><h2>A few things to know</h2>{questions.map(([q,a])=><details key={q}><summary>{q}</summary><p>{a}</p></details>)}</section>
   </main>
-  <footer><span className="footer-brand"><img className="brand-icon" src="/favicon.svg" width="26" height="26" alt="" aria-hidden="true"/>Avatar by OpenRTC</span><nav aria-label="Footer"><a href={WEB_APP}>Web app</a><a href={RELEASES_URL} target="_blank" rel="noopener noreferrer">Releases</a><a href="https://openrtc.app/" target="_blank" rel="noopener noreferrer">OpenRTC</a></nav></footer>
+  <SiteFooter/>
  </>;
 }
 

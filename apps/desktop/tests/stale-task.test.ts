@@ -14,5 +14,6 @@ it("only lets the owner dismiss an old offline delegation from local idle checks
     expect(key(change)).toBeUndefined();
   }
   expect(key({}, { streaming: [{}] })).toBeUndefined();
-  expect(key({}, { approvals: [{}] })).toBeUndefined();
+  expect(key({}, { approvals: [{ status: "pending" }] })).toBeUndefined();
+  expect(key({}, { approvals: [{ status: "applied" }] })).toBeDefined();
 });

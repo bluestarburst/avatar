@@ -5,6 +5,8 @@ import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {syncIosAppIcons} from './lib/ios-app-icons.mjs';
 import {syncIosCallActivity} from './lib/ios-call-activity.mjs';
+import {addIosPrivacyManifest} from './lib/ios-privacy-manifest.mjs';
+import {addIosPublicKey} from './lib/ios-public-key.mjs';
 import {patchIosCallActivity,patchIosCallInfo,patchIosFilesInfo,patchIosSceneManifest,patchIosMainSource,patchIosSystemLibraries} from './ios-generated-project.mjs';
 const apple=fileURLToPath(new URL('../apps/mobile/src-tauri/gen/apple/',import.meta.url));
 const spec=apple+'project.yml';
@@ -33,6 +35,8 @@ project=project.replace(externals,'      - path: Externals\n        excludes:\n 
 project=patchIosFilesInfo(patchIosCallInfo(project));
 project=patchIosSystemLibraries(patchIosSceneManifest(project));
 project=patchIosCallActivity(project);
+project=addIosPrivacyManifest(project);
+project=addIosPublicKey(project,process.env.VITE_OPENRTC_API_KEY?.trim()??'');
 const main=apple+'Sources/assistant-mobile/main.mm';
 const workaround=new URL('../apps/mobile/ios/tao-scene-workaround.mm',import.meta.url);
 const patchedMain=patchIosMainSource(readFileSync(main,'utf8'),readFileSync(workaround,'utf8'));

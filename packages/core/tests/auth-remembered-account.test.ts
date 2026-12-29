@@ -26,6 +26,7 @@ vi.mock("firebase/auth", () => ({
     return () => undefined;
   },
   signOut: async () => { firebase.currentUser = null; },
+  deleteUser: async () => { throw Object.assign(new Error("Firebase: Error"), { code: "auth/requires-recent-login" }); },
   GoogleAuthProvider: class {},
   OAuthProvider: class {},
 }));
@@ -76,6 +77,16 @@ describe("FirebaseAssistantAuthController remembered account", () => {
     await expect(assertion).resolves.toBe("minted-assertion");
     // The same principal keeps the mounted session, so OpenRTC is not restarted.
     expect(controller.getSnapshot()).toBe(first);
+  });
+
+  it("explains how to finish deleting an account after an old sign-in", async () => {
+    const controller = new FirebaseAssistantAuthController(config(memoryStorage()));
+    const started = controller.initialize();
+    firebase.currentUser = user;
+    await firebaseRestores(user);
+    await started;
+    await expect(controller.deleteAccount()).rejects.toThrow("sign out, sign in again");
+    expect(controller.getSnapshot().state).toBe("ready");
   });
 
   it("signs out and forgets the account when Firebase has no user", async () => {
