@@ -422,6 +422,9 @@ importers:
       happy-dom:
         specifier: 20.14.6
         version: 20.14.6
+      playwright-core:
+        specifier: 1.56.1
+        version: 1.56.1
       react:
         specifier: 19.2.3
         version: 19.2.3
@@ -3147,6 +3150,11 @@ packages:
 
   platform@1.3.6:
     resolution: {integrity: sha512-fnWVljUchTro6RiCFvCXBbNhJc2NijN7oIQxbwsyL0buWJPG85v81ehlHI9fXrJsMNgTofEoWIQeClKpgxFLrg==}
+
+  playwright-core@1.56.1:
+    resolution: {integrity: sha512-hutraynyn31F+Bifme+Ps9Vq59hKuUCz7H1kDOcBs+2oGguKkWTU50bBWrtz34OUWmIwpBTWDxaRPXrIXkgvmQ==}
+    engines: {node: '>=18'}
+    hasBin: true
 
   pocket-tts-onnx@0.1.0:
     resolution: {integrity: sha512-54bVi/F5oprVyIP86Jw32PobUVdsrOlywZUf5QNNj2UPWDctMTGq7v6QptGPW/Gn3XmKC0SjBhup/lxlGKNSNQ==}
@@ -6199,6 +6207,8 @@ snapshots:
   picomatch@4.0.5: {}
 
   platform@1.3.6: {}
+
+  playwright-core@1.56.1: {}
 
   pocket-tts-onnx@0.1.0:
     dependencies:

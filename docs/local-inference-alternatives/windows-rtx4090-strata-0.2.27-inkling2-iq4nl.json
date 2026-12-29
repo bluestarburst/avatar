@@ -1,0 +1,297 @@
+{
+  "schemaVersion": 1,
+  "engineId": "strata",
+  "candidateId": "inkling2-mini",
+  "variantId": "strata-0.2.27-inkling2-iq4nl-cuda13-64k",
+  "evidenceKind": "physical",
+  "recordedAt": "2026-12-08T23:16:21+00:00",
+  "host": {
+    "os": "windows",
+    "osRelease": "11",
+    "osVersion": "10.0.26300",
+    "arch": "x64",
+    "backend": "cuda",
+    "accelerator": "NVIDIA GeForce RTX 4090",
+    "cpu": "13th Gen Intel(R) Core(TM) i9-13900K",
+    "totalRamBytes": 68484653056,
+    "totalVramBytes": 25757220864,
+    "memoryKind": "dedicated",
+    "driver": "621.24"
+  },
+  "runtime": {
+    "release": "v0.2.27",
+    "engineRevision": "strata-inkling 0.1.73",
+    "controlVersion": "0.1.74.4",
+    "controlCommit": "619a0d3d9d4a48bc4abd1b5c3e1cb73a3b616ff1",
+    "engineExeSha256": "16391e97ac2b39663756794315286ef63889ff29ea0cb3f44bcca1cd16b4c744",
+    "engineBundleBytes": 578465606,
+    "engineBundleSha256": "ebf9ca230da6da3f7b17b7eb1500c4a9f955d75d734e7a668594ed48bca967d0",
+    "controlBundleBytes": 207672813,
+    "controlBundleSha256": "c75c9baa00b37a0916b732677e3a66aeff41b54ba53731ac4027ae53c011f4e1",
+    "bundleBytes": 786138419,
+    "provisioning": "external-loopback",
+    "sanitizedEngineArgs": [
+      "--max-context",
+      "65536",
+      "--parallel",
+      "1",
+      "--draft",
+      "off",
+      "--gpu",
+      "0"
+    ],
+    "serverConfigOverrides": {}
+  },
+  "hermes": {
+    "revision": "0.23.5+a428f534",
+    "runAgentSha256": "aa83627f2afaf35a12b6b905a07de31c96e825dc0fa22cb8533b0300135dbd2d"
+  },
+  "weights": [
+    {
+      "role": "model",
+      "source": "ggml-org/Inkling-2-Mini-GGUF",
+      "quantization": "IQ4_NL",
+      "bytes": 17627940768,
+      "sha256": "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4"
+    }
+  ],
+  "installBytes": 18414079187,
+  "qualification": "failed",
+  "checks": {
+    "modelAlias": true,
+    "hermes": {
+      "chat": {
+        "passed": true,
+        "completed": true,
+        "expectedReply": true,
+        "firstVisibleMs": 5296.2,
+        "wallMs": 5406.4
+      },
+      "fileToolReadback": {
+        "passed": true,
+        "completed": true,
+        "expectedReply": true,
+        "firstVisibleMs": 5833.1,
+        "wallMs": 6092.9,
+        "nonceInToolResult": true,
+        "toolResultCount": 1
+      }
+    },
+    "vision": null,
+    "backend": true
+  },
+  "readyAfterLaunchMs": 31790.6,
+  "servedContextTokens": 65536,
+  "trials": {
+    "coldShort": {
+      "complete": true,
+      "firstVisibleMs": 1722.4,
+      "firstDeltaMs": 750.8,
+      "wallMs": 2408.9,
+      "promptTokens": 254,
+      "completionTokens": 160,
+      "cachedPromptTokens": 0,
+      "decodeTokensPerSecond": 95.93,
+      "reasoningTokens": 96,
+      "firstVisibleFromLaunchMs": 33579.4
+    },
+    "warmShort": {
+      "complete": true,
+      "firstVisibleMs": 1630.1,
+      "firstDeltaMs": 655.9,
+      "wallMs": 2313.4,
+      "promptTokens": 254,
+      "completionTokens": 160,
+      "cachedPromptTokens": 0,
+      "decodeTokensPerSecond": 95.95,
+      "reasoningTokens": 96
+    },
+    "freshLong": {
+      "complete": true,
+      "firstVisibleMs": 8982.8,
+      "firstDeltaMs": 7944.0,
+      "wallMs": 9712.3,
+      "promptTokens": 10838,
+      "completionTokens": 160,
+      "cachedPromptTokens": 0,
+      "decodeTokensPerSecond": 89.93,
+      "reasoningTokens": 96
+    },
+    "reusedLong": {
+      "complete": true,
+      "firstVisibleMs": 9698.3,
+      "firstDeltaMs": 8662.9,
+      "wallMs": 10425.7,
+      "promptTokens": 10838,
+      "completionTokens": 160,
+      "cachedPromptTokens": 0,
+      "decodeTokensPerSecond": 90.21,
+      "reasoningTokens": 96
+    },
+    "reusedLong2": {
+      "complete": true,
+      "firstVisibleMs": 9869.7,
+      "firstDeltaMs": 8833.0,
+      "wallMs": 10596.6,
+      "promptTokens": 10838,
+      "completionTokens": 160,
+      "cachedPromptTokens": 0,
+      "decodeTokensPerSecond": 90.18,
+      "reasoningTokens": 96
+    }
+  },
+  "residencyReport": {
+    "drafter": "none",
+    "images": 0,
+    "batch_slots": 1,
+    "version": "strata-inkling-0.1.73",
+    "totals": {
+      "since": 1796771820.8334801,
+      "requests": 5,
+      "prompt_tokens": 33022,
+      "reused": 0,
+      "output_tokens": 800,
+      "prompt_ms": 25213.6,
+      "decode_ms": 8439.2,
+      "drafts_offered": 0,
+      "drafts_accepted": 0
+    },
+    "conversationCache": {
+      "enabled": true,
+      "budget_mib": null,
+      "slots": null,
+      "parked": 0,
+      "bytes": 0,
+      "evictions": 0,
+      "parks": 0,
+      "restores": 0,
+      "last_event": null,
+      "last_tokens": null,
+      "last_at": null,
+      "refused": {},
+      "refused_total": 0,
+      "last_refused": null,
+      "disk_on": true,
+      "disk_files": 0,
+      "disk_mib": 0.0,
+      "disk_cap_mib": 8192.0,
+      "disk_writes": 0,
+      "disk_reads": 0,
+      "requests": 5,
+      "requests_reused": 0,
+      "reused_tokens": 0,
+      "prompt_tokens": 33022,
+      "last_reused": 0,
+      "last_prompt": 10838
+    },
+    "requestHistory": [
+      {
+        "prompt_tokens": 254,
+        "prompt_read": null,
+        "reused": 0,
+        "output_tokens": 160,
+        "hit_rate": null,
+        "pcie_share": null,
+        "ram_blobs": null,
+        "file_blobs": null,
+        "file_mb": null,
+        "prompt_ms": 770.9,
+        "decode_ms": 1623.6,
+        "decode_tok_s": 89.3
+      },
+      {
+        "prompt_tokens": 254,
+        "prompt_read": null,
+        "reused": 0,
+        "output_tokens": 160,
+        "hit_rate": null,
+        "pcie_share": null,
+        "ram_blobs": null,
+        "file_blobs": null,
+        "file_mb": null,
+        "prompt_ms": 676.9,
+        "decode_ms": 1626.0,
+        "decode_tok_s": 89.2
+      },
+      {
+        "prompt_tokens": 10838,
+        "prompt_read": null,
+        "reused": 0,
+        "output_tokens": 160,
+        "hit_rate": null,
+        "pcie_share": null,
+        "ram_blobs": null,
+        "file_blobs": null,
+        "file_mb": null,
+        "prompt_ms": 7942.7,
+        "decode_ms": 1735.1,
+        "decode_tok_s": 83.6
+      },
+      {
+        "prompt_tokens": 10838,
+        "prompt_read": null,
+        "reused": 0,
+        "output_tokens": 160,
+        "hit_rate": null,
+        "pcie_share": null,
+        "ram_blobs": null,
+        "file_blobs": null,
+        "file_mb": null,
+        "prompt_ms": 7915.299999999999,
+        "decode_ms": 1726.3000000000002,
+        "decode_tok_s": 84.0
+      },
+      {
+        "prompt_tokens": 10838,
+        "prompt_read": null,
+        "reused": 0,
+        "output_tokens": 160,
+        "hit_rate": null,
+        "pcie_share": null,
+        "ram_blobs": null,
+        "file_blobs": null,
+        "file_mb": null,
+        "prompt_ms": 7907.799999999999,
+        "decode_ms": 1728.2,
+        "decode_tok_s": 83.9
+      }
+    ],
+    "notes": [
+      "[kv] cuda: K/V cache fp8 (auto: default)",
+      "[InkCUDA] prefill chunk 512 (auto: 3064 MiB free after the experts, 924 MiB of K/V still to grow, 1 slot(s); --chunk N sets it)",
+      "[InkCUDA] memory: 3064 MiB free after load, runner+KV took 1206 MiB (max_batch=512), DSpark took 0 MiB, 1858 MiB free now",
+      "[InkCUDA] Elastic global KV grown (virtual memory, no copy): 8192 -> 16384 tokens (max_ctx=65536)",
+      "[ink-serve] slot 0: conversation of 10837 tokens written to the conversation cache (slot overwritten; 261 MiB, 0.69 s; 1 file(s), 261 of 8192 MiB)",
+      "[ink-serve] slot 0: conversation of 10837 tokens written to the conversation cache (slot overwritten; 261 MiB, 0.87 s; 2 file(s), 522 of 8192 MiB)",
+      "[ink-serve] slot 0: conversation of 10837 tokens written to the conversation cache (slot overwritten; 261 MiB, 0.40 s; 3 file(s), 782 of 8192 MiB)",
+      "[ink-serve] slot 0: conversation of 3110 tokens written to the conversation cache (slot overwritten; 136 MiB, 0.22 s; 4 file(s), 919 of 8192 MiB)"
+    ]
+  },
+  "envelope": {
+    "installBytes": 18414079187,
+    "idleRamBytes": 5272334336,
+    "peakRamBytes": 7144960000,
+    "peakPrivateCommitBytes": 28551102464,
+    "peakCpuPercentOfOneCore": 107.5,
+    "minimumAvailableRamBytes": 18459209728,
+    "peakSystemRamDeltaBytes": 7510904832,
+    "baselineVramBytes": 2511339520,
+    "idleVramBytes": 20720910336,
+    "peakVramBytes": 20894973952,
+    "totalProcessReadBytes": 77149611,
+    "totalProcessReadCount": 1927,
+    "loadProcessReadBytes": 76673437,
+    "inferenceProcessReadBytes": 476174
+  },
+  "gates": {
+    "modelAlias": true,
+    "backend": true,
+    "servedContext": true,
+    "streaming": true,
+    "longPrompt": true,
+    "prefixReuse": false,
+    "nativeHermes": true,
+    "vision": true,
+    "resources": true
+  }
+}
