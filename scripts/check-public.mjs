@@ -21,8 +21,10 @@ assert.ok(defaults.OPENRTC_API_KEY === defaults.VITE_OPENRTC_API_KEY);
 assert.ok(defaults.VITE_ASSISTANT_FIREBASE_AUTH_DOMAIN === defaults.VITE_ASSISTANT_FIREBASE_PROJECT_ID + ".firebaseapp.com");
 
 const paths = execFileSync("git", ["ls-files", "-z"], {encoding: "utf8"}).split("\0").filter(Boolean);
+// The website's Worker name and domain are public; it holds no account ID or secret.
+const publicDeployConfig = "apps/avatar-web/wrangler.jsonc";
 for (const path of paths) {
-  assert.ok(!/(^|\/)(\.env($|\.(?!example$))|\.firebaserc|firebase\.json|wrangler\.|service[-_]?account|.*\.(pem|p8|p12|pfx|jks|key|mobileprovision)$)|^apps\/firebase\/(?!auth-broker\/)/i.test(path), "Private path " + path);
+  assert.ok(path === publicDeployConfig || !/(^|\/)(\.env($|\.(?!example$))|\.firebaserc|firebase\.json|wrangler\.|service[-_]?account|.*\.(pem|p8|p12|pfx|jks|key|mobileprovision)$)|^apps\/firebase\/(?!auth-broker\/)/i.test(path), "Private path " + path);
   assertAsset(path);
   const bytes = readFileSync(path);
   if (bytes.includes(0)) continue;

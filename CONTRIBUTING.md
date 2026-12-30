@@ -135,7 +135,15 @@ pnpm --filter @assistant/avatar-web dev   # http://127.0.0.1:4590/ and /app/
 pnpm avatar:web:build
 ```
 
-Deployment is done by the maintainers and is not part of this repository.
+Maintainers publish avatar.openrtc.app from this checkout:
+
+```bash
+pnpm avatar:web:deploy:dry-run   # test, build, check, wrangler dry run
+pnpm avatar:web:deploy           # publish, then verify the live site
+```
+
+The deploy builds with the public values in `.env.example` and needs a Wrangler
+login or `CLOUDFLARE_API_TOKEN` for the account that owns the domain.
 
 ## Validate Before PR
 

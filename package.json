@@ -47,6 +47,8 @@
     "debug:ios:device": "node scripts/ios-device-debug.mjs",
     "debug:ios:device:build": "node scripts/ios-device-debug-build.mjs",
     "avatar:web:build": "pnpm --filter @assistant/avatar-web build",
+    "avatar:web:deploy": "node scripts/deploy-avatar-web.mjs",
+    "avatar:web:deploy:dry-run": "node scripts/deploy-avatar-web.mjs --dry-run",
     "test:avatar:mvp:e2e": "node scripts/run-avatar-mvp.mjs",
     "icons:generate": "node scripts/generate-app-icons.mjs",
     "setup": "node scripts/setup-client.mjs",
