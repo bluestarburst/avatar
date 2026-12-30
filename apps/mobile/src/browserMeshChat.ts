@@ -259,6 +259,8 @@ export class MobileBrowserMeshChat {
     return this.plane.updateAuth(auth, principalId);
   }
   private pendingEnrollment?: PendingEnrollment;
+  /** The enrollment under way, from before its request exists. Only this one may change what the phone shows. */
+  private enrollmentAttempt?: { hostDeviceId: string; quiet: boolean; done: Promise<void> };
   private hostSwitchInProgress = false;
   private activeVoiceCallId?: string;
   private preferredHostCheckRevision = 0;
@@ -598,6 +600,7 @@ export class MobileBrowserMeshChat {
       this.pendingEnrollment.reject(new Error("Device enrollment stopped."));
       this.pendingEnrollment = undefined;
     }
+    this.enrollmentAttempt = undefined;
     for (const [commandId, pending] of this.pendingHarnessCommands) {
       clearTimeout(pending.timeout);
       pending.reject(new Error("Hermes task management stopped."));
@@ -622,6 +625,7 @@ export class MobileBrowserMeshChat {
 
   /** A background enrollment refresh never blocks an explicit enrollment or host switch. */
   private cancelQuietEnrollmentRefresh(): void {
+    if (this.enrollmentAttempt?.quiet) this.enrollmentAttempt = undefined;
     const pending = this.pendingEnrollment;
     if (!pending?.quiet) return;
     clearTimeout(pending.timeout);
@@ -632,6 +636,8 @@ export class MobileBrowserMeshChat {
   private async switchConversationHost(hostDeviceId: string): Promise<void> {
     this.cancelQuietEnrollmentRefresh();
     if (this.hostSwitchInProgress || this.pendingEnrollment) return;
+    // An enrollment still waiting to reach its computer gives way to the switch.
+    this.enrollmentAttempt = undefined;
     this.hostSwitchInProgress = true;
     try {
       const outgoingController = this.workspaceController;
@@ -977,6 +983,23 @@ export class MobileBrowserMeshChat {
     const quiet = Boolean(options.refresh && this.enrolledHost?.hostDeviceId === hostDeviceId && this.workspaceController);
     if (!quiet) this.cancelQuietEnrollmentRefresh();
     if (this.pendingEnrollment) return;
+    // Several snapshots arrive while the first enrollment still waits to reach the
+    // computer. A second request would orphan the first one's answer and timer.
+    const running = this.enrollmentAttempt;
+    if (running && (quiet || running.hostDeviceId === hostDeviceId)) return running.done;
+    const attempt = { hostDeviceId, quiet, done: Promise.resolve() };
+    this.enrollmentAttempt = attempt;
+    attempt.done = this.runEnrollment(attempt, identity).finally(() => {
+      if (this.enrollmentAttempt === attempt) this.enrollmentAttempt = undefined;
+    });
+    return attempt.done;
+  }
+
+  private async runEnrollment(attempt: { hostDeviceId: string; quiet: boolean }, identity: DeviceSigningIdentity): Promise<void> {
+    const { hostDeviceId, quiet } = attempt;
+    const requireCurrent = () => {
+      if (this.enrollmentAttempt !== attempt) throw new Error("Device enrollment was superseded.");
+    };
     if (!quiet) {
       this.enrollmentStatus = "enrolling";
       this.connectionMessage = "Connecting to your Assistant…";
@@ -993,19 +1016,15 @@ export class MobileBrowserMeshChat {
         hostDeviceId,
         identity,
       );
+      requireCurrent();
       let pending!: PendingEnrollment;
       const completion = new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => {
-          this.pendingEnrollment = undefined;
-          if (quiet) {
-            // A background refresh failing leaves the working enrollment alone.
-            reject(new Error("The Assistant host did not confirm device enrollment."));
-            return;
-          }
-          this.enrollmentStatus = "error";
-          this.connectionMessage = "The Assistant host did not finish secure device enrollment.";
-          this.notify();
-          reject(new Error(this.connectionMessage));
+          if (this.pendingEnrollment === pending) this.pendingEnrollment = undefined;
+          // A background refresh failing leaves the working enrollment alone.
+          reject(new Error(quiet
+            ? "The Assistant host did not confirm device enrollment."
+            : "The Assistant host did not finish secure device enrollment."));
         }, 30_000);
         pending = {
           hostDeviceId,
@@ -1023,12 +1042,12 @@ export class MobileBrowserMeshChat {
         emitDeviceDebugEvent("conversation-trace", { traceKind: "device-enrollment-request-sent", deviceId: this.deviceId, targetDeviceId: hostDeviceId });
       } catch (error) {
         clearTimeout(pending.timeout);
-        this.pendingEnrollment = undefined;
+        if (this.pendingEnrollment === pending) this.pendingEnrollment = undefined;
         throw error;
       }
       await completion;
     } catch (error) {
-      if (!quiet) {
+      if (!quiet && this.enrollmentAttempt === attempt) {
         this.enrollmentStatus = "error";
         this.connectionMessage = error instanceof Error ? error.message : String(error);
       }
@@ -1903,7 +1922,7 @@ export class MobileBrowserMeshChat {
         pending.reject(error instanceof Error ? error : new Error(String(error)));
       } finally {
         clearTimeout(pending.timeout);
-        this.pendingEnrollment = undefined;
+        if (this.pendingEnrollment === pending) this.pendingEnrollment = undefined;
         this.notify();
       }
       return;

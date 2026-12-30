@@ -31,7 +31,7 @@ export interface AccountDeviceList {
 const APP_FIREBASE_NAME = "assistant-app-auth";
 
 let functionsRegion: string | undefined;
-let deviceProfile = { name: "This device", platform: "unknown" };
+let deviceProfile = { name: "This device", platform: "" };
 let lastDenial: AccountEntitlementDenial | null = null;
 const denialListeners = new Set<() => void>();
 
@@ -47,7 +47,8 @@ export function setAccountDeviceProfile(profile: { name?: string; platform?: str
 }
 
 export function accountDeviceProfile(): { name: string; platform: string } {
-  return deviceProfile;
+  // A device that registers before its app names it still says what it is.
+  return { name: deviceProfile.name, platform: deviceProfile.platform || hostedAccountPlatform() };
 }
 
 /** Browser builds report `web`. Native shells report the operating system. */
@@ -112,7 +113,7 @@ export async function listAccountDevices(): Promise<AccountDeviceList> {
  * The server refuses a removed device until another device restores it.
  */
 export async function registerAccountDevice(deviceId: string): Promise<void> {
-  await call("mintAssistantOpenRtcAssertion", { deviceId, deviceName: deviceProfile.name, platform: deviceProfile.platform });
+  await call("mintAssistantOpenRtcAssertion", { deviceId, deviceName: accountDeviceProfile().name, platform: accountDeviceProfile().platform });
 }
 
 export async function removeAccountDevice(deviceId: string): Promise<AccountDeviceList> {

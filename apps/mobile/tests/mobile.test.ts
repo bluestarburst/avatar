@@ -1306,6 +1306,55 @@ describe("mobile app shell", () => {
     await mobile.stop();
   });
 
+  it("asks a new computer once while snapshots repeat, and stays connected after the request would have timed out", async () => {
+    controlPlaneHarness.hostDevices = [];
+    const host = await createPairingIdentity("desktop");
+    const mobile = new MobileBrowserMeshChat({
+      apiKey: "pk", auth, principalId, deviceId: "phone", displayName: "Phone",
+      deviceEnrollmentPersistence: { ...pairedPersistence(), loadHost: () => null },
+    });
+    await mobile.start();
+    const plane = controlPlaneHarness.instances.at(-1)!;
+    let reach!: () => void;
+    const reachable = new Promise<void>(resolve => { reach = resolve; });
+    const wait = vi.spyOn(plane, "waitForConversationTarget").mockReturnValue(reachable);
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    const onlineHost = { ...plane.snapshot().localDevice, deviceId: "desktop", capabilities: [{ capabilityId: "assistant.conversation.v1" }] } as never;
+    const online = { ...plane.snapshot(), connectedDevices: [onlineHost], conversationHosts: [onlineHost] };
+    plane.emit(online);
+    await vi.waitFor(() => expect(wait).toHaveBeenCalled());
+    for (let index = 0; index < 3; index += 1) {
+      plane.emit({ ...online });
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    reach();
+    await vi.waitFor(() => expect(plane.enrollmentRequests.length).toBeGreaterThan(0));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(plane.enrollmentRequests).toHaveLength(1);
+
+    const request = await verifyDeviceEnrollmentRequest(plane.enrollmentRequests[0]!.request, {
+      expectedSenderDeviceId: "phone", expectedTargetDeviceId: "desktop",
+    });
+    await plane.emitConversation({
+      type: "device_enrollment_result",
+      payload: {
+        senderDeviceId: "desktop", targetDeviceId: "phone",
+        result: await createDeviceEnrollmentResult(host, {
+          requestId: request.requestId, targetDeviceId: "phone", accepted: true,
+          message: "Signed-in device connected.", enrollmentEpoch: "enrollment-1",
+          hostEpoch: "host-epoch-1", harnessAuthorityEpoch: "authority-desktop",
+          workspaceProtocolVersions: ["1.5"],
+        }),
+      },
+    });
+    await vi.waitFor(() => expect(mobile.view().enrollmentStatus).toBe("enrolled"));
+    // Run every enrollment deadline that was armed, as 30 seconds later.
+    for (const [callback, delay] of timers.mock.calls) if (delay === 30_000) (callback as () => void)();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(mobile.view().enrollmentStatus).toBe("enrolled");
+    await mobile.stop();
+  });
+
   it("quietly re-confirms its enrollment when the saved host comes online", async () => {
     const mobile = new MobileBrowserMeshChat({
       apiKey: "pk", auth, principalId, deviceId: "phone", displayName: "Phone",

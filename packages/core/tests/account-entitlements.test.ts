@@ -33,6 +33,8 @@ describe("account entitlement denials", () => {
 
   it("reports a browser as web and keeps the device label bounded", () => {
     expect(hostedAccountPlatform()).toBe("web");
+    // Before the app names the device, the account list still learns what it is.
+    expect(accountDeviceProfile()).toEqual({ name: "This device", platform: "web" });
     setAccountDeviceProfile({ name: "  Studio PC  ", platform: "windows" });
     expect(accountDeviceProfile()).toEqual({ name: "Studio PC", platform: "windows" });
   });
