@@ -20,11 +20,16 @@ function setupNotice() {
   return <aside className="fixed right-[calc(1.5rem+env(safe-area-inset-right))] top-[calc(1.5rem+env(safe-area-inset-top))] z-50 w-80 max-w-[calc(100vw-3rem-env(safe-area-inset-left)-env(safe-area-inset-right))]" aria-label="Avatar setup progress"><NativeSetupNotice /></aside>;
 }
 
+export interface DesktopAuthActions {
+  signIn(email: string, password: string): Promise<void>;
+  signOut(): Promise<void>;
+}
+
 /** Auth composition independent of the desktop host, harness and presentation. */
 export async function mountDesktopAuthenticatedSurface(
   app: HTMLElement | null,
-  renderAuthenticated: (session: AssistantOpenRtcSession, accountControl?: ReactNode) => ReactNode,
-  options: { allowE2EAuth?: boolean; renderLocal?: (accountControl?: ReactNode) => ReactNode } = {},
+  renderAuthenticated: (session: AssistantOpenRtcSession, accountControl?: ReactNode, authActions?: DesktopAuthActions) => ReactNode,
+  options: { allowE2EAuth?: boolean; renderLocal?: (accountControl?: ReactNode, authActions?: DesktopAuthActions) => ReactNode } = {},
 ): Promise<Root | undefined> {
   if (!app) return undefined;
   const e2eRuntimeConfig = options.allowE2EAuth === false ? undefined : await loadDesktopE2eRuntimeConfig();
@@ -65,10 +70,14 @@ export async function mountDesktopAuthenticatedSurface(
         configuredOrigin: import.meta.env.VITE_ASSISTANT_AUTH_BROKER_ORIGIN,
       }),
     });
+    const authActions: DesktopAuthActions = {
+      signIn: (email, password) => authController.signIn(email, password),
+      signOut: () => authController.signOut(),
+    };
     const root = createRoot(app);
     root.render(
-      <>{setupNotice()}<AccountGate controller={authController} accountControlPlacement="inline" accountControlPresentation="embedded" accountControlLabel="Account" signedOutHeader={signedOutWindowChrome()} renderLocal={options.renderLocal}>
-        {(session, _account, accountControl) => renderAuthenticated(session, accountControl)}
+      <>{setupNotice()}<AccountGate controller={authController} accountControlPlacement="inline" accountControlPresentation="embedded" accountControlLabel="Account" signedOutHeader={signedOutWindowChrome()} renderLocal={options.renderLocal ? (accountControl) => options.renderLocal!(accountControl, authActions) : undefined}>
+        {(session, _account, accountControl) => renderAuthenticated(session, accountControl, authActions)}
       </AccountGate></>,
     );
     return root;

@@ -1,6 +1,7 @@
 /** Public legal and support text. Keep it true to the code and to PrivacyInfo.xcprivacy. */
 export const CONTACT_EMAIL='support@openrtc.app';
-export const EFFECTIVE_DATE='December 28, 2026';
+export const OPERATOR_ADDRESS='Aether Cloud LLC, 5900 Balcones Drive Ste 100, Austin, TX 78731, US';
+export const EFFECTIVE_DATE='December 30, 2026';
 export type LegalSection={title:string;paragraphs?:string[];items?:string[]};
 export type LegalPageId='privacy'|'terms'|'support';
 export type LegalPageContent={eyebrow:string;title:string;intro:string;dated:boolean;sections:LegalSection[]};
@@ -52,7 +53,7 @@ const privacy:LegalSection[]=[
  {title:'Children',paragraphs:['Avatar is not directed to children under 13, and we do not knowingly collect their personal information. If you believe a child has given us information, contact us and we will delete it.']},
  {title:'Where data is processed',paragraphs:['We and our service providers process account information in the United States and other countries, whose privacy laws may differ from yours.']},
  {title:'Changes',paragraphs:['If we change this policy, we will update this page and its date. We will give notice in the app or by email before a material change takes effect.']},
- {title:'Contact',paragraphs:[`Avatar is provided by Aether Cloud LLC. Send privacy questions to ${CONTACT_EMAIL}.`]},
+ {title:'Contact',paragraphs:[`Avatar is provided by ${OPERATOR_ADDRESS}. Send privacy questions to ${CONTACT_EMAIL}.`]},
 ];
 
 const terms:LegalSection[]=[
@@ -84,12 +85,13 @@ const terms:LegalSection[]=[
   'You confirm that you are not in a country under a US government embargo or designated as supporting terrorism, and are not on a US government list of prohibited or restricted parties.',
   'Apple and its subsidiaries are third-party beneficiaries of these terms and may enforce them against you.',
  ]},
- {title:'14. Changes to these terms',paragraphs:['We may update these terms. We will change the date on this page and give reasonable notice of material changes. If you keep using Avatar after they take effect, you accept them.']},
- {title:'15. Contact',paragraphs:[`Send questions, complaints or claims about Avatar or these terms to ${CONTACT_EMAIL}.`]},
+ {title:'14. Governing law',paragraphs:['These terms and any dispute about Avatar are governed by the laws of the State of Texas, without regard to conflict-of-law rules, except where consumer protection laws where you live require your local law to apply. Unless your local law gives you the right to bring a claim in your own courts, claims must be brought in the state or federal courts located in Travis County, Texas.']},
+ {title:'15. Changes to these terms',paragraphs:['We may update these terms. We will change the date on this page and give reasonable notice of material changes. If you keep using Avatar after they take effect, you accept them.']},
+ {title:'16. Contact',paragraphs:[`Avatar is provided by ${OPERATOR_ADDRESS}. Send questions, complaints or claims about Avatar or these terms to ${CONTACT_EMAIL}.`]},
 ];
 
 const support:LegalSection[]=[
- {title:'Contact us',paragraphs:[`Email ${CONTACT_EMAIL}. Tell us which device you are using, its system version, the Avatar version, and what happened. Please do not send passwords or API keys.`]},
+ {title:'Contact us',paragraphs:[`Email ${CONTACT_EMAIL}, or write to ${OPERATOR_ADDRESS}. Tell us which device you are using, its system version, the Avatar version, and what happened. Please do not send passwords or API keys.`]},
  {title:'Get started',items:[
   'Install Avatar on a Mac with Apple silicon or a Windows PC from avatar.openrtc.app, and finish setup there.',
   'Sign in on that computer.',

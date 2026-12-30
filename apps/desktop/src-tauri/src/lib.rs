@@ -1126,15 +1126,18 @@ pub fn run_with_native_composition(
             if launch_at_login::launched_at_login() {
                 if let Some(window) = app.get_webview_window("main") { let _ = window.hide(); }
             }
+            let headless_host = native_product_identity::current().is_headless_host();
             if std::env::var("VITE_ASSISTANT_E2E").ok().as_deref() != Some("1") {
-                if !native_product_identity::current().is_development() {
+                if native_product_identity::current().is_baseline() {
                     tauri::async_runtime::spawn(t3_hermes::refresh(app.handle().clone()));
                 }
-                tauri::async_runtime::spawn(developer_api::restore(app.handle().clone()));
-                tauri::async_runtime::spawn(inference_client::restore(app.handle().clone()));
-                // `present` waits on the main thread, so never restore from it.
-                let avatar_app = app.handle().clone();
-                tauri::async_runtime::spawn_blocking(move || avatar_mode::restore(&avatar_app));
+                if !headless_host {
+                    tauri::async_runtime::spawn(developer_api::restore(app.handle().clone()));
+                    tauri::async_runtime::spawn(inference_client::restore(app.handle().clone()));
+                    // `present` waits on the main thread, so never restore from it.
+                    let avatar_app = app.handle().clone();
+                    tauri::async_runtime::spawn_blocking(move || avatar_mode::restore(&avatar_app));
+                }
             }
             let app_data_dir = app.path().app_local_data_dir()?;
             #[cfg(desktop)]
@@ -1158,7 +1161,7 @@ pub fn run_with_native_composition(
                 if let Err(error) = agent_ctl::start(app.handle().clone()) {
                     eprintln!("[avatar] Control endpoint unavailable: {error}");
                 }
-                if !deterministic_e2e {
+                if !deterministic_e2e && !headless_host {
                     let llama_app = app.handle().clone();
                     // Only the engine that served last has a request saved.
                     tauri::async_runtime::spawn(async move {
@@ -1167,7 +1170,7 @@ pub fn run_with_native_composition(
                     });
                 }
             }
-            if !deterministic_e2e || hermes_backend::e2e_real_hermes_root().is_some() {
+            if !headless_host && (!deterministic_e2e || hermes_backend::e2e_real_hermes_root().is_some()) {
                 ollama_residency::refresh(app.handle().clone());
             }
             let backend: Arc<dyn CredentialBackend> = if transport_trust::uses_os_store() {
@@ -1223,7 +1226,9 @@ pub fn run_with_native_composition(
                     }
                 });
             }
-            file_search::start(app.handle().clone());
+            if !headless_host {
+                file_search::start(app.handle().clone());
+            }
             assistant_setup::launch(app.handle().clone());
             Ok(())
         })

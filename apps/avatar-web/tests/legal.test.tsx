@@ -8,8 +8,12 @@ describe('store-required pages',()=>{
   for(const page of ['privacy','terms','support'] as const){
    const markup=html(page);
    expect(markup).toContain('href="mailto:support@openrtc.app"');
+   expect(markup).toContain('Aether Cloud LLC, 5900 Balcones Drive Ste 100, Austin, TX 78731, US');
    for(const path of ['/privacy/','/terms/','/support/'])expect(markup).toContain(`href="${path}"`);
   }
+  const terms=html('terms');
+  expect(terms).toContain('State of Texas');
+  expect(terms).toContain('Travis County, Texas');
  });
  it('tells people how to delete their account and which third parties receive data',()=>{
   const privacy=html('privacy');
