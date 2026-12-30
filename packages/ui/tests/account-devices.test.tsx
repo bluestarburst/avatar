@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testin
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountDeviceRoster, accountDeviceNotice, useAccountDeviceLedger } from "../src/AccountDevices.js";
 
-const account = vi.hoisted(() => ({ listed: [] as { deviceId: string }[], refuse: false, registered: [] as string[], denial: null as object | null, listeners: new Set<() => void>() }));
+const account = vi.hoisted(() => ({ listed: [] as { deviceId: string; name?: string }[], refuse: false, registered: [] as string[], denial: null as object | null, listeners: new Set<() => void>() }));
 vi.mock("@assistant/core/auth", async (original) => ({
   ...await original<object>(),
   listAccountDevices: async () => ({ devices: [...account.listed], removedDevices: [], limit: 5, atLimit: false, tier: "free" }),
@@ -15,7 +15,7 @@ vi.mock("@assistant/core/auth", async (original) => ({
       for (const listener of account.listeners) listener();
       throw new Error("refused");
     }
-    account.listed.push({ deviceId });
+    account.listed = [...account.listed.filter(device => device.deviceId !== deviceId), { deviceId, name: "Desk" }];
   },
   lastAccountEntitlementDenial: () => account.denial,
   subscribeAccountEntitlementDenial: (listener: () => void) => {
@@ -71,10 +71,17 @@ describe("account device ledger", () => {
   });
 
   it("leaves a listed computer alone", async () => {
-    account.listed = [{ deviceId: "desk" }];
+    account.listed = [{ deviceId: "desk", name: "Desk" }];
     const { result } = renderHook(() => useAccountDeviceLedger("Desk", "desk"));
     await waitFor(() => expect(result.current.ready).toBe(true));
     expect(account.registered).toEqual([]);
+  });
+
+  it("renames a computer that is listed under an old name", async () => {
+    account.listed = [{ deviceId: "desk", name: "Computer" }];
+    const { result } = renderHook(() => useAccountDeviceLedger("Desk", "desk"));
+    await waitFor(() => expect(result.current.devices).toEqual([{ deviceId: "desk", name: "Desk" }]));
+    expect(account.registered).toEqual(["desk"]);
   });
 
   it("asks only once when the account refuses a removed computer", async () => {

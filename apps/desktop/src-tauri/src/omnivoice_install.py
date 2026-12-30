@@ -248,7 +248,8 @@ def main():
     args = parser.parse_args()
     ENGINE = args.engine
     if ENGINE == "pocket":
-        PACKAGES = {"pocket-tts": "3.3.0", "torch": "2.8.0", "torchaudio": "2.8.0", "imageio-ffmpeg": "0.6.0", "soundfile": "0.14.0"}
+        # pocket-tts 3.3.0 accepts any later tokenizers, but calls a method that 1.0 removed.
+        PACKAGES = {"pocket-tts": "3.3.0", "tokenizers": "0.23.3", "torch": "2.8.0", "torchaudio": "2.8.0", "imageio-ffmpeg": "0.6.0", "soundfile": "0.14.0"}
     # A crashed UI must not permit a second installer to mutate the same runtime
     # while its original native child is still downloading. The OS releases the
     # lock on actual process exit; a receipt alone is never a live-owner check.
