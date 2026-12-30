@@ -1,19 +1,25 @@
 import { useState } from "react";
 import { Circle } from "lucide-react";
 import type { BrowserAccountDevice } from "@assistant/core/browser";
-import { Button, SettingsSection } from "@assistant/ui";
+import { AccountDeviceRoster, Button, SettingsSection, type AccountDeviceRow } from "@assistant/ui";
 import type { UiDevice } from "../uiState.js";
 
 /**
- * Every signed-in device on the account. Online devices come from presence; offline ones from the
- * durable account ledger (or remembered presence when the ledger is unavailable). A removed device
- * is hidden on this phone until it comes online again.
+ * Every signed-in device, once. The account ledger names them and presence says how each is doing.
+ * Without the ledger the list is presence alone, and removing a device only hides it on this phone
+ * until it comes online again.
  */
-export function DevicesSettings({ devices, accountDevices = [], accountLedgerIds, localDeviceId, enrolledHostDeviceId, forgotten = [], onRemove }: {
+export function DevicesSettings({ devices, accountDevices = [], account, localDeviceId, enrolledHostDeviceId, forgotten = [], onRemove }: {
   devices: readonly UiDevice[];
   accountDevices?: readonly BrowserAccountDevice[];
-  /** Hosted account ledger ids. When set, offline OpenRTC presence ghosts outside it stay hidden. */
-  accountLedgerIds?: readonly string[];
+  /** The hosted account ledger. Offline OpenRTC presence ghosts outside it stay hidden. */
+  account?: {
+    devices: readonly AccountDeviceRow[];
+    removedDevices: readonly (AccountDeviceRow & { removedAt: string })[];
+    notice?: string;
+    onRemove(deviceId: string): Promise<void>;
+    onRestore(deviceId: string): Promise<void>;
+  };
   localDeviceId?: string;
   enrolledHostDeviceId?: string;
   forgotten?: readonly string[];
@@ -24,15 +30,12 @@ export function DevicesSettings({ devices, accountDevices = [], accountLedgerIds
   const [error, setError] = useState("");
   const online = new Set(devices.map((device) => device.id));
   const hidden = new Set(forgotten);
-  const ledger = accountLedgerIds ? new Set(accountLedgerIds) : null;
   const otherDevices = accountDevices.filter((device) => {
     if (device.deviceId === localDeviceId || online.has(device.deviceId) || online.has(device.openRtcDeviceId)) return false;
     if (hidden.has(device.deviceId) || hidden.has(device.openRtcDeviceId)) return false;
-    if (device.online) return true;
-    if (ledger) return ledger.has(device.deviceId) || ledger.has(device.openRtcDeviceId);
-    // Without the cloud ledger, keep offline presence so the user can hide a real device.
     return true;
   });
+  const statusOf = (device: UiDevice) => `${device.routable ? device.status : "reachable"}${device.id === enrolledHostDeviceId ? " · answering chats" : ""}`;
 
   async function remove(deviceId: string) {
     if (!onRemove) return;
@@ -48,7 +51,24 @@ export function DevicesSettings({ devices, accountDevices = [], accountLedgerIds
     }
   }
 
-  return <SettingsSection title="All devices">
+  // An empty ledger is one that failed to load: it always holds this phone.
+  if (account?.devices.length) {
+    const aliases = new Map(accountDevices.map((device) => [device.openRtcDeviceId, device.deviceId]));
+    const listed = new Set(account.devices.map((device) => aliases.get(device.deviceId) ?? device.deviceId));
+    const status = new Map([
+      ...accountDevices.filter((device) => device.online).map((device) => [device.deviceId, "online"] as const),
+      ...devices.map((device) => [aliases.get(device.id) ?? device.id, statusOf(device)] as const),
+    ]);
+    const others = [
+      ...devices.map((device) => ({ deviceId: aliases.get(device.id) ?? device.id, name: device.name })),
+      ...otherDevices.filter((device) => device.online).map((device) => ({ deviceId: device.deviceId, name: device.displayName })),
+    ].filter((device) => device.deviceId !== localDeviceId && !listed.has(device.deviceId));
+    return <AccountDeviceRoster {...account} others={others} localDeviceId={localDeviceId}
+      statusOf={(id) => status.get(aliases.get(id) ?? id)} />;
+  }
+
+  return <SettingsSection title="Your devices">
+    {account?.notice ? <p role="alert" className="text-sm text-destructive-foreground [overflow-wrap:anywhere]">{account.notice}</p> : null}
     {devices.length === 0 && otherDevices.length === 0
       ? <p className="text-xs text-muted-foreground">No devices connected yet.</p>
       : <div data-flush className="grid">
@@ -56,7 +76,7 @@ export function DevicesSettings({ devices, accountDevices = [], accountLedgerIds
           <Circle className={`size-2.5 shrink-0 ${device.hasLlm ? "fill-emerald-500 text-emerald-500" : "fill-muted-foreground/50 text-muted-foreground/50"}`} aria-hidden="true" />
           <span className="grid min-w-0 flex-1 gap-0.5">
             <strong className="block truncate text-sm font-medium leading-5 text-foreground">{device.name}</strong>
-            <span className="text-xs text-muted-foreground">{device.routable ? device.status : "reachable"}{device.id === enrolledHostDeviceId ? " · answering chats" : ""}</span>
+            <span className="text-xs text-muted-foreground">{statusOf(device)}</span>
           </span>
         </div>)}
         {otherDevices.map((device) => <div key={device.deviceId} className="grid gap-2 px-5 py-3 text-foreground">

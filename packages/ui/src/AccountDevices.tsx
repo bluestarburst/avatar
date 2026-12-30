@@ -24,58 +24,36 @@ export interface AccountDeviceRow {
   lastSeenAt: string;
 }
 
-/**
- * Devices enrolled on the account. Removing one revokes it on the server and
- * frees the plan slot immediately. A removed device stays out until another
- * device restores it here.
- */
-export function AccountDeviceRoster({
-  devices,
-  removedDevices = [],
-  localDeviceId,
-  atLimit = false,
-  limit,
-  message,
-  onRemove,
-  onRestore,
-}: {
-  devices: readonly AccountDeviceRow[];
-  removedDevices?: readonly (AccountDeviceRow & { removedAt: string })[];
-  localDeviceId?: string;
-  atLimit?: boolean;
-  limit?: number;
-  message?: string;
-  onRemove?(deviceId: string): Promise<void>;
-  onRestore?(deviceId: string): Promise<void>;
-}) {
-  const [confirming, setConfirming] = useState<string>();
-  const [removing, setRemoving] = useState("");
-  const [restoring, setRestoring] = useState("");
-  const [error, setError] = useState("");
-  const notice = message || (atLimit && limit !== undefined && limit >= 0
+/** What the account has to say about its devices: a refusal, a failed load, or the plan's limit. */
+export function accountDeviceNotice({ message, atLimit, limit }: { message?: string; atLimit?: boolean; limit?: number }): string {
+  return message || (atLimit && limit !== undefined && limit >= 0
     ? `This account is at its ${limit}-device limit. Remove one you no longer use, then pair again.`
     : "");
+}
 
-  async function remove(deviceId: string) {
-    if (!onRemove) return;
-    setRemoving(deviceId);
-    setError("");
-    try {
-      await onRemove(deviceId);
-      setConfirming(undefined);
-    } catch (next) {
-      setError(next instanceof Error ? next.message : "That device could not be removed.");
-    } finally {
-      setRemoving("");
-    }
-  }
+/** Second line of a device that is away: "iOS · last seen Dec 27, 2026, 4:30 AM". */
+export function accountDeviceDetail(device: Pick<AccountDeviceRow, "platform" | "lastSeenAt">): string {
+  return `${platformName(device.platform)} · last seen ${formatLastSeen(device.lastSeenAt)}`;
+}
 
-  async function restore(deviceId: string) {
-    if (!onRestore) return;
-    setRestoring(deviceId);
-    setError("");
+/** Devices taken off the account. One stays out until another device restores it here. */
+export function RemovedAccountDevices({ devices, localDeviceId, onRestore }: {
+  devices: readonly (AccountDeviceRow & { removedAt: string })[];
+  localDeviceId?: string;
+  onRestore(deviceId: string): Promise<void>;
+}) {
+  const [restoring, setRestoring] = useState("");
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  // A removed device cannot bring itself back.
+  const restorable = devices.filter((device) => device.deviceId !== localDeviceId);
+
+  async function restore(device: AccountDeviceRow) {
+    setRestoring(device.deviceId);
+    setError(""); setStatus("");
     try {
-      await onRestore(deviceId);
+      await onRestore(device.deviceId);
+      setStatus(`${device.name} can sign in again.`);
     } catch (next) {
       setError(next instanceof Error ? next.message : "That device could not be restored.");
     } finally {
@@ -83,35 +61,7 @@ export function AccountDeviceRoster({
     }
   }
 
-  // A removed device cannot bring itself back.
-  const restorable = onRestore ? removedDevices.filter((device) => device.deviceId !== localDeviceId) : [];
-
-  return <SettingsSection title="Account devices">
-    {notice ? <p role="alert" className="text-sm text-destructive-foreground [overflow-wrap:anywhere]">{notice}</p> : null}
-    {devices.length === 0 ? <p className="text-sm text-muted-foreground">No paired devices yet.</p> : <div data-flush className="grid">
-      {devices.map((device) => {
-        const local = device.deviceId === localDeviceId;
-        return <div key={device.deviceId} className="grid gap-2 px-5 py-3">
-          <div className="flex min-h-8 items-center gap-3">
-            <span className="grid min-w-0 flex-1 gap-0.5">
-              <strong className="block truncate text-sm font-medium leading-5">{device.name}</strong>
-              <span className="text-xs text-muted-foreground">{platformName(device.platform)} · last seen {formatLastSeen(device.lastSeenAt)}{local ? " · this device" : ""}</span>
-            </span>
-            {onRemove && !local && confirming !== device.deviceId
-              ? <Button type="button" variant="ghost" size="sm" onClick={() => { setError(""); setConfirming(device.deviceId); }}>Remove</Button>
-              : null}
-          </div>
-          {!local && confirming === device.deviceId ? <div role="group" aria-label={`Remove ${device.name}`} className="grid gap-2 rounded-lg bg-muted/50 p-3">
-            <p className="text-xs text-muted-foreground">Remove {device.name}? It loses access right away.</p>
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(undefined)}>Cancel</Button>
-              <Button type="button" variant="destructive" size="sm" disabled={removing === device.deviceId}
-                onClick={() => void remove(device.deviceId)}>{removing === device.deviceId ? "Removing…" : "Remove device"}</Button>
-            </div>
-          </div> : null}
-        </div>;
-      })}
-    </div>}
+  return <>
     {restorable.length ? <details className="text-sm">
       <summary className="cursor-pointer text-muted-foreground">Removed devices ({restorable.length})</summary>
       <div className="grid">
@@ -121,11 +71,84 @@ export function AccountDeviceRoster({
             <span className="text-xs text-muted-foreground">{platformName(device.platform)} · removed {formatLastSeen(device.removedAt)} · {device.deviceId.slice(0, 8)}</span>
           </span>
           <Button type="button" variant="ghost" size="sm" aria-label={`Restore ${device.name}`} disabled={Boolean(restoring)}
-            onClick={() => void restore(device.deviceId)}>{restoring === device.deviceId ? "Restoring…" : "Restore"}</Button>
+            onClick={() => void restore(device)}>{restoring === device.deviceId ? "Restoring…" : "Restore"}</Button>
         </div>)}
       </div>
     </details> : null}
+    {status ? <p role="status" className="text-xs text-muted-foreground">{status}</p> : null}
     {error ? <p role="alert" className="text-xs text-destructive [overflow-wrap:anywhere]">{error}</p> : null}
+  </>;
+}
+
+/**
+ * The account's devices as one list. Removing one revokes it on the server and
+ * frees the plan slot immediately.
+ */
+export function AccountDeviceRoster({ devices, others = [], statusOf, removedDevices = [], localDeviceId, notice, onRemove, onRestore }: {
+  devices: readonly AccountDeviceRow[];
+  /** Reachable devices the account does not list. */
+  others?: readonly { deviceId: string; name: string }[];
+  /** How a device is doing now; without it the row says when it was last seen. */
+  statusOf?(deviceId: string): string | undefined;
+  removedDevices?: readonly (AccountDeviceRow & { removedAt: string })[];
+  localDeviceId?: string;
+  notice?: string;
+  onRemove?(deviceId: string): Promise<void>;
+  onRestore?(deviceId: string): Promise<void>;
+}) {
+  const [confirming, setConfirming] = useState<string>();
+  const [removing, setRemoving] = useState("");
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+
+  async function remove(device: AccountDeviceRow) {
+    if (!onRemove) return;
+    setRemoving(device.deviceId);
+    setError("");
+    try {
+      await onRemove(device.deviceId);
+      setConfirming(undefined);
+      setStatus(`${device.name} was removed.`);
+    } catch (next) {
+      setError(next instanceof Error ? next.message : "That device could not be removed.");
+    } finally {
+      setRemoving("");
+    }
+  }
+
+  return <SettingsSection title="Your devices">
+    {notice ? <p role="alert" className="text-sm text-destructive-foreground [overflow-wrap:anywhere]">{notice}</p> : null}
+    {devices.length + others.length === 0 ? <p className="text-sm text-muted-foreground">No paired devices yet.</p> : <div data-flush className="grid">
+      {devices.map((device) => {
+        const local = device.deviceId === localDeviceId;
+        return <div key={device.deviceId} className="grid gap-2 px-5 py-3">
+          <div className="flex min-h-8 items-center gap-3">
+            <span className="grid min-w-0 flex-1 gap-0.5">
+              <strong className="block truncate text-sm font-medium leading-5">{device.name}</strong>
+              <span className="text-xs text-muted-foreground">{local ? "This device" : statusOf?.(device.deviceId) ?? accountDeviceDetail(device)}</span>
+            </span>
+            {onRemove && !local && confirming !== device.deviceId
+              ? <Button type="button" variant="ghost" size="sm" aria-label={`Remove ${device.name}`} onClick={() => { setError(""); setStatus(""); setConfirming(device.deviceId); }}>Remove</Button>
+              : null}
+          </div>
+          {!local && confirming === device.deviceId ? <div role="group" aria-label={`Remove ${device.name}`} className="grid gap-2 rounded-lg bg-muted/50 p-3">
+            <p className="text-xs text-muted-foreground">Remove {device.name}? It loses access right away.</p>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(undefined)}>Cancel</Button>
+              <Button type="button" variant="destructive" size="sm" disabled={removing === device.deviceId}
+                onClick={() => void remove(device)}>{removing === device.deviceId ? "Removing…" : "Remove device"}</Button>
+            </div>
+          </div> : null}
+        </div>;
+      })}
+      {others.map((device) => <div key={device.deviceId} className="grid gap-0.5 px-5 py-3">
+        <strong className="block truncate text-sm font-medium leading-5">{device.name}</strong>
+        <span className="text-xs text-muted-foreground">{statusOf?.(device.deviceId) ?? "Online"}</span>
+      </div>)}
+    </div>}
+    {status ? <p role="status" className="text-xs text-muted-foreground">{status}</p> : null}
+    {error ? <p role="alert" className="text-xs text-destructive [overflow-wrap:anywhere]">{error}</p> : null}
+    {onRestore ? <RemovedAccountDevices devices={removedDevices} localDeviceId={localDeviceId} onRestore={onRestore} /> : null}
   </SettingsSection>;
 }
 
@@ -211,32 +234,11 @@ export function useAccountDeviceLedger(localName?: string, localDeviceId?: strin
       // A freed slot lets a device refused by the limit try again.
       registered.current = undefined;
       show(await removeAccountDevice(deviceId));
-      setMessage("Device removed. Its access is revoked and you can pair another one.");
+      setMessage("");
     },
     restore: async (deviceId) => {
       show(await restoreAccountDevice(deviceId));
-      setMessage("Device restored. It can sign in to this account again.");
+      setMessage("");
     },
   };
-}
-
-/** Loads the server device ledger. Hidden when sign-in is not configured. */
-export function ConnectedAccountDevices({ localDeviceId, localName }: {
-  localDeviceId?: string;
-  localName?: string;
-}) {
-  const denial = useSyncExternalStore(subscribeAccountEntitlementDenial, lastAccountEntitlementDenial, () => null);
-  const ledger = useAccountDeviceLedger(localName, localDeviceId);
-  if (!ledger.ready && !denial?.devices?.length) return null;
-  const blocked = denial?.reason === "device-limit" || denial?.reason === "hosted-cap" || denial?.reason === "device-revoked";
-  return <AccountDeviceRoster
-    devices={ledger.devices}
-    localDeviceId={localDeviceId}
-    atLimit={ledger.atLimit}
-    limit={ledger.limit}
-    message={ledger.message || (blocked ? denial?.message : "")}
-    removedDevices={ledger.removedDevices}
-    onRemove={ledger.remove}
-    onRestore={ledger.restore}
-  />;
 }

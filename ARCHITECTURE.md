@@ -124,7 +124,11 @@ and updater registration. Official release builds require the production identit
   correct their stored epochs at startup (`refreshPairingEpochs`), because
   paired desktops never enroll again by themselves and an epoch from an earlier
   key would block every request between them.
-  Settings → Devices → Remove forgets an offline device on the current device only:
+  Settings → Devices is one list: the hosted account ledger names the devices
+  and OpenRTC presence says how each is doing. Remove takes a device off the
+  account, which revokes it on the server; Removed devices restores it. A
+  signed-out device has no ledger, so there Remove only forgets an offline
+  device on the current device:
   it deletes the local pairing and hides the device until it is online again,
   then it enrolls again with no user steps, unless its access was revoked.
   A phone with no enrolled computer enrolls with its chosen one, or with the

@@ -1,4 +1,4 @@
-import { AccountDeviceRoster, HostUpdatesSettings, AssistantCallPanel, ChatDiagnosticsBar, reachableDeviceIds, resolveChatDiagnostics, useAccountDeviceLedger, useForgottenDevices, useModelConfigs, useProfileTemplates } from "@assistant/ui";
+import { accountDeviceNotice, HostUpdatesSettings, AssistantCallPanel, ChatDiagnosticsBar, reachableDeviceIds, resolveChatDiagnostics, useAccountDeviceLedger, useForgottenDevices, useModelConfigs, useProfileTemplates } from "@assistant/ui";
 import { lastAccountEntitlementDenial, subscribeAccountEntitlementDenial } from "@assistant/core/auth";
 import { callVoiceModel, createMobileVoiceCall } from "./mobileVoiceCall.js";
 import { isNativeShell } from "./nativeShell.js";
@@ -2129,18 +2129,12 @@ function ClientSettings({
         </p>
       ) : null}
     </SettingsSection>
-    {accountLedger.ready ? <AccountDeviceRoster
-      devices={accountLedger.devices}
-      localDeviceId={localDeviceId}
-      atLimit={accountLedger.atLimit}
-      limit={accountLedger.limit}
-      message={accountLedger.message || (entitlementBlocked ? entitlementDenial?.message : "")}
-      removedDevices={accountLedger.removedDevices}
-      onRemove={accountLedger.remove}
-      onRestore={accountLedger.restore}
-    /> : null}
     <DevicesSettings devices={state.devices} accountDevices={accountDevices} localDeviceId={localDeviceId}
-      accountLedgerIds={accountLedger.ready ? accountLedger.devices.map(device => device.deviceId) : undefined}
+      account={accountLedger.ready ? {
+        devices: accountLedger.devices, removedDevices: accountLedger.removedDevices,
+        notice: accountDeviceNotice({ ...accountLedger, message: accountLedger.message || (entitlementBlocked ? entitlementDenial?.message : "") }),
+        onRemove: accountLedger.remove, onRestore: accountLedger.restore,
+      } : undefined}
       enrolledHostDeviceId={enrolledHostDeviceId}
       forgotten={forgottenDevices} onRemove={onRemoveOfflineDevice} />
     </>
