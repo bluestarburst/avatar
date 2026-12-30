@@ -3533,7 +3533,7 @@ fn management_waits_for_setup(method: &str, path: &str, body: Option<&Value>) ->
                 Some("status" | "profiles_list" | "profile_read" | "role_routing_status"
                     | "profile_model_status" | "profile_model_configure" | "profile_preferences"
                     | "profile_create" | "profile_save" | "profile_delete"
-                    | "bot_chat_history_read" | "bot_approvals_read" | "bot_approval_answer" | "local_runtime_status" | "local_runtime_engine_status" | "local_runtime_job" | "local_runtime_auto_plan"
+                    | "approvals_read" | "approvals_save" | "bot_chat_history_read" | "bot_approvals_read" | "bot_approval_answer" | "local_runtime_status" | "local_runtime_engine_status" | "local_runtime_job" | "local_runtime_auto_plan"
                     | "strata_status" | "avatar_llama_register"
                     | "local_engines_list" | "local_engine_probe" | "local_engine_register" | "local_engine_remove" | "local_engine_test")))
 }
@@ -9246,7 +9246,7 @@ mod tests {
         let models = "/api/plugins/assistant-native-conversation/models";
         assert!(super::management_waits_for_setup("POST", models, Some(&serde_json::json!({ "operation": "profiles_list" }))));
         // Profile writes queue behind the owner; other changes still fail fast.
-        for operation in ["profile_create", "profile_save", "profile_delete", "profile_preferences", "profile_model_configure"] {
+        for operation in ["profile_create", "profile_save", "profile_delete", "profile_preferences", "profile_model_configure", "approvals_read", "approvals_save"] {
             assert!(super::management_waits_for_setup("POST", models, Some(&serde_json::json!({ "operation": operation }))), "{operation}");
         }
         assert!(!super::management_waits_for_setup("POST", models, Some(&serde_json::json!({ "operation": "connect" }))));
