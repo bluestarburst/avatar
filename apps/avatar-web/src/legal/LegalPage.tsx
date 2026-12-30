@@ -31,5 +31,5 @@ function linked(text:string){
 }
 
 export function SiteFooter(){
- return <footer><span className="footer-brand"><img className="brand-icon" src="/favicon.svg" width="26" height="26" alt="" aria-hidden="true"/>Avatar by OpenRTC</span><nav aria-label="Footer"><a href="/app/">Web app</a><a href="https://github.com/bluestarburst/openrtc-assistant-releases/releases" target="_blank" rel="noopener noreferrer">Releases</a><a href="/support/">Support</a><a href="/privacy/">Privacy</a><a href="/terms/">Terms</a><a href="https://openrtc.app/" target="_blank" rel="noopener noreferrer">OpenRTC</a></nav></footer>;
+ return <footer><span className="footer-brand"><img className="brand-icon" src="/favicon.svg" width="26" height="26" alt="" aria-hidden="true"/>Avatar by OpenRTC · © 2026 Aether Cloud LLC</span><nav aria-label="Footer"><a href="/app/">Web app</a><a href="https://github.com/bluestarburst/openrtc-assistant-releases/releases" target="_blank" rel="noopener noreferrer">Releases</a><a href="/support/">Support</a><a href="/privacy/">Privacy</a><a href="/terms/">Terms</a><a href="https://openrtc.app/" target="_blank" rel="noopener noreferrer">OpenRTC</a></nav></footer>;
 }
