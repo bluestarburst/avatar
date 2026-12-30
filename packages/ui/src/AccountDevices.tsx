@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   AccountEntitlementsUnavailable,
+  accountDeviceProfile,
   hostedAccountPlatform,
   lastAccountEntitlementDenial,
   listAccountDevices,
@@ -165,8 +166,8 @@ function formatLastSeen(value: string): string {
 }
 
 /**
- * Loads the hosted account device ledger and adds this device when it is missing: other
- * devices hide an offline device that is not on it. Returns an empty ready=false state
+ * Loads the hosted account device ledger and adds this device when it is missing or
+ * listed under an old name: other devices hide an offline device that is not on it. Returns an empty ready=false state
  * until sign-in is configured.
  */
 export function useAccountDeviceLedger(localName?: string, localDeviceId?: string): {
@@ -186,7 +187,7 @@ export function useAccountDeviceLedger(localName?: string, localDeviceId?: strin
   const [limit, setLimit] = useState<number>();
   const [message, setMessage] = useState("");
   const [ready, setReady] = useState(false);
-  // One attempt per id: a refusal changes the denial, which loads the list again.
+  // One attempt per id and name: a refusal changes the denial, which loads the list again.
   const registered = useRef<string>(undefined);
   function show(list: AccountDeviceList) {
     setDevices(list.devices);
@@ -202,9 +203,11 @@ export function useAccountDeviceLedger(localName?: string, localDeviceId?: strin
   useEffect(() => {
     let cancelled = false;
     void listAccountDevices().then(async (list) => {
-      if (cancelled || !localDeviceId || registered.current === localDeviceId
-        || list.devices.some((device) => device.deviceId === localDeviceId)) return list;
-      registered.current = localDeviceId;
+      const { name } = accountDeviceProfile();
+      const attempt = `${localDeviceId} ${name}`;
+      if (cancelled || !localDeviceId || registered.current === attempt
+        || list.devices.some((device) => device.deviceId === localDeviceId && device.name === name)) return list;
+      registered.current = attempt;
       // A refusal is already kept as the account denial; the list itself is still valid.
       return registerAccountDevice(localDeviceId).then(listAccountDevices).catch(() => list);
     }).then((list) => {
