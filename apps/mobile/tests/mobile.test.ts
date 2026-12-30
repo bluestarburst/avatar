@@ -1355,6 +1355,24 @@ describe("mobile app shell", () => {
     await mobile.stop();
   });
 
+  it("proposes a browser's prompt to its computer instead of asking for a local history", async () => {
+    const mobile = new MobileBrowserMeshChat({
+      apiKey: "pk", auth, principalId, deviceId: "browser", displayName: "Browser",
+      deviceEnrollmentPersistence: pairedPersistence(),
+    });
+    await mobile.start();
+    const plane = controlPlaneHarness.instances.at(-1)!;
+    await vi.waitFor(() => expect(mobile.view().workspaceStatus).toBe("current"));
+    const sent = mobile.sendConversationPrompt("Hello from the web");
+    const stopped = expect(sent).rejects.toThrow("The computer was changed.");
+    await vi.waitFor(() => expect(plane.workspaceEnvelopes.at(-1)?.payload).toMatchObject({
+      kind: "turn_propose", turn: { text: "Hello from the web", executorDeviceId: "desktop", authorDeviceId: "browser" },
+    }));
+    // Nothing accepted it, so it is reported unsent rather than quietly lost.
+    await mobile.stop();
+    await stopped;
+  });
+
   it("quietly re-confirms its enrollment when the saved host comes online", async () => {
     const mobile = new MobileBrowserMeshChat({
       apiKey: "pk", auth, principalId, deviceId: "phone", displayName: "Phone",
