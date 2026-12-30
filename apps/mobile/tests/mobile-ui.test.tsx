@@ -1428,6 +1428,28 @@ describe("MobileApp", () => {
     await waitFor(() => expect(screen.getByRole("status", { name: "Host local inference status" }).textContent).toContain("Host offline"));
   });
 
+  it("shows a host as ready when an engine Hermes does not manage serves its model", async () => {
+    const user = userEvent.setup();
+    render(<MobileApp />);
+    const mesh = meshHarness.instances.at(-1)!;
+    mesh.hostCatalogByDevice = { desktop: {
+      version: 1, deviceId: "desktop",
+      connections: [{ connectionId: "strata", provider: "strata", name: "Strata", kind: "local", configured: true,
+        models: [{ model: "qwen4-9b", ready: true }] }],
+      localRuntime: { supported: true, running: false, mode: "auto", autoStatus: "eligible" },
+    } };
+    mesh.viewState = { ...mesh.viewState, connectedDevices: [device("desktop", "Studio PC", ["assistant.conversation.v1"])] };
+    act(() => mesh.emit());
+    await user.click(screen.getByRole("button", { name: "Avatar preferences" }));
+    await user.click(await screen.findByRole("button", { name: /Devices/ }));
+    const card = await screen.findByRole("status", { name: "Host local inference status" });
+    await waitFor(() => expect(card.textContent).toContain("Ready"));
+    // The host did not say which model answers chats, so none is named.
+    expect(card.textContent).toContain("1 local model ready");
+    expect(card.textContent).not.toContain("qwen4-9b");
+    expect(card.textContent).not.toContain("Not running");
+  });
+
   it("follows a computer that can answer when the signed-in device cannot run a model", async () => {
     const user = userEvent.setup();
     render(<MobileApp />);

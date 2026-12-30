@@ -2508,6 +2508,18 @@ function mobileLocalAutoStatusLabel(runtime: DeviceLocalRuntimeProjection): stri
   }
 }
 
+/** What the host's local engines can answer with now. A model is named only when the host says it is the chat model. */
+function readyLocalModels(catalog: DeviceModelCatalog): string | undefined {
+  const ready = catalog.connections.filter(connection => connection.kind === "local" && connection.configured)
+    .flatMap(connection => connection.models.filter(entry => entry.ready)
+      .map(entry => ({ connectionId: connection.connectionId, model: entry.model, engine: connection.name })));
+  if (!ready.length) return undefined;
+  const chat = catalog.defaultChatModel;
+  const serving = ready.find(entry => entry.model === chat?.model && entry.connectionId === chat.connectionId);
+  return serving ? `Model: ${serving.model} · Engine: ${serving.engine}`
+    : `${ready.length} local model${ready.length === 1 ? "" : "s"} ready`;
+}
+
 function localInferenceSummary(
   hostDeviceId: string | undefined,
   hostName: string | undefined,
@@ -2541,6 +2553,16 @@ function localInferenceSummary(
     };
   }
   const runtime = catalog.localRuntime;
+  // The runtime report covers only the engine Hermes manages. Another engine, such
+  // as Ollama, can be the one that answers.
+  const readyModels = runtime?.running ? undefined : readyLocalModels(catalog);
+  if (readyModels) {
+    return {
+      badge: "Ready",
+      detail: `Runs on ${hostName ?? hostDeviceId}. No local model runtime is installed on this device.`,
+      meta: readyModels,
+    };
+  }
   if (!runtime) {
     return {
       badge: "Unsupported",

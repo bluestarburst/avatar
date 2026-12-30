@@ -58,6 +58,8 @@ export async function resolveModelRoute(input: {
   memory?: RouteMemory;
   /** Dynamic configs without memory facts, as when only checking that a route exists. */
   dynamicEntries?(): LocalEntry[] | Promise<LocalEntry[]>;
+  /** This computer's best installed chat model, or null when it has none or runs another computer's. */
+  ownModel?(): LocalEntry | null | Promise<LocalEntry | null>;
   nowMs?: number;
 }): Promise<{ profileId: string; entry: ModelConfigEntry; source: ModelConfigEntry; maxVramGb?: number } | undefined> {
   const profileId = input.conversationId.split(":task:")[0] || input.conversationId;
@@ -88,6 +90,15 @@ export async function resolveModelRoute(input: {
     }
     // Without memory facts there is nothing to weigh: the first reachable entry wins.
     if (!memory && reachable.length) break;
+  }
+  // Default is shared by the account. When it names only other computers, for example on one
+  // that just joined, it says nothing about this one: chats here run its own model. Nothing is
+  // saved, because the newest write of a config replaces it on every device.
+  if (!reachable.length && configId === "default" && input.ownModel) {
+    const own = await input.ownModel();
+    if (own && config.entries.every(entry => entry.kind === "local" && entry.deviceId !== own.deviceId)) {
+      reachable.push({ source: own, entry: own });
+    }
   }
   if (!reachable.length) throw new ModelRouteUnavailableError(localOnly && !listed.some(entry => entry.kind === "local"));
   if (!memory) return { profileId, ...reachable[0]!, ...maxVramGb };

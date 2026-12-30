@@ -668,6 +668,13 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
       ...(runtime?.status === "ok" ? { runtime: runtime as import("@assistant/adapters/browser").HermesLocalRuntimeStatusResult } : {}),
     });
   };
+  /** What a chat runs here when the shared Default names only other computers. A computer that uses another one's models has none. */
+  const readOwnChatModelRef = useRef<(view?: Promise<DeviceView>) => Promise<Extract<ModelConfigEntry, { kind: "local" }> | null>>(undefined!);
+  readOwnChatModelRef.current = async (view) => {
+    if (!localDeviceId || !isTauriEnvironment()) return null;
+    if (await invoke<string | null>("assistant_desktop_inference_client", {})) return null;
+    return autoLocalModel(localDeviceId, await (view ?? readLocalDeviceViewRef.current()), DEFAULT_PROFILE_TEMPLATES.map(template => template.templateId));
+  };
   const [communicationsManagement, setCommunicationsManagement] = useState<HermesManagementAdapter>();
   const modelConfigHosts = modelInventoryDeviceIds(settingsDevices);
   const modelInventoryKey = JSON.stringify([
@@ -939,6 +946,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                 resolveLocal: async entry => entry.deviceId === localDeviceId
                   ? resolveLocalModel(await (inventory ??= readLocalDeviceViewRef.current()), entry.engine, entry.model) : undefined,
                 memory: await (routeMemory ??= readRouteMemoryRef.current(inventory ??= readLocalDeviceViewRef.current())),
+                ownModel: () => readOwnChatModelRef.current(inventory),
                 canUseCloud,
                 configure: async (profileId, entry) => { await prepareLocalRoute(entry); await saveProfileModel(management, profileId, entry); },
                 capLocal: prepareVramCappedOllamaModel,
@@ -991,6 +999,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           if (row.kind !== "profile_template_put" || (row.template.spawnDeviceIds.length && !row.template.spawnDeviceIds.includes(localDeviceId))) continue;
           const input = {
             store: historyReplication.store, conversationId: row.template.templateId, memory, canUseCloud,
+            ownModel: () => readOwnChatModelRef.current(inventory),
             resolveLocal: async (entry: Extract<ModelConfigEntry, { kind: "local" }>) => entry.deviceId === localDeviceId
               ? resolveLocalModel(await inventory, entry.engine, entry.model) : undefined,
           };
@@ -2064,6 +2073,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
                   return resolveLocalModel(view, entry.engine, entry.model);
                 },
                 memory: await memory,
+                ownModel: () => readOwnChatModelRef.current(inventory),
                 deviceName: deviceId => {
                   if (deviceId === localDeviceId) return localDisplayNameRef.current;
                   return meshHostRef.current?.getSnapshot().accountDevices?.find(device => device.deviceId === deviceId)?.displayName
@@ -3775,6 +3785,7 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           : undefined,
         // Same candidates a message routes to, without taking a memory sample.
         dynamicEntries: async () => localDeviceId ? curatedChatEntries(localDeviceId, await (inventory ??= readLocalDeviceViewRef.current())) : [],
+        ownModel: () => readOwnChatModelRef.current(inventory ??= readLocalDeviceViewRef.current()),
         canUseCloud: cloudModelAvailability(),
       }).then(Boolean)).then(route => report(route ? "ready" : "legacy"), error => {
         report(error instanceof ModelRouteUnavailableError ? "missing" : "error");

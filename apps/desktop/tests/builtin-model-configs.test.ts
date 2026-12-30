@@ -111,3 +111,27 @@ it("keeps Avatar's route on Default while a specialist's missing Performance is 
   // Opening the specialist first changes nothing about Avatar's route.
   expect((await resolveModelRoute({ ...input, conversationId: "assistant-companion" }))?.entry).toEqual(cloud);
 });
+
+it("runs this computer's own model when the shared Default names only other computers", async () => {
+  const route = (entries: ModelConfig["entries"], ownModel: () => ReturnType<typeof local> | null, conversationId = "assistant-companion") => {
+    const { store, putModelConfig } = replica([
+      { configId: "default", name: "Default", entries }, { configId: "performance", name: "Performance", entries: [local("mac")] },
+    ]);
+    const profileTemplates = async () => [
+      { kind: "profile_template_put", template: { templateId: "assistant-companion", modelConfigId: "default" } },
+      { kind: "profile_template_put", template: { templateId: "builder", modelConfigId: "performance" } },
+    ];
+    return resolveModelRoute({
+      store: { ...store, profileTemplates } as Pick<NativeReplicationStore, "profileTemplates" | "modelConfigs">,
+      conversationId, ownModel, canUseCloud: () => false,
+      resolveLocal: entry => entry.deviceId === "pc" && entry.model === "installed" ? entry.model : undefined,
+    }).then(result => { expect(putModelConfig).not.toHaveBeenCalled(); return result?.entry; });
+  };
+  const own = () => local("pc", "installed");
+  expect(await route([local("mac", "small")], own)).toEqual(own());
+  // A computer without a model, one this Default already covers, and an online choice keep the error.
+  await expect(route([local("mac", "small")], () => null)).rejects.toBeInstanceOf(ModelRouteUnavailableError);
+  await expect(route([local("pc", "removed")], own)).rejects.toBeInstanceOf(ModelRouteUnavailableError);
+  await expect(route([cloud], own)).rejects.toBeInstanceOf(ModelRouteUnavailableError);
+  await expect(route([], own, "builder")).rejects.toBeInstanceOf(ModelRouteUnavailableError);
+});

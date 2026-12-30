@@ -3,6 +3,7 @@ import { approvalSummaries, DEFAULT_AGENT_ID, logConversation, mainThreadId, pro
 
 type VisibleReply = { messageId: string; role: "user" | "assistant" | "system"; status: string; text: string; parts: readonly CanonicalConversationPart[] };
 import { agentPromptSubmission } from "./agentPrompt.js";
+import { ControllerTurns } from "./controllerTurns.js";
 import { selectHostFromProfilePriority } from "@assistant/core/conversation";
 import { MessageSpeechReceiver, speechDigest, type MessageSpeechContext, type MessageSpeechRequest, type MessageSpeechVoiceStatus } from "@assistant/core/conversation";
 import {
@@ -222,6 +223,11 @@ export class MobileBrowserMeshChat {
   private readonly replicatedHistoryConfig?: { invoke: NativeReplicaInvoke };
   private history?: MobileHistoryReplication;
   private warmTranscript?: ReplicatedTranscript;
+  /** Browser-only: sends prompts to the computer without a local replica. */
+  private controllerTurns?: ControllerTurns;
+  /** Prompts this browser sent whose reply is not in the computer's log yet. */
+  private readonly sentRunIds = new Set<string>();
+  private warmHistoryStale = false;
   private warmHistorySyncPromise?: Promise<void>;
   private workspaceController?: ConversationWorkspaceController;
   private readonly messageSpeech: MessageSpeechReceiver;
@@ -259,6 +265,8 @@ export class MobileBrowserMeshChat {
     return this.plane.updateAuth(auth, principalId);
   }
   private pendingEnrollment?: PendingEnrollment;
+  /** The enrollment under way, from before its request exists. Only this one may change what the phone shows. */
+  private enrollmentAttempt?: { hostDeviceId: string; quiet: boolean; done: Promise<void> };
   private hostSwitchInProgress = false;
   private activeVoiceCallId?: string;
   private preferredHostCheckRevision = 0;
@@ -591,6 +599,9 @@ export class MobileBrowserMeshChat {
     this.clearAgentScreenFrame();
     this.lastPersistedWorkspaceIntent = undefined;
     await this.plane.stop();
+    this.controllerTurns?.close();
+    this.controllerTurns = undefined;
+    this.sentRunIds.clear();
     this.otherComputers?.close();
     this.otherComputers = undefined;
     if (this.pendingEnrollment) {
@@ -598,6 +609,7 @@ export class MobileBrowserMeshChat {
       this.pendingEnrollment.reject(new Error("Device enrollment stopped."));
       this.pendingEnrollment = undefined;
     }
+    this.enrollmentAttempt = undefined;
     for (const [commandId, pending] of this.pendingHarnessCommands) {
       clearTimeout(pending.timeout);
       pending.reject(new Error("Hermes task management stopped."));
@@ -622,6 +634,7 @@ export class MobileBrowserMeshChat {
 
   /** A background enrollment refresh never blocks an explicit enrollment or host switch. */
   private cancelQuietEnrollmentRefresh(): void {
+    if (this.enrollmentAttempt?.quiet) this.enrollmentAttempt = undefined;
     const pending = this.pendingEnrollment;
     if (!pending?.quiet) return;
     clearTimeout(pending.timeout);
@@ -632,6 +645,8 @@ export class MobileBrowserMeshChat {
   private async switchConversationHost(hostDeviceId: string): Promise<void> {
     this.cancelQuietEnrollmentRefresh();
     if (this.hostSwitchInProgress || this.pendingEnrollment) return;
+    // An enrollment still waiting to reach its computer gives way to the switch.
+    this.enrollmentAttempt = undefined;
     this.hostSwitchInProgress = true;
     try {
       const outgoingController = this.workspaceController;
@@ -977,6 +992,23 @@ export class MobileBrowserMeshChat {
     const quiet = Boolean(options.refresh && this.enrolledHost?.hostDeviceId === hostDeviceId && this.workspaceController);
     if (!quiet) this.cancelQuietEnrollmentRefresh();
     if (this.pendingEnrollment) return;
+    // Several snapshots arrive while the first enrollment still waits to reach the
+    // computer. A second request would orphan the first one's answer and timer.
+    const running = this.enrollmentAttempt;
+    if (running && (quiet || running.hostDeviceId === hostDeviceId)) return running.done;
+    const attempt = { hostDeviceId, quiet, done: Promise.resolve() };
+    this.enrollmentAttempt = attempt;
+    attempt.done = this.runEnrollment(attempt, identity).finally(() => {
+      if (this.enrollmentAttempt === attempt) this.enrollmentAttempt = undefined;
+    });
+    return attempt.done;
+  }
+
+  private async runEnrollment(attempt: { hostDeviceId: string; quiet: boolean }, identity: DeviceSigningIdentity): Promise<void> {
+    const { hostDeviceId, quiet } = attempt;
+    const requireCurrent = () => {
+      if (this.enrollmentAttempt !== attempt) throw new Error("Device enrollment was superseded.");
+    };
     if (!quiet) {
       this.enrollmentStatus = "enrolling";
       this.connectionMessage = "Connecting to your Assistant…";
@@ -993,19 +1025,15 @@ export class MobileBrowserMeshChat {
         hostDeviceId,
         identity,
       );
+      requireCurrent();
       let pending!: PendingEnrollment;
       const completion = new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => {
-          this.pendingEnrollment = undefined;
-          if (quiet) {
-            // A background refresh failing leaves the working enrollment alone.
-            reject(new Error("The Assistant host did not confirm device enrollment."));
-            return;
-          }
-          this.enrollmentStatus = "error";
-          this.connectionMessage = "The Assistant host did not finish secure device enrollment.";
-          this.notify();
-          reject(new Error(this.connectionMessage));
+          if (this.pendingEnrollment === pending) this.pendingEnrollment = undefined;
+          // A background refresh failing leaves the working enrollment alone.
+          reject(new Error(quiet
+            ? "The Assistant host did not confirm device enrollment."
+            : "The Assistant host did not finish secure device enrollment."));
         }, 30_000);
         pending = {
           hostDeviceId,
@@ -1023,12 +1051,12 @@ export class MobileBrowserMeshChat {
         emitDeviceDebugEvent("conversation-trace", { traceKind: "device-enrollment-request-sent", deviceId: this.deviceId, targetDeviceId: hostDeviceId });
       } catch (error) {
         clearTimeout(pending.timeout);
-        this.pendingEnrollment = undefined;
+        if (this.pendingEnrollment === pending) this.pendingEnrollment = undefined;
         throw error;
       }
       await completion;
     } catch (error) {
-      if (!quiet) {
+      if (!quiet && this.enrollmentAttempt === attempt) {
         this.enrollmentStatus = "error";
         this.connectionMessage = error instanceof Error ? error.message : String(error);
       }
@@ -1066,6 +1094,9 @@ export class MobileBrowserMeshChat {
     this.workspaceStatus = "offline";
     this.warmTranscript = undefined;
     this.warmHistorySyncPromise = undefined;
+    this.controllerTurns?.close();
+    this.controllerTurns = undefined;
+    this.sentRunIds.clear();
     this.clearAgentScreenFrame();
     this.lastPersistedWorkspaceIntent = undefined;
     this.hostCatalog = undefined;
@@ -1130,8 +1161,13 @@ export class MobileBrowserMeshChat {
   ): Promise<{ queued: boolean }> {
     const controller = this.requireWorkspaceController();
     const targetConversationId = conversationId ?? controller.getSnapshot().activeConversationId ?? mainThreadId(DEFAULT_AGENT_ID);
-    if (!this.history || !this.enrolledHost || !this.deviceIdentity) {
+    if (!this.enrolledHost || !this.deviceIdentity || (!this.history && isNativeShell())) {
       throw new Error("This device has no history yet. Connect to your computer first.");
+    }
+    if (!this.history) {
+      await this.sendControllerPrompt(text, targetConversationId, this.enrolledHost, this.deviceIdentity);
+      this.clearSentDraft(controller, targetConversationId, text);
+      return { queued: false };
     }
     // Every prompt becomes a replicated turn: sequenced through its executor when
     // the route is settled, otherwise written offline. An agent's turns
@@ -1151,13 +1187,56 @@ export class MobileBrowserMeshChat {
       authorDeviceId: this.deviceIdentity.deviceId, enrolledHostDeviceId: this.enrolledHost.hostDeviceId,
       enrolledHostEpoch: this.enrolledHost.hostEpoch, agent, modelConfig, connectedDeviceIds, nowMs: Date.now(),
     }));
-    if (this.workspaceController === controller && controller.store.getDraft(targetConversationId).trim() === text.trim()) {
-      controller.setDraft(targetConversationId, "");
-      clearTimeout(this.workspacePersistenceTimer);
-      this.workspacePersistenceTimer = undefined;
-      this.persistWorkspaceIntent();
-    }
+    this.clearSentDraft(controller, targetConversationId, text);
     return { queued: admission === "offline" };
+  }
+
+  private clearSentDraft(controller: ConversationWorkspaceController, conversationId: string, text: string): void {
+    if (this.workspaceController !== controller || controller.store.getDraft(conversationId).trim() !== text.trim()) return;
+    controller.setDraft(conversationId, "");
+    clearTimeout(this.workspacePersistenceTimer);
+    this.workspacePersistenceTimer = undefined;
+    this.persistWorkspaceIntent();
+  }
+
+  /** A browser keeps no replica, so its computer runs the prompt and writes it to the log. */
+  private async sendControllerPrompt(
+    text: string,
+    conversationId: string,
+    host: EnrolledHost,
+    identity: DeviceSigningIdentity,
+  ): Promise<void> {
+    const turns = await this.openControllerTurns(host, identity);
+    const runId = globalThis.crypto.randomUUID();
+    this.sentRunIds.add(runId);
+    try {
+      await turns.submit(agentPromptSubmission({
+        conversationId, text, parents: [], nodeId: globalThis.crypto.randomUUID(), runId,
+        authorDeviceId: identity.deviceId, enrolledHostDeviceId: host.hostDeviceId,
+        enrolledHostEpoch: host.hostEpoch, nowMs: Date.now(),
+      }));
+    } catch (error) {
+      this.sentRunIds.delete(runId);
+      throw error;
+    }
+  }
+
+  private async openControllerTurns(host: EnrolledHost, identity: DeviceSigningIdentity): Promise<ControllerTurns> {
+    const peer = { deviceId: host.hostDeviceId, signingPublicKey: host.hostSigningPublicKey, pairingEpoch: host.enrollmentEpoch };
+    if (this.controllerTurns?.serves(peer)) return this.controllerTurns;
+    const turns = await ControllerTurns.open({
+      identity, accountId: this.accountId, host: peer,
+      connected: () => this.plane.getSnapshot().connectedDevices.some(device => device.deviceId === peer.deviceId),
+      send: envelope => this.plane.sendConversationWorkspaceEnvelope(envelope),
+      threadChanged: conversationId => {
+        if (conversationId === mainThreadId(DEFAULT_AGENT_ID) && this.workspaceController) {
+          void this.syncWarmHistory(this.workspaceController);
+        }
+      },
+    });
+    if (this.controllerTurns?.serves(peer)) return this.controllerTurns;
+    this.controllerTurns?.close();
+    return this.controllerTurns = turns;
   }
 
   /**
@@ -1789,7 +1868,7 @@ export class MobileBrowserMeshChat {
     });
     if (message.type === "workspace") {
       if (isReplicationPayload(message.payload.payload)) {
-        await this.replication?.receive(message.payload);
+        await (this.replication ?? this.controllerTurns)?.receive(message.payload);
         return;
       }
       emitE2eEvent("workspace-envelope-trace", {
@@ -1903,7 +1982,7 @@ export class MobileBrowserMeshChat {
         pending.reject(error instanceof Error ? error : new Error(String(error)));
       } finally {
         clearTimeout(pending.timeout);
-        this.pendingEnrollment = undefined;
+        if (this.pendingEnrollment === pending) this.pendingEnrollment = undefined;
         this.notify();
       }
       return;
@@ -1992,6 +2071,13 @@ export class MobileBrowserMeshChat {
         history.replication.peerReady(peer)))).catch(error => {
         emitDeviceDebugEvent("conversation-trace", {
           traceKind: "replication-advertisement-failed",
+          errorCode: deviceDebugErrorCode(error),
+        });
+      });
+    } else if (routeChanged && this.controllerTurns) {
+      void this.controllerTurns.routeReady().catch(error => {
+        emitDeviceDebugEvent("conversation-trace", {
+          traceKind: "controller-turn-resume-failed",
           errorCode: deviceDebugErrorCode(error),
         });
       });
@@ -2396,11 +2482,21 @@ export class MobileBrowserMeshChat {
     if (this.history || isNativeShell()) return;
     const host = this.enrolledHost;
     if (!host?.hostEpoch) return;
-    if (this.warmHistorySyncPromise) return this.warmHistorySyncPromise;
+    if (this.warmHistorySyncPromise) {
+      // The answer on its way may predate the change that asked for this one.
+      this.warmHistoryStale = true;
+      return this.warmHistorySyncPromise;
+    }
+    this.warmHistoryStale = false;
     const conversationId = mainThreadId(DEFAULT_AGENT_ID);
     const work = (async () => {
+      // Listens before it asks, so a reply that lands in between is not missed.
+      if (this.deviceIdentity) await this.openControllerTurns(host, this.deviceIdentity);
       const messages = await controller.requestRecentHistory(conversationId, WARM_HISTORY_MAX_TURNS);
-      const transcript = transcriptFromWarmTurns(conversationId, messages);
+      for (const message of messages) {
+        if (message.role === "assistant" && message.runId && message.status !== "streaming") this.sentRunIds.delete(message.runId);
+      }
+      const transcript = transcriptFromWarmTurns(conversationId, messages, this.sentRunIds);
       this.warmTranscript = transcript;
       writeCachedTranscript(this.accountId, {
         conversationId,
@@ -2427,7 +2523,9 @@ export class MobileBrowserMeshChat {
         diagnosticTerms: deviceDebugErrorTerms(error),
       });
     }).finally(() => {
-      if (this.warmHistorySyncPromise === work) this.warmHistorySyncPromise = undefined;
+      if (this.warmHistorySyncPromise !== work) return;
+      this.warmHistorySyncPromise = undefined;
+      if (this.warmHistoryStale && this.workspaceController === controller) void this.syncWarmHistory(controller);
     });
     this.warmHistorySyncPromise = work;
     await work;

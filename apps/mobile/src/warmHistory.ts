@@ -57,6 +57,8 @@ export function warmTurnsFromTranscript(
 export function transcriptFromWarmTurns(
   conversationId: string,
   turns: readonly WarmHistoryTurn[],
+  /** Runs known to be still working; the warm feed does not carry run states. */
+  openRunIds: ReadonlySet<string> = new Set(),
 ): ReplicatedTranscript {
   const items = trimWarmHistoryTurns(turns).map((turn, index) => ({
     kind: "message" as const,
@@ -70,7 +72,7 @@ export function transcriptFromWarmTurns(
       executorDeviceId: turn.executorDeviceId,
       executorDeviceName: turn.executorDeviceName,
       runId: turn.runId,
-      runState: null,
+      runState: turn.runId && openRunIds.has(turn.runId) ? "running" as const : null,
       status: turn.status,
       text: turn.text,
       parts: [],
