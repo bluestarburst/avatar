@@ -1,0 +1,362 @@
+{
+  "schemaVersion": 2,
+  "engineId": "avatar-llama",
+  "variantId": "baseline-avatar-llama-b12969-qwen4-iq3xxs",
+  "modelAlias": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS",
+  "release": "b12969",
+  "recordedAt": "2026-12-23T05:03:29+00:00",
+  "host": {
+    "os": "windows",
+    "osVersion": "10.0.26300",
+    "arch": "amd64",
+    "accelerator": "NVIDIA GeForce RTX 4090",
+    "driver": "621.47",
+    "totalVramBytes": 25757220864,
+    "totalRamBytes": 68484653056
+  },
+  "checks": {
+    "hermes": {
+      "chat": {
+        "passed": true,
+        "completed": true,
+        "expectedReply": true,
+        "firstVisibleMs": 4844.8,
+        "wallMs": 4956.3
+      },
+      "fileToolReadback": {
+        "passed": true,
+        "completed": true,
+        "expectedReply": true,
+        "firstVisibleMs": 3689.2,
+        "wallMs": 4087.9,
+        "nonceInToolResult": true,
+        "toolResultCount": 1
+      },
+      "concurrentProfiles": {
+        "passed": true,
+        "wallMs": 14612.6,
+        "companionChat": {
+          "passed": true,
+          "completed": true,
+          "expectedReply": true,
+          "firstVisibleMs": 7025.8,
+          "wallMs": 7186.1
+        },
+        "builderTool": {
+          "passed": true,
+          "completed": true,
+          "expectedReply": true,
+          "firstVisibleMs": 9691.6,
+          "wallMs": 10118.4,
+          "nonceInToolResult": true,
+          "toolResultCount": 1
+        }
+      }
+    }
+  },
+  "readyAfterLaunchMs": 0.0,
+  "modelsEndpoint": [
+    {
+      "id": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS",
+      "aliases": [
+        "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS"
+      ],
+      "tags": [],
+      "object": "model",
+      "architecture": {
+        "input_modalities": [
+          "text",
+          "image",
+          "video"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "created": 1798002209,
+      "owned_by": "llamacpp",
+      "meta": {
+        "vocab_type": 2,
+        "n_vocab": 248320,
+        "n_ctx": 262144,
+        "n_ctx_train": 1048576,
+        "n_embd": 2048,
+        "n_params": 56376690560,
+        "size": 37287394816,
+        "ftype": "IQ3_XXS - 3.0625 bpw"
+      }
+    }
+  ],
+  "resolvedModel": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS",
+  "servedContextTokens": 1048576,
+  "trials": {
+    "coldShort": {
+      "complete": true,
+      "firstVisibleMs": 6871.5,
+      "firstDeltaMs": 1797.6,
+      "wallMs": 7481.6,
+      "promptTokens": 257,
+      "completionTokens": 160,
+      "cachedPromptTokens": 0,
+      "decodeTokensPerSecond": 27.98,
+      "startedAt": 351999.115,
+      "finishedAt": 352006.597,
+      "firstVisibleFromLaunchMs": 6929.1
+    },
+    "warmShort": {
+      "complete": true,
+      "firstVisibleMs": null,
+      "firstDeltaMs": 264.3,
+      "wallMs": 2542.8,
+      "promptTokens": 257,
+      "completionTokens": 160,
+      "cachedPromptTokens": 230,
+      "decodeTokensPerSecond": 69.79,
+      "startedAt": 352006.597,
+      "finishedAt": 352009.14
+    },
+    "freshLong": {
+      "complete": true,
+      "firstVisibleMs": null,
+      "firstDeltaMs": 4938.4,
+      "wallMs": 7188.7,
+      "promptTokens": 10449,
+      "completionTokens": 160,
+      "cachedPromptTokens": 0,
+      "decodeTokensPerSecond": 70.66,
+      "startedAt": 352009.14,
+      "finishedAt": 352016.329
+    },
+    "reusedLong": {
+      "complete": true,
+      "firstVisibleMs": 1561.1,
+      "firstDeltaMs": 344.7,
+      "wallMs": 2830.0,
+      "promptTokens": 10450,
+      "completionTokens": 160,
+      "cachedPromptTokens": 10422,
+      "decodeTokensPerSecond": 63.98,
+      "startedAt": 352016.329,
+      "finishedAt": 352019.159
+    },
+    "reusedLong2": {
+      "complete": true,
+      "firstVisibleMs": 2321.2,
+      "firstDeltaMs": 340.9,
+      "wallMs": 2702.1,
+      "promptTokens": 10450,
+      "completionTokens": 160,
+      "cachedPromptTokens": 10422,
+      "decodeTokensPerSecond": 67.35,
+      "startedAt": 352019.159,
+      "finishedAt": 352021.861
+    },
+    "appendTurn1": {
+      "complete": true,
+      "firstVisibleMs": 5047.8,
+      "firstDeltaMs": 4616.3,
+      "wallMs": 6762.8,
+      "promptTokens": 10443,
+      "completionTokens": 120,
+      "cachedPromptTokens": 0,
+      "decodeTokensPerSecond": 55.45,
+      "startedAt": 352021.861,
+      "finishedAt": 352028.624
+    },
+    "appendTurn2": {
+      "complete": true,
+      "firstVisibleMs": 846.1,
+      "firstDeltaMs": 643.8,
+      "wallMs": 1078.4,
+      "promptTokens": 10556,
+      "completionTokens": 26,
+      "cachedPromptTokens": 10439,
+      "decodeTokensPerSecond": 62.44,
+      "startedAt": 352028.624,
+      "finishedAt": 352029.702
+    },
+    "appendTurn3": {
+      "complete": true,
+      "firstVisibleMs": 2427.0,
+      "firstDeltaMs": 436.4,
+      "wallMs": 2579.5,
+      "promptTokens": 10591,
+      "completionTokens": 120,
+      "cachedPromptTokens": 10552,
+      "decodeTokensPerSecond": 55.54,
+      "startedAt": 352029.702,
+      "finishedAt": 352032.282
+    }
+  },
+  "concurrentProfiles": {
+    "round1Cold": {
+      "wallMs": 74467.3,
+      "allComplete": true,
+      "totalPromptTokens": 129824,
+      "totalCompletionTokens": 860,
+      "overallOutputTokensPerSecond": 11.55,
+      "profiles": {
+        "orchestrator": {
+          "complete": true,
+          "firstVisibleMs": null,
+          "firstDeltaMs": 13674.3,
+          "wallMs": 39751.9,
+          "promptTokens": 22316,
+          "completionTokens": 180,
+          "cachedPromptTokens": 0,
+          "decodeTokensPerSecond": 6.86,
+          "startedAt": 352032.286,
+          "finishedAt": 352072.038
+        },
+        "researcher": {
+          "complete": true,
+          "firstVisibleMs": null,
+          "firstDeltaMs": 37725.2,
+          "wallMs": 69621.4,
+          "promptTokens": 46411,
+          "completionTokens": 220,
+          "cachedPromptTokens": 0,
+          "decodeTokensPerSecond": 6.87,
+          "startedAt": 352032.285,
+          "finishedAt": 352101.907
+        },
+        "builder": {
+          "complete": true,
+          "firstVisibleMs": null,
+          "firstDeltaMs": 67351.7,
+          "wallMs": 73762.9,
+          "promptTokens": 58401,
+          "completionTokens": 220,
+          "cachedPromptTokens": 0,
+          "decodeTokensPerSecond": 34.17,
+          "startedAt": 352032.284,
+          "finishedAt": 352106.047
+        },
+        "director": {
+          "bursts": [
+            {
+              "complete": true,
+              "firstVisibleMs": 14954.7,
+              "firstDeltaMs": 8889.3,
+              "wallMs": 15287.1,
+              "promptTokens": 2696,
+              "completionTokens": 80,
+              "cachedPromptTokens": 0,
+              "decodeTokensPerSecond": 12.35,
+              "startedAt": 352032.286,
+              "finishedAt": 352047.573
+            },
+            {
+              "complete": true,
+              "firstVisibleMs": null,
+              "firstDeltaMs": 55125.5,
+              "wallMs": 57149.3,
+              "promptTokens": 2691,
+              "completionTokens": 80,
+              "cachedPromptTokens": 2658,
+              "decodeTokensPerSecond": 39.04,
+              "startedAt": 352047.573,
+              "finishedAt": 352104.723
+            },
+            {
+              "complete": true,
+              "firstVisibleMs": null,
+              "firstDeltaMs": 514.9,
+              "wallMs": 2028.4,
+              "promptTokens": 2691,
+              "completionTokens": 80,
+              "cachedPromptTokens": 2658,
+              "decodeTokensPerSecond": 52.2,
+              "startedAt": 352104.723,
+              "finishedAt": 352106.751
+            }
+          ],
+          "complete": true,
+          "completionTokens": 240,
+          "promptTokens": 2696,
+          "firstVisibleMs": 14954.7,
+          "burstFirstVisibleMs": [
+            14954.7,
+            null,
+            null
+          ],
+          "decodeTokensPerSecond": 34.53,
+          "wallMs": 74464.8
+        }
+      }
+    },
+    "round2WarmFollowup": {
+      "wallMs": 11566.1,
+      "allComplete": true,
+      "totalPromptTokens": 129952,
+      "totalCompletionTokens": 692,
+      "overallOutputTokensPerSecond": 59.83,
+      "profiles": {
+        "director": {
+          "complete": true,
+          "firstVisibleMs": 2550.5,
+          "firstDeltaMs": 1269.6,
+          "wallMs": 2992.0,
+          "promptTokens": 2746,
+          "completionTokens": 72,
+          "cachedPromptTokens": 2658,
+          "decodeTokensPerSecond": 41.23,
+          "startedAt": 352106.753,
+          "finishedAt": 352109.745
+        },
+        "orchestrator": {
+          "complete": true,
+          "firstVisibleMs": null,
+          "firstDeltaMs": 1409.3,
+          "wallMs": 6237.5,
+          "promptTokens": 22340,
+          "completionTokens": 180,
+          "cachedPromptTokens": 22312,
+          "decodeTokensPerSecond": 37.08,
+          "startedAt": 352106.753,
+          "finishedAt": 352112.99
+        },
+        "researcher": {
+          "complete": true,
+          "firstVisibleMs": null,
+          "firstDeltaMs": 3810.4,
+          "wallMs": 9943.4,
+          "promptTokens": 46437,
+          "completionTokens": 220,
+          "cachedPromptTokens": 46407,
+          "decodeTokensPerSecond": 35.71,
+          "startedAt": 352106.752,
+          "finishedAt": 352116.696
+        },
+        "builder": {
+          "complete": true,
+          "firstVisibleMs": null,
+          "firstDeltaMs": 7156.2,
+          "wallMs": 11565.6,
+          "promptTokens": 58429,
+          "completionTokens": 220,
+          "cachedPromptTokens": 58397,
+          "decodeTokensPerSecond": 49.67,
+          "startedAt": 352106.752,
+          "finishedAt": 352118.317
+        }
+      }
+    }
+  },
+  "envelope": {
+    "baselineVramBytes": 20254294016,
+    "idleVramAddedBytes": 0,
+    "peakVramBytes": 20632829952,
+    "peakVramAddedBytes": 378535936,
+    "peakRamBytes": 0,
+    "peakPrivateCommitBytes": 0
+  },
+  "gates": {
+    "streaming": true,
+    "longPrompt": true,
+    "sharedPrefixReuse": true,
+    "conversationAppendReuse": true,
+    "concurrentMultiProfile": true,
+    "nativeHermes": true
+  }
+}

@@ -132,6 +132,12 @@ Hermes owns.
 
 ## Build and verification
 
+- For floating VRM motion changes, run `pnpm avatar:review <motion>`, adding
+  `--compare HEAD` for uncommitted work, or `pnpm avatar:review flight` for
+  airborne and seated poses. In T3, pass the printed HTML path to
+  `html_preview`, then `html_render` with the measured height. See
+  [motion review](packages/avatar-presentation/docs/humanoid-motion.md). Keep
+  captures local and out of git.
 - Local rebuilds and relaunches are authorized, including on the connected
   Windows host. Do not ask for each one. Before replacing a desktop install,
   follow **Desktop rebuild / install — mandatory** above.

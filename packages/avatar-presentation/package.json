@@ -22,6 +22,7 @@
     "@types/react-dom": "19.2.3",
     "@types/three": "0.180.0",
     "happy-dom": "20.14.6",
+    "playwright-core": "1.56.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "typescript": "5.9.3",

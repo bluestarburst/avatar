@@ -46,6 +46,7 @@
     "test:tooling": "node --test scripts/tests/*.test.mjs",
     "debug:ios:device": "node scripts/ios-device-debug.mjs",
     "debug:ios:device:build": "node scripts/ios-device-debug-build.mjs",
+    "avatar:review": "node packages/avatar-presentation/scripts/review.mjs",
     "avatar:web:build": "pnpm --filter @assistant/avatar-web build",
     "test:avatar:mvp:e2e": "node scripts/run-avatar-mvp.mjs",
     "icons:generate": "node scripts/generate-app-icons.mjs",
