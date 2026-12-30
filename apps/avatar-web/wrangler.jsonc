@@ -1,0 +1,24 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "openrtc-avatar-web",
+  "compatibility_date": "2026-10-05",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page"
+  },
+  "routes": [
+    {
+      "pattern": "avatar.openrtc.app",
+      "custom_domain": true
+    }
+  ],
+  "env": {
+    "staging": {
+      "name": "openrtc-avatar-web-staging",
+      "assets": {
+        "directory": "./dist",
+        "not_found_handling": "404-page"
+      }
+    }
+  }
+}
