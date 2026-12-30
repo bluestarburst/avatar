@@ -2508,13 +2508,16 @@ function mobileLocalAutoStatusLabel(runtime: DeviceLocalRuntimeProjection): stri
   }
 }
 
-/** A local model the host can answer with now: its chat model when that is local, else the first ready one. */
-function readyLocalModel(catalog: DeviceModelCatalog): { model: string; engine: string } | undefined {
+/** What the host's local engines can answer with now. A model is named only when the host says it is the chat model. */
+function readyLocalModels(catalog: DeviceModelCatalog): string | undefined {
   const ready = catalog.connections.filter(connection => connection.kind === "local" && connection.configured)
     .flatMap(connection => connection.models.filter(entry => entry.ready)
       .map(entry => ({ connectionId: connection.connectionId, model: entry.model, engine: connection.name })));
+  if (!ready.length) return undefined;
   const chat = catalog.defaultChatModel;
-  return ready.find(entry => entry.model === chat?.model && entry.connectionId === chat.connectionId) ?? ready[0];
+  const serving = ready.find(entry => entry.model === chat?.model && entry.connectionId === chat.connectionId);
+  return serving ? `Model: ${serving.model} · Engine: ${serving.engine}`
+    : `${ready.length} local model${ready.length === 1 ? "" : "s"} ready`;
 }
 
 function localInferenceSummary(
@@ -2552,12 +2555,12 @@ function localInferenceSummary(
   const runtime = catalog.localRuntime;
   // The runtime report covers only the engine Hermes manages. Another engine, such
   // as Ollama, can be the one that answers.
-  const serving = runtime?.running ? undefined : readyLocalModel(catalog);
-  if (serving) {
+  const readyModels = runtime?.running ? undefined : readyLocalModels(catalog);
+  if (readyModels) {
     return {
       badge: "Ready",
       detail: `Runs on ${hostName ?? hostDeviceId}. No local model runtime is installed on this device.`,
-      meta: `Model: ${serving.model} · Engine: ${serving.engine}`,
+      meta: readyModels,
     };
   }
   if (!runtime) {

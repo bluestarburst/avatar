@@ -1444,7 +1444,9 @@ describe("MobileApp", () => {
     await user.click(await screen.findByRole("button", { name: /Devices/ }));
     const card = await screen.findByRole("status", { name: "Host local inference status" });
     await waitFor(() => expect(card.textContent).toContain("Ready"));
-    expect(card.textContent).toContain("Model: qwen4-9b · Engine: Strata");
+    // The host did not say which model answers chats, so none is named.
+    expect(card.textContent).toContain("1 local model ready");
+    expect(card.textContent).not.toContain("qwen4-9b");
     expect(card.textContent).not.toContain("Not running");
   });
 
