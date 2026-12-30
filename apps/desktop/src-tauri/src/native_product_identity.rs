@@ -13,6 +13,7 @@ pub struct NativeProductIdentity {
     pub(crate) fabric_proxy_address: String,
     existing_runtime_only: bool,
     client_workspace_only: bool,
+    headless_host: bool,
 }
 impl Default for NativeProductIdentity {
     fn default() -> Self {
@@ -27,6 +28,7 @@ impl Default for NativeProductIdentity {
             fabric_proxy_address: "127.0.0.1:7338".into(),
             existing_runtime_only: false,
             client_workspace_only: false,
+            headless_host: false,
         }
     }
 }
@@ -96,6 +98,7 @@ impl NativeProductIdentity {
             fabric_proxy_address: format!("127.0.0.1:{proxy_port}"),
             existing_runtime_only: false,
             client_workspace_only: false,
+            headless_host: false,
         })
     }
     /// Build-selected QA policy: use existing resources without installing or updating Hermes.
@@ -119,6 +122,18 @@ impl NativeProductIdentity {
     }
     pub(crate) fn uses_client_workspace(&self) -> bool {
         self.client_workspace_only
+    }
+    /// Minimal headless host mode for a namespaced secondary instance: no GUI overlay,
+    /// no local model server auto-resume, no file search indexing, and no host API listeners.
+    pub fn with_headless_host(mut self) -> Result<Self, String> {
+        if self.bundle_identifier == "app.openrtc.avatar.desktop" {
+            return Err("Headless host mode requires an isolated namespaced product identity".into());
+        }
+        self.headless_host = true;
+        Ok(self)
+    }
+    pub(crate) fn is_headless_host(&self) -> bool {
+        self.headless_host
     }
     pub(crate) fn permits_runtime_installation(&self) -> bool {
         !self.existing_runtime_only
@@ -293,6 +308,16 @@ mod tests {
         select_into(&slot, client.clone()).unwrap();
         assert!(select_into(&slot, NativeProductIdentity::default()).is_err());
         assert_eq!(slot.get(), Some(&client));
+    }
+    #[test]
+    fn headless_host_mode_requires_namespaced_identity() {
+        assert!(NativeProductIdentity::default().with_headless_host().is_err());
+        let headless = NativeProductIdentity::namespaced("app.openrtc.avatar.reviewer", 7437, 7438)
+            .unwrap()
+            .with_headless_host()
+            .unwrap();
+        assert!(headless.is_headless_host());
+        assert!(!headless.is_baseline());
     }
     #[test]
     fn selection_cannot_be_replaced() {

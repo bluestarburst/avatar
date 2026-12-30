@@ -8449,6 +8449,11 @@ fn scoped_env(paths: &HermesPaths) -> Vec<(String, String)> {
         crate::agent_ctl::CALLER_ENV.to_string(),
         crate::agent_ctl::CALLER_AGENT.to_string(),
     ));
+    if let Ok(socket) = env::var("ASSISTANT_CTL_SOCKET") {
+        if !socket.trim().is_empty() {
+            envs.push(("ASSISTANT_CTL_SOCKET".to_string(), socket));
+        }
+    }
     let priority_bins = avatar_cli_dir_for_exe(env::current_exe().ok().as_deref());
     // Finder-launched apps do not inherit the shell's Codex bundle directory.
     // Expose an already installed CLI to Hermes' own terminal/delegation tools;

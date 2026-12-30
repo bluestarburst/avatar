@@ -12,6 +12,10 @@ crate-type = ["rlib"]
 name = "avatar"
 path = "src/bin/avatar.rs"
 
+[[bin]]
+name = "avatar-headless"
+path = "src/bin/avatar-headless.rs"
+
 [dependencies]
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 base64 = "0.22"

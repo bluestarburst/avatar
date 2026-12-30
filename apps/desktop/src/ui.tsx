@@ -335,6 +335,7 @@ const EMPTY_DESKTOP_WORKSPACE: ConversationWorkspaceClientSnapshot = {
 export interface DesktopAppProps {
   authSession?: AssistantOpenRtcSession | null;
   accountControl?: ReactNode;
+  authActions?: { signIn(email: string, password: string): Promise<void>; signOut(): Promise<void> };
   /** Same-tree view of the initialized owner; extensions never start or stop it. */
   renderPresentation?: (presentation: AssistantPresentation, context: DesktopPresentationContext) => ReactNode;
   /** Separate frontend observer; does not render or own the runtime. */
@@ -349,7 +350,7 @@ export interface DesktopAppProps {
   observeMeshTransport?: DesktopMeshHostOptions["onControlPlaneTrace"];
 }
 
-export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl, renderPresentation, onPersonaPresentation, observeOwner, runtimePreparation = "managed", meshConnectionPolicy, observeMeshTransport }: DesktopAppProps = {}) {
+export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl, authActions, renderPresentation, onPersonaPresentation, observeOwner, runtimePreparation = "managed", meshConnectionPolicy, observeMeshTransport }: DesktopAppProps = {}) {
   const [ownerConnectionPolicy] = useState(() => meshConnectionPolicy
     ? structuredClone(meshConnectionPolicy) : undefined);
   const [runtimePreparationPolicy] = useState(runtimePreparation);
@@ -4744,6 +4745,28 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
       "files.request": { describe: "Ask an enrolled computer about its files.", run: args => {
         const { deviceId, request, limitMs } = args as { deviceId: string; request: import("@assistant/core/browser").FileRequest; limitMs: number };
         return deviceFiles.ask(deviceId, request, { limitMs });
+      } },
+      "auth.status": { describe: "Show desktop account sign-in and OpenRTC connection status.", run: () => ({
+        signedIn: Boolean(authSession),
+        email: authSession?.account.email ?? null,
+        uid: authSession?.account.uid ?? null,
+        meshStarted,
+        meshStartFailed,
+        hostPairingReady,
+        meshStartupDiagnostic,
+        connectedDevices: meshSnapshot.connectedDevices.map(d => ({ deviceId: d.deviceId, displayName: d.displayName })),
+      }) },
+      "auth.signIn": { describe: "Sign in with email and password (owner CLI only). args: {\"email\": string, \"password\": string}", run: async args => {
+        if (!authActions) throw new Error("Account authentication is not configured in this build.");
+        const { email, password } = (args ?? {}) as { email?: string; password?: string };
+        if (!email?.trim() || !password) throw new Error("Email and password are required.");
+        await authActions.signIn(email.trim(), password);
+        return { signedIn: true, email: email.trim() };
+      } },
+      "auth.signOut": { describe: "Sign out of the desktop account (owner CLI only).", run: async () => {
+        if (!authActions) throw new Error("Account authentication is not configured in this build.");
+        await authActions.signOut();
+        return { signedOut: true };
       } },
       "devices.reconnect": { describe: "Reconnect device sync, as Retry connection does.", run: () => { setMeshActivation(value => value + 1); return { reconnecting: true }; } },
     }),

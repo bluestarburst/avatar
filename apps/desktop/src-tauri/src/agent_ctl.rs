@@ -316,6 +316,9 @@ async fn authorize(
     if !(call.agent || agent_process) {
         return Ok(());
     }
+    if matches!(&call.request, ControlRequest::UiCall { action, .. } if action.starts_with("auth.")) {
+        return Err("Agents cannot access account authentication actions.".into());
+    }
     let Some(view) = approval_view(&call.request) else {
         return Ok(());
     };

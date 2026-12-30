@@ -7,9 +7,9 @@ export function mountDesktopApp(
   app: HTMLElement | null,
   props: Pick<DesktopAppProps, "renderPresentation" | "onPersonaPresentation" | "observeOwner" | "meshConnectionPolicy" | "observeMeshTransport" | "runtimePreparation"> = {},
 ): Promise<Root | undefined> {
-  return mountDesktopAuthenticatedSurface(app, (session, accountControl) => (
-    <DesktopApp {...props} authSession={session} accountControl={accountControl} />
-  ), { renderLocal: accountControl => <DesktopApp {...props} authSession={null} accountControl={accountControl} /> });
+  return mountDesktopAuthenticatedSurface(app, (session, accountControl, authActions) => (
+    <DesktopApp {...props} authSession={session} accountControl={accountControl} authActions={authActions} />
+  ), { renderLocal: (accountControl, authActions) => <DesktopApp {...props} authSession={null} accountControl={accountControl} authActions={authActions} /> });
 }
 
 export type { DesktopPresentationContext } from "./assistantPresentation.js";
