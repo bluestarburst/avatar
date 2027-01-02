@@ -540,6 +540,8 @@ export interface ConversationWorkspaceControllerOptions {
   persistClientIntent?: (
     commit: ConversationWorkspaceClientIntentCommit,
   ) => void | Promise<void>;
+  /** Live caller speech for the paired device's active call. */
+  onVoiceCallPartial?: (callId: string, text: string) => void;
   now?: () => Date;
   createId?: () => string;
 }
@@ -594,6 +596,7 @@ export class ConversationWorkspaceController {
   private readonly transport: ConversationWorkspaceTransport;
   private readonly replication?: HistoryReplication;
   private readonly persistClientIntent?: ConversationWorkspaceControllerOptions["persistClientIntent"];
+  private readonly onVoiceCallPartial?: ConversationWorkspaceControllerOptions["onVoiceCallPartial"];
   private readonly now: () => Date;
   private readonly createId: () => string;
   private readonly requests = new Map<string, RequestRecord>();
@@ -615,6 +618,7 @@ export class ConversationWorkspaceController {
     this.transport = options.transport;
     this.replication = options.replication;
     this.persistClientIntent = options.persistClientIntent;
+    this.onVoiceCallPartial = options.onVoiceCallPartial;
     this.store = options.store ?? new InMemoryConversationWorkspaceClientStore();
     this.now = options.now ?? (() => new Date());
     this.createId = options.createId ?? (() => globalThis.crypto.randomUUID());
@@ -993,6 +997,11 @@ export class ConversationWorkspaceController {
     if (payload.kind === "mutation_ack") {
       if (this.store.acknowledge(payload)) this.outboxLastAttemptAt.delete(payload.commandId);
       await this.persistIntentCommit("mutation_ack", payload.commandId);
+      rememberEnvelope();
+      return;
+    }
+    if (payload.kind === "voice_call_partial") {
+      this.onVoiceCallPartial?.(payload.callId, payload.text);
       rememberEnvelope();
       return;
     }

@@ -145,6 +145,14 @@ describe("Assistant conversation workspace protocol", () => {
     expect(verified.payload.kind).toBe("voice_call_state");
   });
 
+  it("bounds ephemeral live call partial text and requires a call UUID", () => {
+    const callId = "2a3ee640-74f4-4ac8-8e6d-ba9161d12bca";
+    expect(conversationWorkspacePayloadSchema.parse({ kind: "voice_call_partial", callId, text: "hello" }))
+      .toEqual({ kind: "voice_call_partial", callId, text: "hello" });
+    expect(() => conversationWorkspacePayloadSchema.parse({ kind: "voice_call_partial", callId, text: "x".repeat(8001) })).toThrow();
+    expect(() => conversationWorkspacePayloadSchema.parse({ kind: "voice_call_partial", callId: "bad", text: "hello" })).toThrow();
+  });
+
   it("compares opaque 64-bit cursors without JavaScript number coercion", () => {
     expect(compareConversationCursor("9", "10")).toBeLessThan(0);
     expect(compareConversationCursor("9007199254740992", "9007199254740993")).toBeLessThan(0);

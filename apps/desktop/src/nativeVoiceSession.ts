@@ -1,6 +1,6 @@
 import type { NativeHermesGatewayEvent } from "./tauriBridge.js";
 import type { CallAudioSource, NativeTtsModelId } from "@assistant/core/browser";
-import { createCallMicrophone, type CallFloor } from "@assistant/core/conversation";
+import { agreePartial, createCallMicrophone, type CallFloor, type PartialTranscript } from "@assistant/core/conversation";
 
 export type NativeVoiceState = {
   active: boolean;
@@ -14,6 +14,8 @@ export type NativeVoiceState = {
   conversationId?: string;
   /** A paired device's call: its own microphone and speaker, this host's Hermes. */
   remote?: boolean;
+  /** Live caller speech while the turn is still being spoken. */
+  partial?: PartialTranscript;
 };
 
 /**
@@ -34,7 +36,7 @@ export function createNativeVoiceSession(options: {
   onSpeaking?(conversationId: string): void;
 }) {
   let state: NativeVoiceState = { active: false, pending: false, status: "Voice is off" };
-  type Target = { sessionId: string; conversationId?: string; remote?: boolean; ending?: boolean; starting?: boolean; submitted?: boolean; microphone?: CallAudioSource; frames?: ReturnType<typeof createCallMicrophone>; floor?: CallFloor; playback?: Promise<void>; work?: Promise<void>; stopping?: Promise<void> };
+  type Target = { sessionId: string; conversationId?: string; remote?: boolean; ending?: boolean; starting?: boolean; submitted?: boolean; microphone?: CallAudioSource; frames?: ReturnType<typeof createCallMicrophone>; floor?: CallFloor; partial?: PartialTranscript; playback?: Promise<void>; work?: Promise<void>; stopping?: Promise<void> };
   let target: Target | undefined;
   const listeners = new Set<() => void>();
   /** Settles once everything said in this call has been handed over. */
@@ -91,7 +93,8 @@ export function createNativeVoiceSession(options: {
     if (!current) { if (state.error) update({ active: false, pending: false, status: "Voice is off" }); return; }
     current.ending = true;
     if (current.stopping) return current.stopping;
-    update({ ...state, pending: true, status: "Stopping voice…" });
+    current.partial = undefined;
+    update({ ...state, pending: true, status: "Stopping voice…", partial: undefined });
     if (!current.remote) options.onFloor?.("stop");
     current.stopping = (async () => {
       await releaseMicrophone(current);
@@ -225,15 +228,26 @@ export function createNativeVoiceSession(options: {
         if (value === "idle") {
           // Hermes gives up on a call that sends no sound, such as one whose microphone never opened.
           const silent = current.microphone && current.starting && !current.ending;
+          current.partial = undefined;
           target = undefined;
           void releaseMicrophone(current);
           update({ active: false, pending: false, status: "Voice is off", ...(silent ? { error: "The microphone did not open. Check that Avatar may use it, then call again." } : {}) });
         } else {
           const status = value === "transcribing" ? "Transcribing locally…"
             : value === "listening" || value === "recording" ? "Listening…" : undefined;
-          if (status) update({ ...state, status });
+          if (status) {
+            current.partial = undefined;
+            update({ ...state, status, partial: undefined });
+          }
         }
+      } else if (event.type === "voice.partial") {
+        const text = typeof event.payload?.text === "string" ? event.payload.text.trim() : "";
+        if (state.muted || !text) return;
+        current.partial = agreePartial(current.partial?.text, text);
+        update({ ...state, partial: current.partial });
       } else if (event.type === "voice.transcript") {
+        current.partial = undefined;
+        if (state.partial) update({ ...state, partial: undefined });
         if (event.payload?.stop_phrase === true || event.payload?.no_speech_limit === true) {
           target = undefined;
           void releaseMicrophone(current);
@@ -242,7 +256,7 @@ export function createNativeVoiceSession(options: {
         }
         const text = event.payload?.text;
         if (state.muted || typeof text !== "string" || !text.trim() || !current.conversationId) return;
-        update({ ...state, status: "Responding…" });
+        update({ ...state, status: "Responding…", partial: undefined });
         let delivery: Promise<unknown>;
         try {
           delivery = options.sendPrompt(text.trim(), current.conversationId, { callId: current.sessionId, remote: Boolean(current.remote) });

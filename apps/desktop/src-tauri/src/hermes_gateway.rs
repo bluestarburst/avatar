@@ -878,7 +878,7 @@ fn safe_gateway_event(frame: &Value) -> Option<Value> {
     if event_type == "assistant.voice" {
         let payload = params.get("payload")?;
         let kind = payload.get("type")?.as_str()?;
-        if !matches!(kind, "voice.status" | "voice.transcript") { return None; }
+        if !matches!(kind, "voice.status" | "voice.transcript" | "voice.partial") { return None; }
         let sid = payload.get("sessionId")?.as_str()?;
         if uuid::Uuid::parse_str(sid).is_err() { return None; }
         let event = json!({"type":kind, "sessionId":sid, "payload":payload.get("payload")?});
@@ -892,7 +892,7 @@ fn safe_gateway_event(frame: &Value) -> Option<Value> {
 
     if !matches!(
         event_type,
-        "wake.detected" | "voice.transcript" | "voice.status"
+        "wake.detected" | "voice.transcript" | "voice.status" | "voice.partial"
     ) {
         return None;
     }
@@ -1118,6 +1118,11 @@ mod tests {
         )
         .is_none());
         assert!(safe_gateway_event(&json!({"method":"event","params":{"type":"voice.transcript","payload":{"text":"x".repeat(64_001)}}})).is_none());
+        let partial = safe_gateway_event(&json!({"method":"event","params":{"type":"assistant.voice","payload":{"sessionId":"00000000-0000-4000-8000-000000000001","type":"voice.partial","payload":{"text":"book a table"}}}})).unwrap();
+        assert_eq!(partial, json!({"type":"voice.partial","sessionId":"00000000-0000-4000-8000-000000000001","payload":{"text":"book a table"}}));
+        let top_partial = safe_gateway_event(&json!({"method":"event","params":{"type":"voice.partial","session_id":"s1","payload":{"text":"hello"}}})).unwrap();
+        assert_eq!(top_partial["type"], "voice.partial");
+        assert_eq!(top_partial["payload"]["text"], "hello");
         let level = |value: Value| safe_gateway_event(&json!({"method":"event","params":{
             "type":"plugin.assistant-voice-meter.level","session_id":"","payload":{"level":value,"extra":"excluded"}}}));
         assert_eq!(level(json!(0.42)).unwrap(), json!({"type":"voice.level","payload":{"level":0.42}}));

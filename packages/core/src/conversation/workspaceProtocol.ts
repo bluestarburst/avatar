@@ -350,6 +350,7 @@ const workspacePayloadSchemas = [
   requestBase.extend({ kind: z.literal("prepare_message_speech"), conversationId: id, model: z.enum(["omnivoice", "pocket"]) }).strict(),
   requestBase.extend({ kind: z.literal("voice_call"), request: voiceCallRequestSchema }).strict(),
   requestBase.extend({ kind: z.literal("voice_call_state"), callId: z.string().uuid(), state: voiceCallStateSchema }).strict(),
+  z.object({ kind: z.literal("voice_call_partial"), callId: z.string().uuid(), text: z.string().max(8000) }).strict(),
   requestBase.extend({ kind: z.literal("message_speech_prepared"), conversationId: id, model: z.enum(["omnivoice", "pocket"]) }).strict(),
   requestBase.extend({ kind: z.literal("ensure_message_speech_voice"), conversationId: id, model: z.enum(["omnivoice", "pocket"]), install: z.boolean() }).strict(),
   requestBase.extend({ kind: z.literal("message_speech_voice_status"), conversationId: id, model: z.enum(["omnivoice", "pocket"]), status: messageSpeechVoiceStatusSchema }).strict(),

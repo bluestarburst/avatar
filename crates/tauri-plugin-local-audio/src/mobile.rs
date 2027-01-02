@@ -73,4 +73,13 @@ impl<R: Runtime> LocalAudio<R> {
             .run_mobile_plugin("stopAndTranscribe", request)
             .map_err(Into::into)
     }
+
+    pub fn partial_and_transcribe(
+        &self,
+        request: TranscriptionRequest,
+    ) -> Result<TranscriptionResult> {
+        self.0
+            .run_mobile_plugin("partialAndTranscribe", request)
+            .map_err(Into::into)
+    }
 }

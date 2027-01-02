@@ -149,6 +149,43 @@ class LocalAudioPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun partialAndTranscribe(invoke: Invoke) {
+        val args = invoke.parseArgs(TranscriptionArgs::class.java)
+        if (!recording.get()) {
+            invoke.reject("Microphone capture is not active.")
+            return
+        }
+        val bytes = synchronized(captured) { captured.toByteArray() }
+        val sampleCount = bytes.size / 2
+        if (sampleCount < (sampleRate * 0.18).toInt()) {
+            invoke.resolve(
+                JSObject()
+                    .put("text", "")
+                    .put("sampleRate", sampleRate)
+                    .put("sampleCount", sampleCount),
+            )
+            return
+        }
+        Thread {
+            runCatching {
+                transcribe(args.modelDirectory, bytes, allowEmpty = true)
+            }.onSuccess { text ->
+                invoke.resolve(
+                    JSObject()
+                        .put("text", text)
+                        .put("sampleRate", sampleRate)
+                        .put("sampleCount", sampleCount),
+                )
+            }.onFailure { error ->
+                invoke.reject(error.message ?: "Local speech transcription failed.")
+            }
+        }.also {
+            it.name = "assistant-local-partial-transcription"
+            it.start()
+        }
+    }
+
+    @Command
     fun cancelCapture(invoke: Invoke) {
         recording.set(false)
         recorder?.let {
@@ -175,8 +212,13 @@ class LocalAudioPlugin(private val activity: Activity) : Plugin(activity) {
         return bytes
     }
 
-    private fun transcribe(modelDirectory: String, bytes: ByteArray): String {
+    private fun transcribe(
+        modelDirectory: String,
+        bytes: ByteArray,
+        allowEmpty: Boolean = false,
+    ): String {
         if (bytes.size < (sampleRate * 2 * 0.18).toInt()) {
+            if (allowEmpty) return ""
             throw IllegalStateException("No speech was detected.")
         }
         if (bytes.size % 2 != 0) {
@@ -218,9 +260,11 @@ class LocalAudioPlugin(private val activity: Activity) : Plugin(activity) {
         return try {
             stream.acceptWaveform(samples, sampleRate)
             recognizer.decode(stream)
-            recognizer.getResult(stream).text.trim().ifEmpty {
+            val text = recognizer.getResult(stream).text.trim()
+            if (text.isEmpty() && !allowEmpty) {
                 throw IllegalStateException("No speech was detected.")
             }
+            text
         } finally {
             stream.release()
             recognizer.release()

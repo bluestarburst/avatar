@@ -750,6 +750,29 @@ async fn assistant_desktop_speech_transcribe(
 }
 
 #[tauri::command]
+fn assistant_desktop_speech_partial_begin() {
+    local_speech::partial_begin();
+}
+
+#[tauri::command]
+fn assistant_desktop_speech_partial_cancel() {
+    local_speech::partial_cancel();
+}
+
+#[tauri::command]
+async fn assistant_desktop_speech_partial_append(
+    app: tauri::AppHandle,
+    sample_rate: u32,
+    samples: Vec<f32>,
+) -> Result<local_speech::SpeechTranscript, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        local_speech::partial_append(&app, sample_rate, samples)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 async fn assistant_desktop_conversation_workspace(
     app: tauri::AppHandle,
     request: assistant_conversation_store::WorkspaceRepositoryRequest,
@@ -1320,6 +1343,9 @@ pub fn run_with_native_composition(
             assistant_desktop_speech_install,
             assistant_desktop_speech_cancel_install,
             assistant_desktop_speech_transcribe,
+            assistant_desktop_speech_partial_begin,
+            assistant_desktop_speech_partial_cancel,
+            assistant_desktop_speech_partial_append,
             assistant_desktop_voice_call_speech_status,
             assistant_desktop_voice_call_speech_install,
             assistant_desktop_voice_call_speech_cancel_install,

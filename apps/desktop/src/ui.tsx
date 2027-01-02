@@ -3405,7 +3405,11 @@ export function DesktopApp({ authSession = testOnlyAuthSession(), accountControl
           }
           void controlHermesGateway("wake.resume", { profile: profileId }).catch(() => undefined);
         });
+      } else if (event.type === "voice.partial") {
+        const text = typeof event.payload?.text === "string" ? event.payload.text.trim() : "";
+        if (event.sessionId && text) workspaceHostProtocolRef.current?.voiceCallPartial(event.sessionId, text);
       } else if (event.type === "voice.transcript") {
+        if (event.sessionId) workspaceHostProtocolRef.current?.voiceCallPartial(event.sessionId, "");
         const capture = voiceCaptureRef.current;
         if (!capture || event.sessionId !== capture.sessionId) return;
         voiceCaptureRef.current = null;

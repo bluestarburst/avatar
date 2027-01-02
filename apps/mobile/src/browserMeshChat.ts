@@ -269,6 +269,7 @@ export class MobileBrowserMeshChat {
   private enrollmentAttempt?: { hostDeviceId: string; quiet: boolean; done: Promise<void> };
   private hostSwitchInProgress = false;
   private activeVoiceCallId?: string;
+  private voiceCallPartialListener?: (callId: string, text: string) => void;
   private preferredHostCheckRevision = 0;
   private listeners = new Set<() => void>();
   private unsubscribeSnapshot?: () => void;
@@ -2241,6 +2242,10 @@ export class MobileBrowserMeshChat {
     return { peerId, avenueId };
   }
 
+  setVoiceCallPartialListener(listener?: (callId: string, text: string) => void): void {
+    this.voiceCallPartialListener = listener;
+  }
+
   controlVoiceCall(request: import("@assistant/core/conversation").VoiceCallRequest): Promise<import("@assistant/core/conversation").VoiceCallState> {
     if (!this.workspaceController) return Promise.reject(new Error("Connect to your computer to start a call."));
     if (request.action === "start") this.activeVoiceCallId = request.callId;
@@ -2376,6 +2381,7 @@ export class MobileBrowserMeshChat {
       store: this.workspaceIntentToHydrate
         ? new InMemoryConversationWorkspaceClientStore(this.workspaceIntentToHydrate)
         : undefined,
+      onVoiceCallPartial: (callId, text) => this.voiceCallPartialListener?.(callId, text),
       ...(hasMobileConversationWorkspaceStore() ? {
         persistClientIntent: async ({ intent }) => {
           const result = await saveMobileConversationWorkspaceIntent(

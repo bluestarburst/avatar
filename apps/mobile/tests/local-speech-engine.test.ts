@@ -129,6 +129,31 @@ describe("mobile local speech engine", () => {
     expect(engine.recording).toBe(false);
   });
 
+  it("publishes live partial text while capturing and stops polling after cancellation", async () => {
+    vi.useFakeTimers();
+    try {
+      mockInvoke({
+        assistant_mobile_speech_status: readyStatus,
+        "plugin:local-audio|start_capture": undefined,
+        assistant_mobile_speech_partial: { text: "  live words  ", sampleRate: 16_000, sampleCount: 4_800 },
+        assistant_mobile_speech_cancel_install: undefined,
+        "plugin:local-audio|cancel_capture": undefined,
+      });
+      const engine = new MobileLocalSpeechEngine();
+      const partials: string[] = [];
+      engine.onPartial = text => partials.push(text);
+      await engine.start();
+      await vi.advanceTimersByTimeAsync(750);
+      expect(partials).toEqual(["live words"]);
+      expect(tauri.invoke).toHaveBeenCalledWith("assistant_mobile_speech_partial");
+      await engine.cancel();
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(partials).toEqual(["live words"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("cancels both model installation and active microphone capture", async () => {
     mockInvoke({
       assistant_mobile_speech_status: readyStatus,

@@ -38,6 +38,16 @@ it("keeps chat usable while mute, audio and hang-up control the same native call
   expect(new Set(ids).size).toBe(1);
 });
 
+it("shows live caller words with a tentative tail while the turn is still being spoken", () => {
+  const actions = { onHangUp() {}, onMute() {}, onSpeaker() {} };
+  const view = render(<AssistantCallPanel state={{ active: true, pending: false, status: "Listening…",
+    partial: { text: "book a table for four", stable: "book a table", tentative: "for four" } }} {...actions} />);
+  expect(view.container.querySelector(".assistant-call__partial")?.textContent).toBe("book a table for four");
+  expect(view.container.querySelector(".assistant-call__tentative")?.textContent).toBe("for four");
+  view.rerender(<AssistantCallPanel state={{ active: true, pending: false, status: "Listening…" }} {...actions} />);
+  expect(view.container.querySelector(".assistant-call__partial")).toBeNull();
+});
+
 it("draws the caller's and Avatar's voices on one waveform, and nothing of a muted microphone", () => {
   vi.useFakeTimers();
   try {

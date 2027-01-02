@@ -1,6 +1,13 @@
 import { ArrowUp, AudioLines, Mic, PhoneOff, Square } from "lucide-react";
 import { useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
+export type PromptBarPartial = {
+  /** Words that have agreed across readings. */
+  stable: string;
+  /** The tail still being revised. */
+  tentative: string;
+};
+
 export type PromptBarVoiceControl = {
   /** Accessible name; it says what a press does now. */
   label: string;
@@ -16,11 +23,13 @@ export type PromptBarVoiceControl = {
  * the text on top and the controls on a bottom row. Both shapes are the same elements, so the textarea is never
  * remounted and focus and IME composition survive the change.
  */
-export function LivePromptBar({ value, disabled, placeholder, notice, inputRef, formAriaLabel, canSend, mic, call, onStop, onChange, onKeyDown, onSubmit }: {
+export function LivePromptBar({ value, disabled, placeholder, notice, partial, inputRef, formAriaLabel, canSend, mic, call, onStop, onChange, onKeyDown, onSubmit }: {
   value: string;
   disabled: boolean;
   placeholder: string;
   notice?: ReactNode;
+  /** Live dictation text, shown above the field until the final transcript lands. */
+  partial?: PromptBarPartial;
   inputRef?: Ref<HTMLTextAreaElement>;
   formAriaLabel?: string;
   /** Whether the host accepts a prompt now; an empty draft is never sendable. */
@@ -59,6 +68,11 @@ export function LivePromptBar({ value, disabled, placeholder, notice, inputRef, 
 
   return <form className="assistant-composer" aria-label={formAriaLabel} onSubmit={onSubmit}>
     {notice ? <div className="composer-notice">{notice}</div> : null}
+    {partial && (partial.stable || partial.tentative) ? <div className="composer-partial" aria-live="polite" aria-atomic="true">
+      {partial.stable ? <span>{partial.stable}</span> : null}
+      {partial.stable && partial.tentative ? " " : null}
+      {partial.tentative ? <span className="composer-partial__tentative">{partial.tentative}</span> : null}
+    </div> : null}
     <div ref={fieldRef} className="composer-field">
       <textarea
         ref={inputRef}

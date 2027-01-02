@@ -1,4 +1,4 @@
-import type { ProfileTemplate } from "@assistant/core/conversation";
+import { agreePartial, type PartialTranscript, type ProfileTemplate } from "@assistant/core/conversation";
 import { LivePromptBar } from "@assistant/beautiful-ui/primitives/LivePromptBar";
 import { useVoiceErrorNotice } from "@assistant/beautiful-ui/primitives/VoiceErrorNotice";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
@@ -57,14 +57,33 @@ export function PromptComposer({
     else setLocalText(value);
   };
   const [voicePhase, setVoicePhase] = useState<"idle" | "preparing" | "recording" | "transcribing">("idle");
+  const [partial, setPartial] = useState<PartialTranscript>();
+  const partialRef = useRef<PartialTranscript | undefined>(undefined);
   const voiceError = useVoiceErrorNotice(nativeVoice?.error, wakeEvent);
   const speechRef = useRef<LocalSpeechEngine | null>(null);
   if (!speechRef.current) speechRef.current = new LocalSpeechEngine();
+  function showPartial(text?: string): void {
+    if (!text?.trim()) {
+      partialRef.current = undefined;
+      setPartial(undefined);
+      return;
+    }
+    partialRef.current = agreePartial(partialRef.current?.text, text);
+    setPartial(partialRef.current);
+  }
+  useEffect(() => {
+    const engine = speechRef.current;
+    if (!engine) return;
+    engine.onPartial = (text) => showPartial(text);
+    return () => { engine.onPartial = undefined; };
+  }, []);
   const agentName = useAgentName(replication, agentId);
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState !== "visible") {
         void speechRef.current?.cancel();
+        partialRef.current = undefined;
+        setPartial(undefined);
         setVoicePhase("idle");
       }
     };
@@ -108,11 +127,13 @@ export function PromptComposer({
         setVoicePhase("transcribing");
         const transcript = await engine.stopAndTranscribe();
         setText((current) => current ? `${current.trimEnd()} ${transcript}` : transcript);
+        showPartial();
         setVoicePhase("idle");
         return;
       }
       if (busy) onCancel();
       onVoiceStart();
+      showPartial();
       setVoicePhase("preparing");
       await engine.prepare();
       await engine.start();
@@ -120,6 +141,7 @@ export function PromptComposer({
     } catch (error) {
       voiceError.report(error instanceof Error ? error.message : String(error));
       await engine.cancel().catch(() => undefined);
+      showPartial();
       setVoicePhase("idle");
     }
   }
@@ -132,6 +154,7 @@ export function PromptComposer({
       onSubmit={(event) => void submit(event)}
       placeholder={opening ? "Opening Avatar…" : ready ? `Message ${agentName}` : "Starting Avatar… Saved messages are read-only"}
       disabled={!typable}
+      partial={partial}
       canSend={ready}
       notice={providerError && onFixProvider ? <>
         <Notice variant="error" title={providerError}

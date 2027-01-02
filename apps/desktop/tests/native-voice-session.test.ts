@@ -141,6 +141,25 @@ it("projects confirmed mute/audio controls and ignores transcripts after hang-up
   expect(session.getSnapshot().active).toBe(false);
 });
 
+it("shows caller partials as agreed stable and tentative words, then clears them at the final transcript", async () => {
+  const control = vi.fn(async (params: Record<string, unknown>) => ({ active: params.action === "start" }));
+  const session = createNativeVoiceSession({ control, ensureConversation: async () => ({ conversationId: "main" }),
+    sendPrompt: async () => undefined, stopPresentationSpeech() {}, createMicrophone: silentMicrophone });
+  await session.start("pocket");
+  const id = session.getSnapshot().sessionId!;
+  session.applyEvent({ type: "voice.partial", sessionId: "stale", payload: { text: "Ignore me" } });
+  expect(session.getSnapshot().partial).toBeUndefined();
+  session.applyEvent({ type: "voice.partial", sessionId: id, payload: { text: "book a table" } });
+  expect(session.getSnapshot().partial).toEqual({ text: "book a table", stable: "", tentative: "book a table" });
+  session.applyEvent({ type: "voice.partial", sessionId: id, payload: { text: "book a table for four" } });
+  expect(session.getSnapshot().partial).toEqual({ text: "book a table for four", stable: "book a table", tentative: "for four" });
+  session.applyEvent({ type: "voice.transcript", sessionId: id, payload: { text: "book a table for four" } });
+  expect(session.getSnapshot().partial).toBeUndefined();
+  session.applyEvent({ type: "voice.partial", sessionId: id, payload: { text: "another question" } });
+  session.applyEvent({ type: "voice.status", sessionId: id, payload: { state: "listening" } });
+  expect(session.getSnapshot().partial).toBeUndefined();
+});
+
 it("delivers successive native transcripts to the same main chat without rearming capture or playing them twice", async () => {
   const control = vi.fn(async (params: Record<string, unknown>) => ({ active: params.action === "start" }));
   const ensureConversation = vi.fn(async () => ({ conversationId: "main-companion" }));

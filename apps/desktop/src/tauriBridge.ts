@@ -948,7 +948,7 @@ export function createTauriHermesManagementAdapter(options: {
 }
 
 export type NativeHermesGatewayEvent = {
-  type: "gateway.connected" | "gateway.disconnected" | "wake.detected" | "voice.transcript" | "voice.status" | "voice.level" | "voice.barge_in";
+  type: "gateway.connected" | "gateway.disconnected" | "wake.detected" | "voice.transcript" | "voice.partial" | "voice.status" | "voice.level" | "voice.barge_in";
   sessionId?: string;
   payload?: Record<string, unknown>;
 };
@@ -1139,6 +1139,24 @@ export async function transcribeLocalSamples(
     sampleRate,
     samples
   });
+}
+
+export async function beginLocalSpeechPartial(): Promise<void> {
+  await invoke<void>("assistant_desktop_speech_partial_begin");
+}
+
+export async function appendLocalSpeechPartial(
+  sampleRate: number,
+  samples: number[]
+): Promise<NativeSpeechTranscript | null> {
+  return invoke<NativeSpeechTranscript>("assistant_desktop_speech_partial_append", {
+    sampleRate,
+    samples
+  });
+}
+
+export async function cancelLocalSpeechPartial(): Promise<void> {
+  await invoke<void>("assistant_desktop_speech_partial_cancel");
 }
 
 export async function subscribeSpeechModelProgress(

@@ -5,11 +5,25 @@ import {act,cleanup,fireEvent,render,screen} from "@testing-library/react";
 import {PromptComposer} from "../src/components/PromptComposer.js";
 import {BeautifulMessage} from "@assistant/beautiful-ui/site/BeautifulMessage";
 import {LocalSpeechEngine} from "../src/localSpeechEngine.js";
+import {LivePromptBar} from "@assistant/beautiful-ui/primitives/LivePromptBar";
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
+it("shows live dictation text above the field with a tentative tail", () => {
+  const noop = () => {};
+  const view = render(<LivePromptBar value="" disabled={false} placeholder="Message Avatar" canSend={false}
+    partial={{ stable: "book a table", tentative: "for four" }} onChange={noop} onKeyDown={noop}
+    onSubmit={event => event.preventDefault()} />);
+  const partial = view.container.querySelector(".composer-partial")!;
+  expect(partial.textContent).toBe("book a table for four");
+  expect(partial.querySelector(".composer-partial__tentative")?.textContent).toBe("for four");
+  view.rerender(<LivePromptBar value="" disabled={false} placeholder="Message Avatar" canSend={false}
+    onChange={noop} onKeyDown={noop} onSubmit={event => event.preventDefault()} />);
+  expect(view.container.querySelector(".composer-partial")).toBeNull();
+});
+
 it("offers Stop only while a response is busy, never for an idle interrupted affordance alone",()=>{
  const onCancel=vi.fn(),onSend=vi.fn();
  const props={minimal:true,busy:false,ready:true,onCancel,onSend,onVoiceStart:()=>{}};

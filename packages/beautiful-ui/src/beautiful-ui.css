@@ -1678,6 +1678,15 @@ th.is-colsel .records-header-icon {
   flex-shrink: 0;
 }
 .composer-notice { margin-bottom: 8px; }
+.composer-partial {
+  margin: 0 0 6px;
+  padding: 0 12px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.composer-partial__tentative { opacity: .5; }
 .composer-voice-error {
   display: flex;
   align-items: center;

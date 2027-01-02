@@ -148,8 +148,64 @@ class LiveUtterance(unittest.TestCase):
 
     def test_long_speech_is_closed_at_a_pause_so_each_reading_stays_short(self):
         self.push((13, 3000), (.8, 0), (1, 3000), (.3, 0))
+        self.assertLessEqual(max(self.reads), 12.2)
         self.assertLess(self.reads[-1], 3)
-        self.assertEqual(self.live.finish(), ' '.join([self.pauses[0], f'text {len(self.reads)}']))
+        finished = self.live.finish()
+        self.assertTrue(finished.startswith(self.pauses[0].split()[0]), finished)
+        self.assertTrue(finished.endswith(f'text {len(self.reads)}'), finished)
+
+    def test_continuous_speech_is_split_into_bounded_parts_without_a_pause(self):
+        self.push((31, 3000), (.3, 0))
+        self.assertLessEqual(max(self.reads), 12.2)
+        self.assertGreaterEqual(len(self.live._closed), 2)
+        self.assertTrue(self.live.finish())
+
+
+class SpeechGateNoise(unittest.TestCase):
+    # Steady background sound is not a caller, but quiet speech and short words are.
+
+    def feed(self, gate, levels, flags):
+        return [gate._step(level, flag) for level, flag in zip(levels, flags)]
+
+    def test_rejects_steady_television_babble_and_fan_noise(self):
+        for level in (500, 1000, 2000, 4000):
+            gate = stt.SpeechGate(speech=lambda _block: True)
+            flags = [False, False, False] + [True] * 60
+            voiced = self.feed(gate, [level] * len(flags), flags)
+            self.assertFalse(any(voiced), f'steady noise at {level} became speech')
+
+    def test_caller_speech_over_television_is_heard_and_the_television_does_not_return(self):
+        levels = [500] * 15 + [2600, 3200, 2800, 3500, 3000, 3300, 2900, 3400, 3100, 3000] + [500] * 25
+        flags = [False, False, False] + [True] * (len(levels) - 3)
+        gate = stt.SpeechGate(speech=lambda _block: True)
+        voiced = self.feed(gate, levels, flags)
+        self.assertTrue(any(voiced[15:25]))
+        self.assertFalse(any(voiced[:15]))
+        self.assertFalse(any(voiced[28:]), 'the three held blocks after speech end, then silence')
+
+    def test_quiet_speech_and_a_short_yes_are_voiced(self):
+        quiet = stt.SpeechGate(speech=lambda _block: True)
+        levels = [25] * 10 + [300, 340, 320, 310, 330, 300, 320, 310] + [25] * 15
+        flags = [False] * 10 + [True] * 8 + [False] * 15
+        voiced = self.feed(quiet, levels, flags)
+        self.assertGreaterEqual(sum(voiced[10:18]), 6)
+        self.assertFalse(any(voiced[18:]))
+        yes = stt.SpeechGate(speech=lambda _block: True)
+        levels = [25] * 5 + [300, 320, 310] + [25] * 12
+        flags = [False] * 5 + [True] * 3 + [False] * 12
+        self.assertEqual(sum(self.feed(yes, levels, flags)), 3)
+
+    def test_a_television_in_the_background_does_not_lower_pause_or_stop_a_reply(self):
+        import numpy as np
+        flags = iter([False, False, False] + [True] * 100)
+        gate = stt.SpeechGate(speech=lambda _block: next(flags))
+        floor = adapter._sibling('hermes_voice_duplex').Floor(
+            np, gate, lambda _samples: None, lambda: [], lambda work, done: done(work()))
+        floor.set_playing(True)
+        for _ in range(30):
+            floor.feed(np.full(1600, 500, dtype='<i2'))
+        self.assertEqual(floor.floor, 'play')
+        self.assertIsNone(floor.held)
 
 
 class FloorDecisions(unittest.TestCase):

@@ -44,4 +44,11 @@ impl<R: Runtime> LocalAudio<R> {
     ) -> Result<TranscriptionResult> {
         Err(Error::UnsupportedDesktop)
     }
+
+    pub fn partial_and_transcribe(
+        &self,
+        _request: TranscriptionRequest,
+    ) -> Result<TranscriptionResult> {
+        Err(Error::UnsupportedDesktop)
+    }
 }

@@ -10,6 +10,8 @@
 .assistant-call[data-touch] { --assistant-call-button: 44px; }
 .assistant-call__signal { display: flex; align-items: center; min-width: 0; height: var(--assistant-call-button); padding: 0 10px 0 12px; border-radius: 999px; }
 .assistant-call__signal p { margin: 0; max-width: 220px; max-height: 32px; overflow-y: auto; font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.assistant-call__partial { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.assistant-call__tentative { opacity: .5; }
 .assistant-call__wave { display: flex; align-items: center; gap: 2px; height: 24px; }
 .assistant-call__wave i { position: relative; width: 2px; height: 100%; }
 .assistant-call__wave i::before, .assistant-call__wave i::after {

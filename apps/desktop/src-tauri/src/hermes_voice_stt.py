@@ -5,6 +5,7 @@ Composer push-to-talk keeps Moonshine in ``assistant-local-speech``.
 """
 import importlib.util
 import logging
+import math
 import os
 import struct
 import wave
@@ -47,14 +48,14 @@ class SileroSpeech:
     long a block still counts as speech after the last word.
     """
 
-    def __init__(self, lift=False, silence=0.25):
+    def __init__(self, lift=False, silence=0.25, threshold=0.4, min_speech_duration=0.04):
         import sherpa_onnx
         config = sherpa_onnx.VadModelConfig()
         config.sample_rate = 16000
         config.num_threads = 1
         config.silero_vad.model = str(silero_model_path())
-        config.silero_vad.threshold = 0.5
-        config.silero_vad.min_speech_duration = 0.08
+        config.silero_vad.threshold = threshold
+        config.silero_vad.min_speech_duration = min_speech_duration
         config.silero_vad.min_silence_duration = silence
         self._lift, self._peak = lift, 0.0
         self._detector = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=30)
@@ -69,6 +70,109 @@ class SileroSpeech:
         while not self._detector.empty():
             self._detector.pop()  # Only the live state matters; do not fill its segment buffer.
         return bool(self._detector.is_speech_detected())
+
+
+class SpeechGate:
+    """Silero plus a slow noise floor, so steady background sound does not become a turn.
+
+    Silero detects speech in television, babble and fans as well as a caller. This
+    gate learns the loudness of the room from the first blocks of a turn, then
+    requires a caller's speech to rise clearly above it. Once a caller is
+    confirmed, the floor is frozen so a long sentence is not cut off by its own
+    louder syllables. A short run of quiet blocks releases the confirmation.
+
+    Tuned for 100 ms blocks. The default thresholds accept quiet speech and short
+    "yes" while rejecting steady TV, babble and fan noise.
+    """
+
+    def __init__(self, speech=None, *, silence=0.25, window=20, percentile=0.6,
+                 start_ratio=1.6, hold_ratio=1.2, hysteresis=3, min_floor=12.0,
+                 init_blocks=5, confirm=3, silence_reset=8, down=0.02):
+        self._speech = speech if speech is not None else SileroSpeech(lift=False, silence=silence)
+        self.window = window
+        self.percentile = percentile
+        self.start_ratio = start_ratio
+        self.hold_ratio = hold_ratio
+        self.hysteresis = hysteresis
+        self.min_floor = min_floor
+        self.init_blocks = init_blocks
+        self.confirm = confirm
+        self.silence_reset = silence_reset
+        self.down = down
+        self.reset()
+
+    def reset(self):
+        import collections
+        self._hist = collections.deque(maxlen=self.window)
+        self._quiet_levels = collections.deque(maxlen=self.silence_reset)
+        self._floor = self.min_floor
+        self._frozen = 0.0
+        self._blocks = 0
+        self._run = 0
+        self._quiet = 0
+        self._active = False
+        self._hold = 0
+        self._confirmed = False
+
+    def __call__(self, pcm16):
+        import numpy as np
+        samples = np.asarray(pcm16)
+        if samples.ndim > 1:
+            samples = samples.reshape(-1)
+        level = float(np.sqrt(np.mean(samples.astype('f4') ** 2))) if samples.size else 0.0
+        speech = bool(self._speech(samples))
+        return self._step(level, speech)
+
+    def _step(self, level, speech):
+        use_floor = self._frozen if self._confirmed else self._floor
+        if not speech:
+            ok = False
+        elif self._active:
+            ok = level >= use_floor * self.hold_ratio
+        else:
+            ok = level >= use_floor * self.start_ratio
+        if ok:
+            self._active = True
+            self._hold = self.hysteresis
+            voiced = True
+            self._run += 1
+            self._quiet = 0
+            self._quiet_levels.clear()
+            if not self._confirmed and self._run >= self.confirm:
+                self._confirmed = True
+                self._frozen = use_floor
+        elif self._active and self._hold > 0 and speech:
+            self._hold -= 1
+            voiced = True
+            self._quiet = 0
+            self._quiet_levels.clear()
+            self._run = 0
+        else:
+            self._active = False
+            self._hold = 0
+            voiced = False
+            self._run = 0
+            self._quiet += 1
+            self._quiet_levels.append(level)
+            if self._confirmed and self._quiet >= self.silence_reset:
+                self._confirmed = False
+                self._hist.clear()
+                baseline = max(self._quiet_levels, default=self.min_floor)
+                self._floor = max(self.min_floor, baseline)
+        self._hist.append(level)
+        if not self._confirmed:
+            if self._blocks < self.init_blocks:
+                self._floor = max(self.min_floor, min(self._hist))
+            else:
+                values = sorted(self._hist)
+                index = max(0, min(len(values) - 1, math.ceil(len(values) * self.percentile) - 1))
+                raw = max(self.min_floor, values[index])
+                if raw >= self._floor:
+                    self._floor = raw
+                else:
+                    self._floor += (raw - self._floor) * self.down
+        self._blocks += 1
+        return voiced
 
 
 class LiveUtterance:
@@ -126,11 +230,21 @@ class LiveUtterance:
                 self._on_pause(self.text)
         elif quiet < self.PAUSE and self._scanned - max(self._read, self._first) >= self.PARTIAL:
             self._decode()
+        if self._voiced - self._first >= self.CLOSE_AFTER and quiet < self.PAUSE:
+            # Speech with no pause must still give bounded readings and bounded
+            # decoder input; keep the closed part in the transcript.
+            self._close_part()
         if quiet >= self.CLOSE_PAUSE and self._voiced - self._first > self.CLOSE_AFTER and self._read >= self._voiced:
+            self._close_part()
+
+    def _close_part(self):
+        if self._voiced > self._read:
+            self._decode()
+        if self._text:
             self._closed.append(self._text)
-            del self._audio[:self._scanned * 2]
-            self._text = ''
-            self._scanned = self._voiced = self._first = self._read = self._paused = 0
+        self._audio.clear()
+        self._text = ''
+        self._scanned = self._voiced = self._first = self._read = self._paused = 0
 
     def finish(self):
         """The whole utterance. Instant when nothing was said after the last pause."""

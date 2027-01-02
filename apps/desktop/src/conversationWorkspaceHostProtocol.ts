@@ -189,6 +189,21 @@ export class ConversationWorkspaceHostProtocol {
     if (sessionId && this.voiceCall?.callId === sessionId) { this.voiceCall.stream?.close(); this.voiceCall = undefined; }
   }
 
+  /** Forward live caller words to the paired device that owns this call. */
+  voiceCallPartial(callId: string, text: string): void {
+    const owner = this.voiceCall;
+    if (!owner || owner.callId !== callId) return;
+    void (async () => {
+      try {
+        const device = await this.requireCurrentPairing(owner.deviceId);
+        if (this.voiceCall !== owner) return;
+        await this.sendPayload(device, { kind: "voice_call_partial", callId, text: text.slice(0, 8000) });
+      } catch {
+        // Live partials are best effort; the final transcript is authoritative.
+      }
+    })();
+  }
+
   /** Native STT retains the caller's authority; never promote phone speech to
    * a host-authored prompt, especially after pairing or membership revocation. */
   async submitVoiceTranscript(callId: string, text: string): Promise<void> {

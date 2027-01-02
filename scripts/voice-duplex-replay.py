@@ -144,7 +144,7 @@ def main():
             arm()
         rec._fire_silence_callback = ended
         arm()
-        host._floor = duplex.Floor(np, stt.SileroSpeech(), lambda samples: read(samples.astype('float32') / 32768.0),
+        host._floor = duplex.Floor(np, stt.SpeechGate(), lambda samples: read(samples.astype('float32') / 32768.0),
                                    lambda: [spoken], lambda work, done: done(work()))
         host._muted, host._capture = False, 'replay'
         host._waiting.clear()

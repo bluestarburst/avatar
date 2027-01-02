@@ -353,12 +353,15 @@ def _call_audio(recorder):
         def __init__(self):
             super().__init__()
             self._min_speech_duration = 0.1     # Silero already rejects clicks.
-            self._speech = _voice_stt().SileroSpeech(lift=True, silence=0.1)
+            self._speech = _voice_stt().SpeechGate(silence=0.1)
             self._samples = 0
             self.voiced = False
 
         def _reset_detection_state(self):
             super()._reset_detection_state()
+            speech = getattr(self, '_speech', None)
+            if speech is not None:
+                speech.reset()
             self._samples = 0
 
         def _on_audio_block(self, np, indata):
@@ -443,7 +446,7 @@ def _new_floor():
         threading.Thread(target=lambda: done(work()), name='avatar-voice-floor', daemon=True).start()
 
     return _sibling('hermes_voice_duplex').Floor(
-        np, _voice_stt().SileroSpeech(), transcribe, lambda: list(_spoken), run)
+        np, _voice_stt().SpeechGate(), transcribe, lambda: list(_spoken), run)
 
 
 def _hear(capture, gateway, rec, samples):
@@ -700,6 +703,10 @@ def control(body):
 
         voice._continuous_recorder = CallRecorder()
 
+        def partial(text):
+            if _capture == capture and not _muted and gateway._voice_mode_enabled():
+                gateway._voice_emit('voice.partial', {'text': text})
+
         def transcript(text):
             if _capture == capture and not _muted and gateway._voice_mode_enabled():
                 gateway._vr_transcript({'text': text.replace(_REAL_WORDS, '')})
@@ -730,6 +737,7 @@ def control(body):
                 on_transcript=transcript, on_status=status,
                 on_silent_limit=lambda: ended(no_speech_limit=True),
                 on_stop_phrase=lambda text: ended(stop_phrase=True, text=text),
+                on_partial=partial,
                 silence_threshold=number(cfg.get('silence_threshold'), 200),
                 silence_duration=number(cfg.get('silence_duration'), 0.9),
                 max_recording_seconds=number(cfg.get('max_recording_seconds'), 120.0),

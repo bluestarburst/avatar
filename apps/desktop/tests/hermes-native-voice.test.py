@@ -122,9 +122,13 @@ class NativeVoiceContracts(unittest.TestCase):
         """(seconds, loudness) spans in 100 ms blocks; returns each floor in order."""
         floors = []
         for seconds, loud in spans:
-            for _ in range(round(seconds * 10)):
+            blocks = round(seconds * 10)
+            for index in range(blocks):
                 self.clock.return_value += .1
-                pcm = self.np.full(1600, loud, dtype='<i2').tobytes()
+                # Real speech starts softer than its syllable peaks; a flat tone
+                # is stationary noise to the adaptive gate.
+                level = max(1, loud // 2) if loud and index == 0 and blocks > 1 else loud
+                pcm = self.np.full(1600, level, dtype='<i2').tobytes()
                 floors.append(adapter.control(dict(action='audio', session_id=self.capture, sequence=self.sequence,
                                                    pcm=base64.b64encode(pcm).decode()))['floor'])
                 self.sequence += 1
@@ -193,6 +197,16 @@ class NativeVoiceContracts(unittest.TestCase):
         self.assertEqual(load_config()['custom_user_setting'], 'preserve')
         self.assertFalse(load_config()['voice']['beep_enabled'])
         self.assertTrue(load_config()['stt']['streaming'])
+
+    def test_live_partial_text_is_emitted_before_the_final_transcript(self):
+        self.start()
+        self.texts[:] = ['Hello there']
+        self.feed((.8, 1000), (1.1, 0))
+        self.said(1)
+        partials = [payload for _sid, kind, payload in self.events if kind == 'voice.partial']
+        self.assertTrue(partials, 'live text must reach the call client before the final transcript')
+        self.assertTrue(all(isinstance(payload.get('text'), str) and payload['text'] for payload in partials))
+        self.assertEqual(self.heard(), [{'text': 'Hello there'}])
 
     def test_interruption_lowers_pauses_and_stops_the_reply_keeps_every_word_and_the_call(self):
         self.start()

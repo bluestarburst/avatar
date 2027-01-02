@@ -419,6 +419,29 @@ async fn assistant_mobile_speech_transcribe(
     })
 }
 
+#[tauri::command]
+async fn assistant_mobile_speech_partial(
+    app: tauri::AppHandle,
+) -> Result<assistant_local_speech::SpeechTranscript, String> {
+    use tauri_plugin_local_audio::LocalAudioExt as _;
+
+    let model_directory = assistant_local_speech::mobile_model_directory(&app)?;
+    let result = app
+        .local_audio()
+        .partial_and_transcribe(tauri_plugin_local_audio::TranscriptionRequest {
+            model_directory: model_directory
+                .to_str()
+                .ok_or_else(|| "speech model path is not valid UTF-8".to_string())?
+                .to_string(),
+        })
+        .map_err(|error| error.to_string())?;
+    Ok(assistant_local_speech::SpeechTranscript {
+        text: result.text,
+        sample_rate: result.sample_rate,
+        sample_count: result.sample_count,
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     use assistant_native_transport_trust::openrtc_device::{
@@ -500,7 +523,8 @@ pub fn run() {
             assistant_mobile_speech_status,
             assistant_mobile_speech_install,
             assistant_mobile_speech_cancel_install,
-            assistant_mobile_speech_transcribe
+            assistant_mobile_speech_transcribe,
+            assistant_mobile_speech_partial
         ])
         .run(tauri::generate_context!())
         .expect("error while running assistant mobile app");

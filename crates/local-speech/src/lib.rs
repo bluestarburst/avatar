@@ -1,7 +1,7 @@
 use std::{
     fs::File,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{atomic::{AtomicBool, Ordering}, Mutex},
 };
 
 use bzip2::read::BzDecoder;
@@ -26,6 +26,13 @@ const MAX_CAPTURE_SECONDS: usize = 120;
 const MIN_SPEECH_SECONDS: f32 = 0.18;
 
 static DOWNLOAD_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+struct PartialCapture {
+    sample_rate: u32,
+    samples: Vec<f32>,
+}
+
+static PARTIAL_CAPTURE: Mutex<Option<PartialCapture>> = Mutex::new(None);
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -174,6 +181,61 @@ pub async fn install(app: tauri::AppHandle) -> Result<SpeechModelStatus, String>
 
 pub fn cancel_install() {
     DOWNLOAD_CANCELLED.store(true, Ordering::Release);
+}
+
+/// Start a new incremental push-to-talk capture for live partial text.
+pub fn partial_begin() {
+    *PARTIAL_CAPTURE.lock().unwrap_or_else(|error| error.into_inner()) =
+        Some(PartialCapture { sample_rate: 0, samples: Vec::new() });
+}
+
+/// Forget the incremental capture without transcribing it.
+pub fn partial_cancel() {
+    *PARTIAL_CAPTURE.lock().unwrap_or_else(|error| error.into_inner()) = None;
+}
+
+/// Append the next microphone chunk and return text for everything captured so far.
+pub fn partial_append(
+    app: &tauri::AppHandle,
+    sample_rate: u32,
+    samples: Vec<f32>,
+) -> Result<SpeechTranscript, String> {
+    if !(8_000..=96_000).contains(&sample_rate) {
+        return Err("microphone sample rate is unsupported".into());
+    }
+    if samples.iter().any(|sample| !sample.is_finite()) {
+        return Err("microphone samples contain invalid values".into());
+    }
+    if !status(app)?.ready {
+        return Err("local speech model is not installed".into());
+    }
+    let count = {
+        let mut guard = PARTIAL_CAPTURE.lock().unwrap_or_else(|error| error.into_inner());
+        let capture = guard.get_or_insert_with(|| PartialCapture { sample_rate, samples: Vec::new() });
+        if !capture.samples.is_empty() && capture.sample_rate != sample_rate {
+            return Err("microphone sample rate changed during partial transcription".into());
+        }
+        capture.sample_rate = sample_rate;
+        if capture.samples.len() + samples.len() > sample_rate as usize * MAX_CAPTURE_SECONDS {
+            return Err(format!("push-to-talk capture exceeds {MAX_CAPTURE_SECONDS} seconds"));
+        }
+        capture.samples.extend_from_slice(&samples);
+        capture.samples.len()
+    };
+    if count < (sample_rate as f32 * MIN_SPEECH_SECONDS) as usize {
+        return Ok(SpeechTranscript { text: String::new(), sample_rate, sample_count: count });
+    }
+    let audio = {
+        let guard = PARTIAL_CAPTURE.lock().unwrap_or_else(|error| error.into_inner());
+        guard.as_ref().map(|capture| capture.samples.clone()).unwrap_or_default()
+    };
+    match transcribe_with_native_runtime(app, sample_rate, audio) {
+        Ok(result) => Ok(result),
+        Err(error) if error == "no speech was detected" => {
+            Ok(SpeechTranscript { text: String::new(), sample_rate, sample_count: count })
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub fn transcribe(

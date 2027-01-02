@@ -1,5 +1,6 @@
 import { useEffect, useRef, type CSSProperties } from "react";
 import { Mic, MicOff, Phone, Volume2, VolumeX, X } from "lucide-react";
+import type { PartialTranscript } from "@assistant/core/conversation";
 import { useCallPanelDrag } from "./useCallPanelDrag.js";
 
 export interface AssistantCallState {
@@ -10,6 +11,8 @@ export interface AssistantCallState {
   startedAt?: number;
   muted?: boolean;
   speaker?: boolean;
+  /** Live caller speech while a turn is still being spoken. */
+  partial?: PartialTranscript;
 }
 
 /** Reports how loud each side is, 0 to 1, until the returned stop is called. A side keeps its level until the next report. */
@@ -69,6 +72,11 @@ export function AssistantCallPanel({ state, onHangUp, onMute, onSpeaker, audioLa
     <div className="assistant-call__signal" title={state.status} {...dragHandleProps}>
       {state.error ? <p role="alert">{state.error}</p> : <>
         <CallWaveform level={level} muted={Boolean(state.muted)} />
+        {state.partial?.text ? <p className="assistant-call__partial" aria-live="polite" aria-atomic="true">
+          {state.partial.stable ? <span>{state.partial.stable}</span> : null}
+          {state.partial.stable && state.partial.tentative ? " " : null}
+          {state.partial.tentative ? <span className="assistant-call__tentative">{state.partial.tentative}</span> : null}
+        </p> : null}
         <span role="status" className="sr-only">{state.muted ? "Muted" : state.status}</span>
       </>}
     </div>

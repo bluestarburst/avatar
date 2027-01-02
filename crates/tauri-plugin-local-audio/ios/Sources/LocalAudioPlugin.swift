@@ -226,7 +226,45 @@ final class LocalAudioPlugin: Plugin {
                     let text = try self.transcribe(
                         modelDirectory: args.modelDirectory,
                         sampleRate: rate,
-                        samples: samples
+                        samples: samples,
+                        allowEmpty: false
+                    )
+                    invoke.resolve([
+                        "text": text,
+                        "sampleRate": rate,
+                        "sampleCount": samples.count,
+                    ])
+                } catch {
+                    invoke.reject(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    @objc public func partialAndTranscribe(_ invoke: Invoke) throws {
+        let args = try invoke.parseArgs(TranscriptionArgs.self)
+        DispatchQueue.main.async {
+            guard self.recording else {
+                invoke.reject("Microphone capture is not active.")
+                return
+            }
+            self.pcmLock.lock()
+            let data = self.pcm
+            let rate = Int(self.sampleRate)
+            self.pcmLock.unlock()
+            let count = data.count / MemoryLayout<Int16>.size
+            if count < Int(Double(rate) * 0.18) {
+                invoke.resolve(["text": "", "sampleRate": rate, "sampleCount": count])
+                return
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let samples = try self.floatSamples(from: data)
+                    let text = try self.transcribe(
+                        modelDirectory: args.modelDirectory,
+                        sampleRate: rate,
+                        samples: samples,
+                        allowEmpty: true
                     )
                     invoke.resolve([
                         "text": text,
@@ -297,7 +335,8 @@ final class LocalAudioPlugin: Plugin {
     private func transcribe(
         modelDirectory: String,
         sampleRate: Int,
-        samples: [Float]
+        samples: [Float],
+        allowEmpty: Bool = false
     ) throws -> String {
         let root = URL(fileURLWithPath: modelDirectory, isDirectory: true)
             .standardizedFileURL
@@ -356,7 +395,7 @@ final class LocalAudioPlugin: Plugin {
                                     let text = rawText.trimmingCharacters(
                                         in: .whitespacesAndNewlines
                                     )
-                                    guard !text.isEmpty else {
+                                    guard !text.isEmpty || allowEmpty else {
                                         throw LocalSpeechError("No speech was detected.")
                                     }
                                     return text

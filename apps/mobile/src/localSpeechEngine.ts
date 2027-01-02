@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { isNativeShell } from "./nativeShell.js";
 
 const MAX_CAPTURE_SECONDS = 30;
+const PARTIAL_INTERVAL_MS = 750;
 
 export interface MobileSpeechModelStatus {
   modelId: string;
@@ -22,6 +23,11 @@ interface NativeTranscript {
 
 export class MobileLocalSpeechEngine {
   private active = false;
+  private partialTimer?: ReturnType<typeof setTimeout>;
+  private partialGeneration = 0;
+
+  /** Live text while recording; the composer splits stable and tentative words. */
+  onPartial?: (text: string) => void;
 
   async prepare(): Promise<MobileSpeechModelStatus> {
     requireNative();
@@ -48,10 +54,13 @@ export class MobileLocalSpeechEngine {
       request: { maxSeconds: MAX_CAPTURE_SECONDS },
     });
     this.active = true;
+    this.partialGeneration += 1;
+    this.schedulePartial(this.partialGeneration);
   }
 
   async stopAndTranscribe(): Promise<string> {
     if (!this.active) throw new Error("Microphone capture is not active.");
+    this.stopPartial();
     let result: NativeTranscript;
     try {
       result = await invoke<NativeTranscript>("assistant_mobile_speech_transcribe");
@@ -65,6 +74,7 @@ export class MobileLocalSpeechEngine {
   }
 
   async cancel(): Promise<void> {
+    this.stopPartial();
     await invoke("assistant_mobile_speech_cancel_install").catch(() => undefined);
     if (this.active) {
       this.active = false;
@@ -74,6 +84,32 @@ export class MobileLocalSpeechEngine {
 
   get recording(): boolean {
     return this.active;
+  }
+
+  private schedulePartial(generation: number): void {
+    if (!this.active || generation !== this.partialGeneration) return;
+    this.partialTimer = setTimeout(() => { void this.pollPartial(generation); }, PARTIAL_INTERVAL_MS);
+  }
+
+  private async pollPartial(generation: number): Promise<void> {
+    if (!this.active || generation !== this.partialGeneration) return;
+    try {
+      const result = await invoke<NativeTranscript>("assistant_mobile_speech_partial");
+      if (generation === this.partialGeneration && this.active && result?.text.trim()) {
+        this.onPartial?.(result.text.trim());
+      }
+    } catch {
+      // Partial text is best effort; the final transcript still runs at stop.
+    }
+    this.schedulePartial(generation);
+  }
+
+  private stopPartial(): void {
+    this.partialGeneration += 1;
+    if (this.partialTimer !== undefined) {
+      clearTimeout(this.partialTimer);
+      this.partialTimer = undefined;
+    }
   }
 }
 

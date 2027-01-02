@@ -1,5 +1,5 @@
 import type { CallAudioSource } from "@assistant/core/browser";
-import { createCallMicrophone, type CallFloor, type VoiceCallRequest, type VoiceCallState } from "@assistant/core/conversation";
+import { agreePartial, createCallMicrophone, type CallFloor, type PartialTranscript, type VoiceCallRequest, type VoiceCallState } from "@assistant/core/conversation";
 
 /** One client microphone lease. Hermes on the host owns the actual voice loop. */
 export function createMobileVoiceCall(options: {
@@ -9,7 +9,7 @@ export function createMobileVoiceCall(options: {
   /** Quiet, hold, resume or stop the reply being played: the caller may be talking over it. */
   onFloor?(floor: CallFloor): void;
 }) {
-  let state: VoiceCallState & { error?: string; audioEnabled?: boolean } = { active: false, pending: false, status: "Call ended" };
+  let state: VoiceCallState & { error?: string; audioEnabled?: boolean; partial?: PartialTranscript } = { active: false, pending: false, status: "Call ended" };
   type Call = { callId: string; conversationId: string; audio: CallAudioSource; microphone: ReturnType<typeof createCallMicrophone>; floor: CallFloor; ended: boolean; playback?: Promise<void>; work?: Promise<void> };
   let call: Call | undefined;
   const listeners = new Set<() => void>();
@@ -29,7 +29,7 @@ export function createMobileVoiceCall(options: {
     current.ended = true;
     const sent = current.microphone.stop();
     options.stopSpeech();
-    update({ ...state, pending: true, status: "Ending call…", error });
+    update({ ...state, pending: true, status: "Ending call…", error, partial: undefined });
     await current.audio.stop().catch(() => undefined); // Always release local capture first.
     await current.work;
     if (over) { call = undefined; update({ active: false, pending: false, status: "Call ended", error }); }
@@ -69,7 +69,7 @@ export function createMobileVoiceCall(options: {
       call = current;
       current.audio.onLevel = reportLevel;
       options.stopSpeech();
-      update({ active: true, pending: true, status: "Preparing voice on your computer…", muted: false, speaker: true, audioEnabled: true });
+      update({ active: true, pending: true, status: "Preparing voice on your computer…", muted: false, speaker: true, audioEnabled: true, partial: undefined });
       current.work = (async () => {
         try {
           const result = await options.control({ action: "start", callId: current.callId, conversationId, model, ...(current.audio.nativeAudio ? { nativeAudio: true as const } : {}) });
@@ -90,6 +90,13 @@ export function createMobileVoiceCall(options: {
         }
       })();
       await current.work;
+    },
+    /** Live caller speech for the active call; an empty string clears it at the final transcript. */
+    applyPartial(callId: string, text: string) {
+      const current = call;
+      if (!current || current.ended || current.callId !== callId) return;
+      const partial = text.trim() ? agreePartial(state.partial?.text, text) : undefined;
+      update({ ...state, partial });
     },
     async setMuted(enabled: boolean) {
       const current = call;

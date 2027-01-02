@@ -25,6 +25,23 @@ it("sends ordered, bounded microphone input and releases capture when native iOS
   expect(control.mock.calls).toHaveLength(count);
 });
 
+it("shows live caller words for the active call and clears them when the final transcript arrives", async () => {
+  const source: CallAudioSource = { start: async () => undefined, stop: vi.fn(async () => undefined),
+    mute: async () => undefined, speaker: async () => undefined };
+  const control = vi.fn(async (request: VoiceCallRequest) => ({ active: request.action !== "stop", pending: false, status: "Listening…" }));
+  const call = createMobileVoiceCall({ control, createAudio: () => source, stopSpeech() {} });
+  await call.start("main-companion", "pocket");
+  const callId = control.mock.calls[0]![0].callId;
+  call.applyPartial("other-call", "Ignore me");
+  expect(call.getSnapshot().partial).toBeUndefined();
+  call.applyPartial(callId, "book a table");
+  expect(call.getSnapshot().partial).toEqual({ text: "book a table", stable: "", tentative: "book a table" });
+  call.applyPartial(callId, "book a table for four");
+  expect(call.getSnapshot().partial).toEqual({ text: "book a table for four", stable: "book a table", tentative: "for four" });
+  call.applyPartial(callId, "");
+  expect(call.getSnapshot().partial).toBeUndefined();
+});
+
 it("shows a call the phone ended as over while its host does not answer", async () => {
   let native!: Parameters<CallAudioSource["start"]>[2];
   let refuse!: (error: Error) => void;

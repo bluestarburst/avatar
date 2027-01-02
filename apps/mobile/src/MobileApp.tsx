@@ -4,7 +4,7 @@ import { callVoiceModel, createMobileVoiceCall } from "./mobileVoiceCall.js";
 import { isNativeShell } from "./nativeShell.js";
 import { createCallAudio, readLockKeepsCall, writeLockKeepsCall } from "./callAudio.js";
 import { ResponseSpeech, type SpeechSentence } from "@assistant/core/browser";
-import { CallSpeechQueue } from "@assistant/core/conversation";
+import { agreePartial, CallSpeechQueue, type PartialTranscript } from "@assistant/core/conversation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode, type UIEvent } from "react";
 import { ChevronDown, ChevronLeft, Search, Settings2, ShieldCheck, X } from "lucide-react";
 import IceCreamHarness from "@assistant/beautiful-ui/site/IceCreamHarness";
@@ -166,6 +166,17 @@ export function MobileApp({
   const [dismissedApprovalPromptIds, setDismissedApprovalPromptIds] = useState<ReadonlySet<string>>(() => new Set());
   const [pendingPromptCount, setPendingPromptCount] = useState(0);
   const [speechPhase, setSpeechPhase] = useState<"idle" | "preparing" | "recording" | "transcribing" | "error">("idle");
+  const [partial, setPartial] = useState<PartialTranscript>();
+  const partialRef = useRef<PartialTranscript | undefined>(undefined);
+  function showPartial(text?: string): void {
+    if (!text?.trim()) {
+      partialRef.current = undefined;
+      setPartial(undefined);
+      return;
+    }
+    partialRef.current = agreePartial(partialRef.current?.text, text);
+    setPartial(partialRef.current);
+  }
   const [ttsVoice, setTtsVoice] = useState<KittenVoice>(() => readStoredVoice() ?? "Jasper");
   const [ttsModel, setTtsModel] = useState<TtsModelId>(() => {
     const selected = readStoredText("assistant.tts.clientModel");
@@ -206,6 +217,11 @@ export function MobileApp({
   }
   const meshChatRef = useRef<MobileBrowserMeshChat | null>(meshChat);
   const speechEngineRef = useRef(new MobileLocalSpeechEngine());
+  useEffect(() => {
+    const engine = speechEngineRef.current;
+    engine.onPartial = text => showPartial(text);
+    return () => { engine.onPartial = undefined; };
+  }, []);
   const ttsEngineRef = useRef(new LocalTtsEngine(undefined, {
     checkPocketResources,
     prepareOutput: () => preparePlaybackOutput(voiceCall.getSnapshot().active),
@@ -233,6 +249,10 @@ export function MobileApp({
   }));
   const callState = useSyncExternalStore(voiceCall.subscribe, voiceCall.getSnapshot);
   const voiceError = useVoiceErrorNotice(callState.error);
+  useEffect(() => {
+    meshChat?.setVoiceCallPartialListener((callId, text) => voiceCall.applyPartial(callId, text));
+    return () => { meshChat?.setVoiceCallPartialListener(undefined); };
+  }, [meshChat, voiceCall]);
   const [clientReferenceName, setClientReferenceName] = useState("None yet");
   const clientReferenceLoadRef = useRef<Promise<void> | undefined>(undefined);
   useEffect(() => {
@@ -610,17 +630,20 @@ export function MobileApp({
         setSpeechPhase("transcribing");
         const transcript = await engine.stopAndTranscribe();
         updateComposer(`${composerValue}${composerValue.trim() ? " " : ""}${transcript}`);
+        showPartial();
         setSpeechPhase("idle");
         composerRef.current?.focus();
         return;
       }
       stopSpeaking();
+      showPartial();
       setSpeechPhase("preparing");
       await engine.start();
       setSpeechPhase("recording");
     } catch (error) {
       voiceError.report(error instanceof Error ? error.message : String(error));
       await engine.cancel().catch(() => undefined);
+      showPartial();
       setSpeechPhase("error");
     }
   }
@@ -630,6 +653,7 @@ export function MobileApp({
     voiceError.clear();
     if (!("__TAURI_INTERNALS__" in globalThis)) ttsEngineRef.current.activate();
     await speechEngineRef.current.cancel();
+    showPartial();
     setSpeechPhase("idle");
     const mesh = meshChatRef.current;
     const model = mesh ? await callVoiceModel(voice => mesh.ensureHostVoice(voice, false), ttsHostModel) : ttsHostModel;
@@ -1019,6 +1043,7 @@ export function MobileApp({
     disabled={!composerEditable}
     placeholder={`Message ${profileTemplates.get(activeConversationId?.split(":task:")[0] ?? "")?.displayName || "Avatar"}`}
     canSend={composerReady}
+    partial={partial}
     notice={voiceError.notice}
     onChange={updateComposer}
     onKeyDown={composerKeyDown}

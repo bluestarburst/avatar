@@ -143,18 +143,25 @@ describe("ConversationWorkspaceHostProtocol", () => {
     const paired = clients.map(client => ({ deviceId: client.deviceId, hostDeviceId: host.deviceId, pairingEpoch: "call-pair",
       signingPublicKey: JSON.stringify(client.publicKey), pairedAt: now.toISOString() }));
     const controllers = new Map<string, ConversationWorkspaceController>();
+    const partials: Array<[string, string]> = [];
     const controlVoiceCall = vi.fn(async (request: import("@assistant/core/conversation").VoiceCallRequest) => ({ active: request.action !== "stop", pending: false, status: "Listening…" }));
     const protocol = new ConversationWorkspaceHostProtocol({ hostIdentity: host, service, controlVoiceCall,
       getPairedDevice: async id => paired.find(device => device.deviceId === id), listPairedDevices: async () => paired,
       send: async envelope => { await controllers.get(envelope.targetDeviceId)!.receive(envelope, host.deviceId); }, now: () => now });
     for (const client of clients) controllers.set(client.deviceId, new ConversationWorkspaceController({ identity: client,
       hostDeviceId: host.deviceId, hostSigningPublicKey: host.publicKey, pairingEpoch: "call-pair", hostEpoch: metadata.hostEpoch,
+      ...(client === clients[0] ? { onVoiceCallPartial: (callId: string, text: string) => partials.push([callId, text]) } : {}),
       transport: { send: envelope => protocol.handleEnvelope(envelope) }, now: () => now }));
     const [caller, other] = clients.map(client => controllers.get(client.deviceId)!);
     const callId = crypto.randomUUID();
     try {
       await replicate(caller, service); await replicate(other, service);
       await caller.controlVoiceCall({ action: "start", callId, conversationId: "assistant-companion", model: "pocket" });
+      protocol.voiceCallPartial(callId, "Hello from");
+      await vi.waitFor(() => expect(partials).toEqual([[callId, "Hello from"]]));
+      protocol.voiceCallPartial("other-call", "Ignore me");
+      await new Promise(resolve => setTimeout(resolve));
+      expect(partials).toHaveLength(1);
       await protocol.submitVoiceTranscript(callId, "Hello from the phone");
       await service.waitForIdle();
       const history = readThread(service, "assistant-companion");

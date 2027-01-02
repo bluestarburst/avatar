@@ -6,6 +6,9 @@ const bridge = vi.hoisted(() => ({
   getSpeechModelStatus: vi.fn(),
   installSpeechModel: vi.fn(),
   transcribeLocalSamples: vi.fn(),
+  beginLocalSpeechPartial: vi.fn(),
+  appendLocalSpeechPartial: vi.fn(),
+  cancelLocalSpeechPartial: vi.fn(),
 }));
 
 vi.mock("../src/tauriBridge.js", () => bridge);
@@ -88,6 +91,9 @@ beforeEach(() => {
   bridge.getSpeechModelStatus.mockReset();
   bridge.installSpeechModel.mockReset();
   bridge.transcribeLocalSamples.mockReset();
+  bridge.beginLocalSpeechPartial.mockReset().mockResolvedValue(undefined);
+  bridge.appendLocalSpeechPartial.mockReset().mockResolvedValue(null);
+  bridge.cancelLocalSpeechPartial.mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -166,6 +172,37 @@ describe("desktop local speech engine", () => {
     expect(track.stop).toHaveBeenCalledOnce();
     expect(bridge.transcribeLocalSamples).not.toHaveBeenCalled();
     expect(engine.recording).toBe(false);
+  });
+
+  it("publishes live partial text while recording and clears native partial state on stop", async () => {
+    vi.useFakeTimers();
+    try {
+      const track = { stop: vi.fn() };
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: { getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [track] }) },
+      });
+      bridge.appendLocalSpeechPartial.mockResolvedValueOnce({
+        text: "  hello  ", sampleRate: 16_000, sampleCount: 4_096,
+      });
+      bridge.transcribeLocalSamples.mockResolvedValueOnce({
+        text: "hello world", sampleRate: 16_000, sampleCount: 4_096,
+      });
+      const engine = new LocalSpeechEngine();
+      const partials: string[] = [];
+      engine.onPartial = text => partials.push(text);
+      await engine.start();
+      expect(bridge.beginLocalSpeechPartial).toHaveBeenCalledOnce();
+      const context = FakeAudioContext.instances[0]!;
+      emitSamples(context.processor, Array.from({ length: 4_096 }, () => 0.1));
+      await vi.advanceTimersByTimeAsync(750);
+      expect(partials).toEqual(["hello"]);
+      expect(bridge.appendLocalSpeechPartial).toHaveBeenCalledWith(16_000, expect.any(Array));
+      await expect(engine.stopAndTranscribe()).resolves.toBe("hello world");
+      expect(bridge.cancelLocalSpeechPartial).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("fails closed when capture is unavailable or inactive", async () => {

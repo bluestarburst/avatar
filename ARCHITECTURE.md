@@ -1300,8 +1300,22 @@ To retire or rename a profile:
   read during speech and little is left to do when the turn ends.
   Silero, not loudness, decides what is speech, and quiet audio is raised for it
   first, so whispers and one-word answers count and room noise does not.
+  `SpeechGate` wraps Silero with a slow room-noise floor learned in 100 ms
+  blocks: a caller must rise above the floor for confirmation, the floor then
+  freezes for the sentence, and short quiet gaps release it so steady television,
+  babble, or fan noise does not become a turn. Long continuous speech is closed
+  into bounded parts every 12 seconds so decoder input stays small.
   Calls default to 0.9 seconds of trailing silence unless Hermes has an explicit
   setting. Parakeet receives the original sample rate for resampling.
+  **Partial transcripts.** While a turn is still being spoken, the Hermes
+  streaming provider emits `voice.partial`; desktop and mobile call UI, and the
+  chat composer's native speech engines, render the latest partial above the
+  composer. `agreePartial` applies LocalAgreement-2 client-side: words shared by
+  the previous and current readings are stable and full opacity, and the revised
+  tail stays tentative at reduced opacity until the final transcript replaces it.
+  Mobile voice calls forward the same partial over the workspace protocol as
+  `voice_call_partial`. See [docs/voice-noise-suppression.md](docs/voice-noise-suppression.md)
+  for the noise-gate behavior and the planned Tier 2 VoxLock pass.
   **Full-duplex calls.** Every call is client audio: the phone or the desktop
   page captures the microphone and plays the reply, so the platform's own echo
   canceller sees both. The desktop page speaks calls made there

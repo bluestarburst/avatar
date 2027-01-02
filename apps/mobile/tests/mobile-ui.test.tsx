@@ -121,6 +121,11 @@ vi.mock("../src/browserMeshChat.js", () => {
       meshHarness.instances.push(this);
     }
 
+    voiceCallPartialListener?: (callId: string, text: string) => void;
+    setVoiceCallPartialListener(listener?: (callId: string, text: string) => void): void {
+      this.voiceCallPartialListener = listener;
+    }
+
     onChange(listener: () => void): () => void {
       this.listeners.add(listener);
       listener();
